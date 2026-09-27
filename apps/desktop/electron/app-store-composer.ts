@@ -29,6 +29,7 @@ import {
   toTranscriptAttachments,
 } from "./app-store-utils";
 import type { AppStoreInternals } from "./app-store-internals";
+import { mainT } from "./i18n";
 
 /* ── Public methods ─────────────────────────────────────── */
 
@@ -296,7 +297,7 @@ export async function submitComposer(
     return store.emit();
   }
   if (!sessionRef) {
-    return store.withError("Create or select a session before sending a message.");
+    return store.withError(mainT("storeError.noSession"));
   }
 
   return submitComposerToSession(store, sessionRef, textInput, attachments, options);
@@ -600,7 +601,7 @@ async function runComposerCommand(
 ): Promise<DesktopAppState | undefined> {
   const parsed = parseComposerCommand(commandText);
   if (!parsed) {
-    const message = incompleteComposerCommandMessage(commandText);
+    const message = incompleteComposerCommandMessage(commandText, mainT);
     if (message) {
       return store.withError(message);
     }

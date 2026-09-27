@@ -529,7 +529,7 @@ export function makeActivityItem(
   label: string,
   options: Pick<
     Extract<TranscriptMessage, { kind: "activity" }>,
-    "detail" | "metadata" | "tone"
+    "detail" | "metadata" | "tone" | "labelParts"
   > = {},
 ): TranscriptMessage {
   return {
@@ -544,7 +544,10 @@ export function makeActivityItem(
 export function makeSummaryItem(
   label: string,
   options: Partial<
-    Pick<Extract<TranscriptMessage, { kind: "summary" }>, "metadata" | "presentation">
+    Pick<
+      Extract<TranscriptMessage, { kind: "summary" }>,
+      "metadata" | "presentation" | "labelParts"
+    >
   > = {},
 ): TranscriptMessage {
   return {
@@ -554,6 +557,7 @@ export function makeSummaryItem(
     label,
     presentation: options.presentation ?? "inline",
     ...(options.metadata ? { metadata: options.metadata } : {}),
+    ...(options.labelParts ? { labelParts: options.labelParts } : {}),
   };
 }
 
@@ -564,7 +568,7 @@ export function makeToolItem(
   label: string,
   options: Pick<
     Extract<TranscriptMessage, { kind: "tool" }>,
-    "detail" | "metadata" | "input" | "output"
+    "detail" | "metadata" | "input" | "output" | "labelParts"
   > = {},
 ): TranscriptMessage {
   return {

@@ -5,6 +5,18 @@ import type {
   RuntimeSnapshot,
 } from "@pi-gui/session-driver/runtime-types";
 import type { SessionSchemaInfo } from "@pi-gui/pi-sdk-driver";
+import { defaultBackgroundImageSettings, type BackgroundImageSettings } from "./background-image";
+import type { LocalePreference, SupportedLocale } from "./i18n/locale";
+export type { LocalePreference, SupportedLocale } from "./i18n/locale";
+export { isLocalePreference, isSupportedLocale } from "./i18n/locale";
+export type {
+  BackgroundImageFileRef,
+  BackgroundImagePosition,
+  BackgroundImageRepeat,
+  BackgroundImageSettings,
+  BackgroundImageSizeMode,
+  BackgroundImageSourceKind,
+} from "./background-image";
 export type { SessionSchemaInfo } from "@pi-gui/pi-sdk-driver";
 export type SessionStatus = "idle" | "running" | "failed";
 export type { SessionRole, TimelineToolCall, TranscriptMessage } from "./timeline-types";
@@ -329,8 +341,18 @@ export interface DesktopAppState {
   readonly globalModelSettings: ModelSettingsSnapshot;
   readonly themeMode: ThemeMode;
   readonly themePresetId: ThemePresetId;
+  /** User choice: `"system"` follows the OS locale. */
+  readonly localePreference: LocalePreference;
+  /** Effective locale after applying the preference to the OS locale. */
+  readonly locale: SupportedLocale;
   readonly sidebarCollapsed: boolean;
+  /**
+   * Per sidebar group (root workspace) collapse overrides. A missing entry means
+   * "collapsed": groups start folded and only an explicit expand stores `false`.
+   */
+  readonly collapsedWorkspaces: Readonly<Record<string, boolean>>;
   readonly enableTransparency: boolean;
+  readonly backgroundImage: BackgroundImageSettings;
   readonly startupDiagnostics: readonly StartupDiagnostic[];
   readonly revision: number;
   readonly lastError?: string;
@@ -379,8 +401,12 @@ export function createEmptyDesktopAppState(): DesktopAppState {
     },
     themeMode: "system",
     themePresetId: "default",
+    localePreference: "system",
+    locale: "en",
     sidebarCollapsed: false,
+    collapsedWorkspaces: {},
     enableTransparency: false,
+    backgroundImage: { ...defaultBackgroundImageSettings },
     startupDiagnostics: [],
     revision: 0,
   };

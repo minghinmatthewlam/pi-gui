@@ -2,6 +2,7 @@ import { sessionKey } from "@pi-gui/pi-sdk-driver";
 import type { SessionTranscriptItem } from "@pi-gui/pi-sdk-driver";
 import type { SessionDriverEvent, SessionQueuedMessage, SessionRef } from "@pi-gui/session-driver";
 import type { TranscriptMessage } from "../src/desktop-state";
+import type { TranscriptLabelPart } from "../src/timeline-types";
 import {
   formatElapsedDuration,
   makeActivityItem,
@@ -39,18 +40,14 @@ export function timelineFromDriverTranscript(
       return item;
     }
     const detail = detailFromOutput(item.output);
+    const toolCopy = toolLabel(item.toolName, item.input);
     return {
-      ...makeToolItem(
-        item.callId,
-        item.toolName,
-        item.status,
-        toolLabel(item.toolName, item.input),
-        {
-          ...(detail !== undefined ? { detail } : {}),
-          ...(item.input !== undefined ? { input: item.input } : {}),
-          ...(item.output !== undefined ? { output: item.output } : {}),
-        },
-      ),
+      ...makeToolItem(item.callId, item.toolName, item.status, toolCopy.label, {
+        ...(detail !== undefined ? { detail } : {}),
+        ...(item.input !== undefined ? { input: item.input } : {}),
+        ...(item.output !== undefined ? { output: item.output } : {}),
+        labelParts: toolCopy.parts,
+      }),
       createdAt: item.createdAt,
     };
   });
@@ -159,7 +156,10 @@ export function applyTimelineEvent(
   switch (event.type) {
     case "sessionOpened":
       transcript.push(
-        makeActivityItem("Resumed session", { metadata: relativeDetail(event.timestamp) }),
+        makeActivityItem("Resumed session", {
+          metadata: relativeDetail(event.timestamp),
+          labelParts: [{ key: "timeline.resumedSession" }],
+        }),
       );
       break;
     case "sessionUpdated":
@@ -175,7 +175,9 @@ export function applyTimelineEvent(
           searchCount: 0,
           fileCount: 0,
         });
-        const activity = makeActivityItem("Working…");
+        const activity = makeActivityItem("Working…", {
+          labelParts: [{ key: "timeline.working" }],
+        });
         state.activeWorkingActivityBySession.set(key, activity.id);
         transcript.push(activity);
       }
@@ -200,14 +202,17 @@ export function applyTimelineEvent(
         metrics.fileCount += 1;
       }
       state.runMetricsBySession.set(key, metrics);
+      const toolCopy = toolLabel(event.toolName, event.input);
       upsertToolRow(
         transcript,
         event.callId,
         event.toolName,
         "running",
-        toolLabel(event.toolName, event.input),
+        toolCopy.label,
         undefined,
         event.input,
+        undefined,
+        toolCopy.parts,
       );
       break;
     }
@@ -237,13 +242,24 @@ export function applyTimelineEvent(
       const metrics = currentMetrics;
       clearRunState(transcript, key, event.sessionRef, state);
       if (metrics) {
-        const label = summaryLabel(metrics);
-        if (label) {
-          transcript.push(makeSummaryItem(label, { presentation: "inline" }));
+        const summaryParts = summaryLabelParts(metrics);
+        if (summaryParts.length > 0) {
+          transcript.push(
+            makeSummaryItem(joinSummaryLabel(summaryParts), {
+              presentation: "inline",
+              labelParts: summaryParts,
+            }),
+          );
         }
         transcript.push(
           makeSummaryItem(workedForLabel(metrics.startedAt, event.timestamp), {
             presentation: "divider",
+            labelParts: [
+              {
+                key: "timeline.workedForRun",
+                params: { duration: formatElapsedDuration(metrics.startedAt, event.timestamp) },
+              },
+            ],
           }),
         );
       } else {
@@ -251,6 +267,7 @@ export function applyTimelineEvent(
           makeSummaryItem("Completed", {
             presentation: "divider",
             metadata: relativeDetail(event.timestamp),
+            labelParts: [{ key: "timeline.completed" }],
           }),
         );
       }
@@ -275,7 +292,12 @@ export function applyTimelineEvent(
     }
     case "sessionClosed":
       clearRunState(transcript, key, event.sessionRef, state);
-      transcript.push(makeActivityItem("Stopped", { metadata: relativeDetail(event.timestamp) }));
+      transcript.push(
+        makeActivityItem("Stopped", {
+          metadata: relativeDetail(event.timestamp),
+          labelParts: [{ key: "timeline.stopped" }],
+        }),
+      );
       break;
     case "hostUiRequest":
       if (event.request.kind === "notify") {
@@ -300,6 +322,7 @@ function upsertToolRow(
   detail?: string,
   input?: unknown,
   output?: unknown,
+  labelParts?: readonly TranscriptLabelPart[],
 ) {
   const index = transcript.findIndex((item) => item.kind === "tool" && item.callId === callId);
   const existing = index >= 0 ? transcript[index] : undefined;
@@ -314,6 +337,7 @@ function upsertToolRow(
       metadata: existingTool?.metadata,
       input: input ?? existingTool?.input,
       output: output ?? existingTool?.output,
+      labelParts: labelParts ?? existingTool?.labelParts ?? [{ key: "timeline.workingTool" }],
     },
   );
 
@@ -354,30 +378,64 @@ function clearRunState(
   state.runMetricsBySession.delete(key);
 }
 
-function toolLabel(toolName: string, input: unknown): string {
+function toolLabel(
+  toolName: string,
+  input: unknown,
+): { readonly label: string; readonly parts: readonly TranscriptLabelPart[] } {
   const detail = inputLabel(input);
+  const part = (key: string, params?: Readonly<Record<string, string>>): TranscriptLabelPart[] =>
+    params ? [{ key, params }] : [{ key }];
   if (toolName === createChildThreadToolName) {
-    return detail ? `Started child thread: ${detail}` : "Started child thread";
+    return detail
+      ? {
+          label: `Started child thread: ${detail}`,
+          parts: part("timeline.startedChildThreadWith", { detail }),
+        }
+      : { label: "Started child thread", parts: part("timeline.startedChildThread") };
   }
   if (toolName === listThreadsToolName) {
-    return "Listed threads";
+    return { label: "Listed threads", parts: part("timeline.listedThreads") };
   }
   if (toolName === readThreadToolName) {
-    return detail ? `Read thread: ${detail}` : "Read thread";
+    return detail
+      ? { label: `Read thread: ${detail}`, parts: part("timeline.readThreadWith", { detail }) }
+      : { label: "Read thread", parts: part("timeline.readThread") };
   }
   if (toolName === sendMessageToThreadToolName) {
-    return detail ? `Sent message to thread: ${detail}` : "Sent message to thread";
+    return detail
+      ? {
+          label: `Sent message to thread: ${detail}`,
+          parts: part("timeline.sentMessageToThreadWith", { detail }),
+        }
+      : { label: "Sent message to thread", parts: part("timeline.sentMessageToThread") };
   }
   if (looksLikeSearch(toolName, input)) {
-    return detail ? `Searched ${detail}` : `Searched with ${toolName}`;
+    return detail
+      ? { label: `Searched ${detail}`, parts: part("timeline.searchedFor", { detail }) }
+      : {
+          label: `Searched with ${toolName}`,
+          parts: part("timeline.searchedWith", { tool: toolName }),
+        };
   }
   if (looksLikeFileExplore(toolName, input)) {
     if (toolName.toLowerCase() === "read") {
-      return detail ? `Read ${detail}` : "Read a file";
+      return detail
+        ? { label: `Read ${detail}`, parts: part("timeline.readPath", { detail }) }
+        : { label: "Read a file", parts: part("timeline.readFile") };
     }
-    return detail ? `Explored ${detail}` : `Explored files with ${toolName}`;
+    return detail
+      ? { label: `Explored ${detail}`, parts: part("timeline.exploredPath", { detail }) }
+      : {
+          label: `Explored files with ${toolName}`,
+          parts: part("timeline.exploredWith", { tool: toolName }),
+        };
   }
-  return detail ? `Ran ${toolName}: ${detail}` : `Ran ${toolName}`;
+  return detail
+    ? {
+        label: `Ran ${toolName}: ${detail}`,
+        parts: part("timeline.ranToolWith", { tool: toolName, detail }),
+      }
+    : { label: `Ran ${toolName}`, parts: part("timeline.ranTool", { tool: toolName }) };
 }
 
 function progressLabel(progress: number | undefined): string | undefined {
@@ -434,18 +492,34 @@ function looksLikeFileExplore(toolName: string, input: unknown): boolean {
   return typeof input === "string" && /\/|\.md|\.ts|file/i.test(input);
 }
 
-function summaryLabel(metrics: RunMetrics): string | undefined {
-  const parts: string[] = [];
+function summaryLabelParts(metrics: RunMetrics): TranscriptLabelPart[] {
+  const parts: TranscriptLabelPart[] = [];
   if (metrics.fileCount > 0) {
-    parts.push(`Explored ${metrics.fileCount} file${metrics.fileCount === 1 ? "" : "s"}`);
+    parts.push({ key: "timeline.exploredFiles", params: { count: metrics.fileCount } });
   }
   if (metrics.searchCount > 0) {
-    parts.push(`${metrics.searchCount} search${metrics.searchCount === 1 ? "" : "es"}`);
+    parts.push({ key: "timeline.searches", params: { count: metrics.searchCount } });
   }
   if (parts.length === 0 && metrics.toolCount > 0) {
-    parts.push(`Used ${metrics.toolCount} tool${metrics.toolCount === 1 ? "" : "s"}`);
+    parts.push({ key: "timeline.usedTools", params: { count: metrics.toolCount } });
   }
-  return parts.length > 0 ? parts.join(", ") : undefined;
+  return parts;
+}
+
+/** Canonical English form of the same parts, used as the search/preview fallback. */
+function joinSummaryLabel(parts: readonly TranscriptLabelPart[]): string {
+  return parts
+    .map((part) => {
+      const count = Number(part.params?.count ?? 0);
+      if (part.key === "timeline.exploredFiles") {
+        return `Explored ${count} file${count === 1 ? "" : "s"}`;
+      }
+      if (part.key === "timeline.searches") {
+        return `${count} search${count === 1 ? "" : "es"}`;
+      }
+      return `Used ${count} tool${count === 1 ? "" : "s"}`;
+    })
+    .join(", ");
 }
 
 function workedForLabel(startedAt: string, endedAt: string): string {

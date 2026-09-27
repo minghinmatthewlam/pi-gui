@@ -6,6 +6,7 @@ import {
   type CustomProviderProbeInput,
   type CustomProviderProbeResult,
   type ChangedFilesResult,
+  type BackgroundImageSourcePayload,
   type DesktopNotificationPermissionStatus,
   type WorkspaceFilePreview,
   type PiDesktopCommand,
@@ -16,6 +17,7 @@ import {
   type TerminalSize,
 } from "../src/ipc";
 import type {
+  DiscoveredPiProject,
   NavigateSessionTreeOptions,
   NavigateSessionTreeResult,
   SessionTreeSnapshot,
@@ -24,12 +26,14 @@ import type { HostUiResponse } from "@pi-gui/session-driver";
 import type { RuntimeSettingsSnapshot } from "@pi-gui/session-driver/runtime-types";
 import type {
   AppView,
+  BackgroundImageSettings,
   ComposerAttachment,
   ComposerImageAttachment,
   CreateSessionInput,
   CreateWorktreeInput,
   DesktopAppState,
   ForkThreadInput,
+  LocalePreference,
   NotificationPreferences,
   RemoveWorktreeInput,
   SendChildThreadFollowUpInput,
@@ -126,6 +130,10 @@ contextBridge.exposeInMainWorld("piApp", {
   getPathForFile: (file: File) => webUtils.getPathForFile(file),
   addWorkspacePath: (workspacePath: string) =>
     ipcRenderer.invoke(desktopIpc.addWorkspacePath, workspacePath) as Promise<DesktopAppState>,
+  discoverPiProjects: () =>
+    ipcRenderer.invoke(desktopIpc.discoverPiProjects) as Promise<
+      readonly DiscoveredPiProject[]
+    >,
   pickWorkspace: () => ipcRenderer.invoke(desktopIpc.pickWorkspace) as Promise<DesktopAppState>,
   selectWorkspace: (workspaceId: string) =>
     ipcRenderer.invoke(desktopIpc.selectWorkspace, workspaceId) as Promise<DesktopAppState>,
@@ -184,6 +192,12 @@ contextBridge.exposeInMainWorld("piApp", {
     ipcRenderer.invoke(desktopIpc.setActiveView, view) as Promise<DesktopAppState>,
   setSidebarCollapsed: (collapsed: boolean) =>
     ipcRenderer.invoke(desktopIpc.setSidebarCollapsed, collapsed) as Promise<DesktopAppState>,
+  setWorkspaceCollapsed: (workspaceId: string, collapsed: boolean) =>
+    ipcRenderer.invoke(
+      desktopIpc.setWorkspaceCollapsed,
+      workspaceId,
+      collapsed,
+    ) as Promise<DesktopAppState>,
   refreshRuntime: (workspaceId?: string) =>
     ipcRenderer.invoke(desktopIpc.refreshRuntime, workspaceId) as Promise<DesktopAppState>,
   setModelSettingsScopeMode: (mode: "app-global" | "per-repo") =>
@@ -306,6 +320,19 @@ contextBridge.exposeInMainWorld("piApp", {
     ) as Promise<DesktopAppState>,
   setEnableTransparency: (enabled: boolean) =>
     ipcRenderer.invoke(desktopIpc.setEnableTransparency, enabled) as Promise<DesktopAppState>,
+  setBackgroundImageSettings: (patch: Partial<BackgroundImageSettings>) =>
+    ipcRenderer.invoke(
+      desktopIpc.setBackgroundImageSettings,
+      patch,
+    ) as Promise<DesktopAppState>,
+  pickBackgroundImageFile: () =>
+    ipcRenderer.invoke(desktopIpc.pickBackgroundImageFile) as Promise<DesktopAppState>,
+  clearBackgroundImageFile: () =>
+    ipcRenderer.invoke(desktopIpc.clearBackgroundImageFile) as Promise<DesktopAppState>,
+  readBackgroundImageSource: () =>
+    ipcRenderer.invoke(
+      desktopIpc.readBackgroundImageSource,
+    ) as Promise<BackgroundImageSourcePayload | null>,
   setThemePresetId: (presetId: ThemePresetId) =>
     ipcRenderer.invoke(desktopIpc.setThemePresetId, presetId) as Promise<DesktopAppState>,
   ensureTerminalPanel: (
@@ -457,6 +484,8 @@ contextBridge.exposeInMainWorld("piApp", {
     ipcRenderer.invoke(desktopIpc.getResolvedTheme) as Promise<"light" | "dark">,
   setThemeMode: (mode: "system" | "light" | "dark") =>
     ipcRenderer.invoke(desktopIpc.setThemeMode, mode) as Promise<DesktopAppState>,
+  setLocalePreference: (preference: LocalePreference) =>
+    ipcRenderer.invoke(desktopIpc.setLocalePreference, preference) as Promise<DesktopAppState>,
   onThemeChanged: (callback: (theme: "light" | "dark") => void) => {
     const handler = (_event: Electron.IpcRendererEvent, theme: "light" | "dark") => callback(theme);
     ipcRenderer.on(desktopIpc.themeChanged, handler);

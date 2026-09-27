@@ -7,6 +7,7 @@ import {
   type GenerateThreadTitleOptions,
   isExtensionUiDialogRequest,
   JsonCatalogStore,
+  normalizeProjectKey,
   PiSdkDriver,
   type PiSdkDriverConfig,
   SessionLeasedError,
@@ -15,6 +16,7 @@ import {
 } from "@pi-gui/pi-sdk-driver";
 import type { SessionCatalogEntry } from "@pi-gui/catalogs";
 import type {
+  DiscoveredPiProject,
   NavigateSessionTreeOptions,
   NavigateSessionTreeResult,
   SessionTreeSnapshot,
@@ -41,6 +43,7 @@ import {
   type ComposerAttachment,
   type ComposerDraftSyncSource,
   type ExtensionCommandCompatibilityRecord,
+  type LocalePreference,
   type ModelSettingsScopeMode,
   createEmptyDesktopAppState,
   type CreateSessionInput,
@@ -55,13 +58,16 @@ import {
   type SelectedTranscriptRecord,
   type StartThreadInput,
   type StartupDiagnostic,
+  type SupportedLocale,
   type ThemeMode,
   type ThemePresetId,
   type TranscriptMessage,
   type WorkspaceSessionTarget,
   isThemeMode,
   isThemePresetId,
+  isLocalePreference,
 } from "../src/desktop-state";
+import { resolveLocale } from "../src/i18n/locale";
 import {
   applyTimelineEvent,
   appendAssistantDelta,
@@ -98,11 +104,20 @@ import {
   toSessionQueuedMessages,
   toSessionRef,
 } from "./app-store-utils";
-import type { CustomProviderConfig } from "../src/ipc";
+import type { CustomProviderConfig, BackgroundImageSourcePayload } from "../src/ipc";
+import {
+  applyBackgroundImageSettingsPatch,
+  backgroundImageSettingsEqual,
+  toBackgroundImageSettingsPatch,
+  withoutBackgroundImageFile,
+  type BackgroundImageFileRef,
+  type BackgroundImageSettings,
+} from "../src/background-image";
 import { resolveRepoWorkspaceId } from "../src/workspace-roots";
 import { SessionStateMap, type QueuedComposerEditState } from "./session-state-map";
 import { createEmptyExtensionUiState, serializeExtensionUiState } from "./session-state-map";
 import { GitWorktreeManager } from "./worktree-manager";
+import { BackgroundImageFileStore } from "./background-image-file";
 import * as workspace from "./app-store-workspace";
 import * as worktree from "./app-store-worktree";
 import * as composer from "./app-store-composer";
@@ -135,6 +150,12 @@ export interface DesktopAppStoreOptions {
     workspace: WorkspaceRef,
     options: GenerateThreadTitleOptions,
   ) => Promise<string | null | undefined>;
+  /**
+   * Maps the stored preference ("system" | "en" | "zh-CN") onto the locale the
+   * UI actually renders in. Supplied by main.ts so the store needs no knowledge
+   * of Electron APIs; also the single hook tests use to pin the locale.
+   */
+  readonly resolveEffectiveLocale?: (preference: LocalePreference) => SupportedLocale;
 }
 
 export interface DesktopAppViewState {
@@ -188,6 +209,7 @@ export class DesktopAppStore implements AppStoreInternals {
   readonly worktreeRoot: string;
   private readonly uiStateFilePath: string;
   readonly attachmentStore: JsonFileStore<ComposerAttachment[]>;
+  readonly backgroundImageFileStore: BackgroundImageFileStore;
   readonly sessionState = new SessionStateMap();
   readonly runtimeByWorkspace = new Map<string, RuntimeSnapshot>();
   readonly extensionCommandCompatibilityByWorkspace = new Map<
@@ -199,6 +221,7 @@ export class DesktopAppStore implements AppStoreInternals {
   private readonly initialWorkspacePaths: readonly string[];
   private readonly getWindow: () => BrowserWindow | null;
   private readonly shouldKeepSessionDialogs: (sessionRef: SessionRef) => boolean;
+  private readonly resolveEffectiveLocale: (preference: LocalePreference) => SupportedLocale;
   private composerDraftSyncTarget: SessionRef | undefined;
   private composerDraftProjectionNonce = 0;
   private persistUiStateTimer: NodeJS.Timeout | undefined;
@@ -229,9 +252,12 @@ export class DesktopAppStore implements AppStoreInternals {
       options.userDataDir,
       "attachments",
     );
+    this.backgroundImageFileStore = new BackgroundImageFileStore(options.userDataDir);
     this.initialWorkspacePaths = options.initialWorkspacePaths;
     this.getWindow = options.getWindow ?? (() => null);
     this.shouldKeepSessionDialogs = options.shouldKeepSessionDialogs ?? (() => false);
+    this.resolveEffectiveLocale =
+      options.resolveEffectiveLocale ?? ((preference) => resolveLocale(preference, []));
   }
 
   /* ── Lifecycle ──────────────────────────────────────────── */
@@ -421,6 +447,31 @@ export class DesktopAppStore implements AppStoreInternals {
     return workspace.addWorkspace(this, path);
   }
 
+  /**
+   * Read-only scan of pi's own history for project folders the sidebar does not
+   * show yet. Folders that vanished from disk are dropped here, so the renderer
+   * only ever offers directories it can actually open, and nothing about this
+   * call is persisted.
+   */
+  async discoverPiProjects(): Promise<readonly DiscoveredPiProject[]> {
+    await this.initialize();
+    const { projects } = await this.driver.discoverPiProjects();
+    const known = new Set(
+      this.state.workspaces.map((workspace) => normalizeProjectKey(workspace.path)),
+    );
+    const discovered: DiscoveredPiProject[] = [];
+    for (const project of projects) {
+      if (known.has(normalizeProjectKey(project.path))) {
+        continue;
+      }
+      if (!(await this.isExistingDirectory(project.path))) {
+        continue;
+      }
+      discovered.push(project);
+    }
+    return discovered;
+  }
+
   getWorkspacePath(workspaceId: string): string | undefined {
     return this.state.workspaces.find((w) => w.id === workspaceId)?.path;
   }
@@ -487,6 +538,7 @@ export class DesktopAppStore implements AppStoreInternals {
 
   async selectSessionFast(target: WorkspaceSessionTarget): Promise<DesktopAppState> {
     await this.initialize();
+    this.revealWorkspaceGroup(target.workspaceId);
     const sessionRef = toSessionRef(target);
     if (!this.sessionFromState(sessionRef)) {
       return this.withErrorHandling(async () =>
@@ -773,6 +825,56 @@ export class DesktopAppStore implements AppStoreInternals {
     return this.emit();
   }
 
+  /**
+   * Persist the collapse state of one sidebar group. Groups default to collapsed,
+   * so `collapsedWorkspaces` only needs entries for explicit overrides.
+   */
+  async setWorkspaceCollapsed(workspaceId: string, collapsed: boolean): Promise<DesktopAppState> {
+    await this.initialize();
+    const groupId = this.workspaceGroupId(workspaceId);
+    if (this.state.collapsedWorkspaces[groupId] === collapsed) {
+      return structuredClone(this.state);
+    }
+    this.state = {
+      ...this.state,
+      collapsedWorkspaces: { ...this.state.collapsedWorkspaces, [groupId]: collapsed },
+      lastError: undefined,
+      revision: this.state.revision + 1,
+    };
+    await this.persistUiState();
+    return this.emit();
+  }
+
+  /**
+   * Reveal the sidebar group that hosts `workspaceId` while the group is still
+   * collapsed. Used by flows that make a workspace active on the user's behalf
+   * (new thread, session creation/selection) so the new row is not hidden.
+   */
+  revealWorkspaceGroup(workspaceId: string): void {
+    const groupId = this.workspaceGroupId(workspaceId);
+    if (this.state.collapsedWorkspaces[groupId] === false) {
+      return;
+    }
+    this.state = {
+      ...this.state,
+      collapsedWorkspaces: { ...this.state.collapsedWorkspaces, [groupId]: false },
+    };
+  }
+
+  /** Sidebar groups are keyed by the root workspace that owns `workspaceId`. */
+  private workspaceGroupId(workspaceId: string): string {
+    const workspace = this.state.workspaces.find((entry) => entry.id === workspaceId);
+    return workspace?.rootWorkspaceId ?? workspaceId;
+  }
+
+  private async isExistingDirectory(path: string): Promise<boolean> {
+    try {
+      return (await stat(path)).isDirectory();
+    } catch {
+      return false;
+    }
+  }
+
   async setNotificationPreferences(
     preferences: Partial<NotificationPreferences>,
   ): Promise<DesktopAppState> {
@@ -821,6 +923,83 @@ export class DesktopAppStore implements AppStoreInternals {
     return this.emit();
   }
 
+  async setBackgroundImageSettings(
+    patch: Partial<BackgroundImageSettings>,
+  ): Promise<DesktopAppState> {
+    await this.initialize();
+    // The patch crosses IPC, so re-validate it: only fields this setting owns
+    // survive, every value is clamped, and `sourceKind` is reconciled with the
+    // sources that actually exist.
+    const next = applyBackgroundImageSettingsPatch(
+      this.state.backgroundImage,
+      toBackgroundImageSettingsPatch(patch),
+    );
+    if (backgroundImageSettingsEqual(next, this.state.backgroundImage)) {
+      return structuredClone(this.state);
+    }
+    this.state = {
+      ...this.state,
+      backgroundImage: next,
+      lastError: undefined,
+      revision: this.state.revision + 1,
+    };
+    await this.persistUiState();
+    return this.emit();
+  }
+
+  /**
+   * Copy a user-picked image into the profile and select it. The copy is what
+   * the renderer paints, so the background survives the original moving or
+   * being deleted; the previous copy is dropped once the new one is persisted.
+   */
+  async setBackgroundImageFileFromPath(sourcePath: string): Promise<DesktopAppState> {
+    await this.initialize();
+    const previous = this.state.backgroundImage.file;
+    const file: BackgroundImageFileRef = await this.backgroundImageFileStore.save(sourcePath);
+    this.state = {
+      ...this.state,
+      backgroundImage: applyBackgroundImageSettingsPatch(this.state.backgroundImage, {
+        enabled: true,
+        sourceKind: "file",
+        file,
+      }),
+      lastError: undefined,
+      revision: this.state.revision + 1,
+    };
+    await this.persistUiState();
+    if (previous && previous.storedName !== file.storedName) {
+      await this.backgroundImageFileStore.remove(previous.storedName).catch((error: unknown) => {
+        console.error("[app-store] background image copy cleanup failed", error);
+      });
+    }
+    return this.emit();
+  }
+
+  async clearBackgroundImageFile(): Promise<DesktopAppState> {
+    await this.initialize();
+    const file = this.state.backgroundImage.file;
+    if (!file) {
+      return structuredClone(this.state);
+    }
+    this.state = {
+      ...this.state,
+      backgroundImage: withoutBackgroundImageFile(this.state.backgroundImage),
+      lastError: undefined,
+      revision: this.state.revision + 1,
+    };
+    await this.persistUiState();
+    await this.backgroundImageFileStore.remove(file.storedName).catch((error: unknown) => {
+      console.error("[app-store] background image copy cleanup failed", error);
+    });
+    return this.emit();
+  }
+
+  async readBackgroundImageSource(): Promise<BackgroundImageSourcePayload | null> {
+    await this.initialize();
+    const file = this.state.backgroundImage.file;
+    return file ? this.backgroundImageFileStore.read(file) : null;
+  }
+
   async setThemeMode(themeMode: ThemeMode): Promise<DesktopAppState> {
     await this.initialize();
     if (!isThemeMode(themeMode)) {
@@ -850,6 +1029,30 @@ export class DesktopAppStore implements AppStoreInternals {
     this.state = {
       ...this.state,
       themePresetId,
+      lastError: undefined,
+      revision: this.state.revision + 1,
+    };
+    await this.persistUiState();
+    return this.emit();
+  }
+
+  /**
+   * Stores the language preference and republishes the resolved locale so both
+   * the renderer and the main-process menu switch together.
+   */
+  async setLocalePreference(localePreference: LocalePreference): Promise<DesktopAppState> {
+    await this.initialize();
+    if (!isLocalePreference(localePreference)) {
+      throw new Error(`Unsupported locale preference: ${String(localePreference)}`);
+    }
+    const locale = this.resolveEffectiveLocale(localePreference);
+    if (this.state.localePreference === localePreference && this.state.locale === locale) {
+      return structuredClone(this.state);
+    }
+    this.state = {
+      ...this.state,
+      localePreference,
+      locale,
       lastError: undefined,
       revision: this.state.revision + 1,
     };
@@ -1351,8 +1554,14 @@ export class DesktopAppStore implements AppStoreInternals {
       workspaceOrder: persisted.workspaceOrder ?? [],
       themeMode: persisted.themeMode ?? this.state.themeMode,
       themePresetId: persisted.themePresetId ?? this.state.themePresetId,
+      localePreference: persisted.localePreference ?? this.state.localePreference,
+      locale: this.resolveEffectiveLocale(
+        persisted.localePreference ?? this.state.localePreference,
+      ),
       sidebarCollapsed: persisted.sidebarCollapsed ?? this.state.sidebarCollapsed,
+      collapsedWorkspaces: persisted.collapsedWorkspaces ?? {},
       enableTransparency: persisted.enableTransparency ?? this.state.enableTransparency,
+      backgroundImage: persisted.backgroundImage ?? this.state.backgroundImage,
       orchestrationChildren: persisted.orchestrationChildren ?? [],
     };
 
@@ -2967,8 +3176,14 @@ export class DesktopAppStore implements AppStoreInternals {
         : undefined,
       themeMode: this.state.themeMode,
       themePresetId: this.state.themePresetId,
+      localePreference: this.state.localePreference,
       sidebarCollapsed: this.state.sidebarCollapsed || undefined,
+      collapsedWorkspaces:
+        Object.keys(this.state.collapsedWorkspaces).length > 0
+          ? { ...this.state.collapsedWorkspaces }
+          : undefined,
       enableTransparency: this.state.enableTransparency,
+      backgroundImage: this.state.backgroundImage,
       orchestrationChildren: orchestration.toPersistedOrchestrationChildren(
         this.state.orchestrationChildren,
       ),

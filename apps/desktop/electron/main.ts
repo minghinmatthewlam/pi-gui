@@ -33,8 +33,15 @@ import { NotificationManager } from "./notification-manager";
 import { NotificationPermissionService } from "./notification-permission";
 import { checkForUpdate, initUpdateChecker, openReleasesPage } from "./update-checker";
 import { ThemeManager } from "./theme-manager";
+import { applyMainLocale, mainT } from "./i18n";
 import { TerminalService } from "./terminal-service";
 import type { AppView, DesktopAppState, ThemeMode, ThemePresetId } from "../src/desktop-state";
+import {
+  isSupportedLocale,
+  resolveLocale,
+  type LocalePreference,
+  type SupportedLocale,
+} from "../src/i18n/locale";
 import {
   desktopIpc,
   getDesktopCommandFromShortcut,
@@ -44,6 +51,7 @@ import {
   type CustomProviderProbeResult,
 } from "../src/ipc";
 import { SUPPORTED_COMPOSER_IMAGE_TYPES } from "../src/composer-attachments";
+import { BACKGROUND_IMAGE_EXTENSIONS } from "../src/background-image";
 import type {
   ComposerAttachment,
   ComposerFileAttachment,
@@ -67,11 +75,33 @@ const windowTestMode = appTestMode ?? "foreground";
 const devReloadMarkersEnabled = process.env.PI_APP_DEV_RELOAD_MARKERS === "1";
 let store: DesktopAppStore;
 const themeManager = new ThemeManager();
+/** Locale currently pushed into the main-process i18n instance (menus, dialogs). */
+let appliedLocale: SupportedLocale | undefined;
 let mainWindow: BrowserWindow | null = null;
 let notificationManager: NotificationManager | undefined;
 let notificationPermissionService: NotificationPermissionService | undefined;
 let terminalService: TerminalService | undefined;
 let integratedTerminalShell = "";
+
+/**
+ * The one place that decides which language the app renders in.
+ *
+ * Precedence:
+ *  1. `PI_APP_LOCALE` — explicit override. The Playwright harness sets it to
+ *     `en` so the English-locator specs stay deterministic on any developer
+ *     machine, and the zh-CN spec overrides it to exercise the other language.
+ *  2. The user's stored preference, falling back to the OS locale when the
+ *     preference is `"system"`. Both `app.getLocale()` (display language) and
+ *     `app.getSystemLocale()` (region/format) are consulted, so an English
+ *     Windows with a zh-CN region still starts in Chinese.
+ */
+function resolveEffectiveLocale(preference: LocalePreference): SupportedLocale {
+  const override = process.env.PI_APP_LOCALE?.trim();
+  if (isSupportedLocale(override)) {
+    return override;
+  }
+  return resolveLocale(preference, [app.getLocale(), app.getSystemLocale()]);
+}
 
 interface WindowViewState {
   readonly selectedWorkspaceId: string;
@@ -907,16 +937,37 @@ async function pickWorkspacePathViaDialog(
   const result = window
     ? await dialog.showOpenDialog(window, {
         properties: ["openDirectory"],
-        title: "Open workspace folder",
+        title: mainT("dialog.openWorkspaceFolder"),
       })
     : await dialog.showOpenDialog({
         properties: ["openDirectory"],
-        title: "Open workspace folder",
+        title: mainT("dialog.openWorkspaceFolder"),
       });
   if (result.canceled || result.filePaths.length === 0) {
     return undefined;
   }
   return result.filePaths[0] as string;
+}
+
+async function pickBackgroundImagePathViaDialog(
+  parentWindow?: BrowserWindow | null,
+): Promise<string | undefined> {
+  const window = resolveDialogWindow(parentWindow);
+  const result = window
+    ? await dialog.showOpenDialog(window, {
+        properties: ["openFile"],
+        title: mainT("dialog.chooseBackgroundImage"),
+        filters: [{ name: mainT("dialog.images"), extensions: [...BACKGROUND_IMAGE_EXTENSIONS] }],
+      })
+    : await dialog.showOpenDialog({
+        properties: ["openFile"],
+        title: mainT("dialog.chooseBackgroundImage"),
+        filters: [{ name: mainT("dialog.images"), extensions: [...BACKGROUND_IMAGE_EXTENSIONS] }],
+      });
+  if (result.canceled || result.filePaths.length === 0) {
+    return undefined;
+  }
+  return result.filePaths[0];
 }
 
 async function addPickedWorkspace(
@@ -960,9 +1011,9 @@ async function runManualUpdateCheck(): Promise<void> {
       const choice = await showDialog({
         type: "info",
         title: "pi-gui",
-        message: `Version ${result.latestVersion} is available.`,
-        detail: `You have ${result.currentVersion}.`,
-        buttons: ["Download", "Later"],
+        message: mainT("update.availableMessage", { version: result.latestVersion }),
+        detail: mainT("update.availableDetail", { current: result.currentVersion }),
+        buttons: [mainT("update.download"), mainT("update.later")],
         defaultId: 0,
         cancelId: 1,
       });
@@ -976,8 +1027,8 @@ async function runManualUpdateCheck(): Promise<void> {
       await showDialog({
         type: "info",
         title: "pi-gui",
-        message: `You're up to date on version ${result.currentVersion}.`,
-        buttons: ["OK"],
+        message: mainT("update.upToDate", { version: result.currentVersion }),
+        buttons: [mainT("common.ok")],
       });
       return;
     }
@@ -985,81 +1036,129 @@ async function runManualUpdateCheck(): Promise<void> {
     await showDialog({
       type: "warning",
       title: "pi-gui",
-      message: "Could not check for updates right now.",
+      message: mainT("update.checkFailed"),
       detail: result.message,
-      buttons: ["OK"],
+      buttons: [mainT("common.ok")],
     });
   } catch (error) {
     console.error("pi-gui: manual update check failed:", error);
     await showDialog({
       type: "warning",
       title: "pi-gui",
-      message: "Could not check for updates right now.",
+      message: mainT("update.checkFailed"),
       detail: error instanceof Error ? error.message : String(error),
-      buttons: ["OK"],
+      buttons: [mainT("common.ok")],
     }).catch(() => undefined);
   }
 }
 
+/**
+ * Builds the application menu for every platform.
+ *
+ * Windows and Linux used to fall through to Electron's default menu, whose
+ * labels come from Electron's own locale — so a user whose UI language is
+ * Chinese but whose Electron locale reports `en-US` saw an English menu bar
+ * above a Chinese UI. Every label is therefore resolved through `mainT`, and the
+ * menu is rebuilt whenever the language preference changes.
+ */
 function installApplicationMenu(): void {
-  if (process.platform !== "darwin") {
-    return;
-  }
+  const isMac = process.platform === "darwin";
+
+  const checkForUpdatesItem: MenuItemConstructorOptions = {
+    id: CHECK_FOR_UPDATES_MENU_ITEM_ID,
+    label: mainT("menu.checkForUpdates"),
+    click: () => {
+      void runManualUpdateCheck().catch((error: unknown) => {
+        console.error("[main] runManualUpdateCheck failed", error);
+      });
+    },
+  };
+
+  // The native open-folder spec pins this accelerator on macOS, so keep the
+  // literal `Command+O` there instead of `CommandOrControl+O`.
+  const openFolderAccelerator = isMac ? "Command+O" : "Control+O";
+
+  const fileMenu: MenuItemConstructorOptions[] = [
+    {
+      id: NEW_WINDOW_MENU_ITEM_ID,
+      label: mainT("menu.newWindow"),
+      accelerator: "CommandOrControl+N",
+      click: () => {
+        createAppWindow(getForegroundAppView());
+      },
+    },
+    { type: "separator" },
+    {
+      id: OPEN_FOLDER_MENU_ITEM_ID,
+      label: mainT("menu.openFolder"),
+      accelerator: openFolderAccelerator,
+      click: () => {
+        void pickWorkspaceViaDialog(mainWindow).catch((error: unknown) => {
+          console.error("[main] pickWorkspaceViaDialog failed", error);
+        });
+      },
+    },
+    { type: "separator" },
+    isMac
+      ? { role: "close", label: mainT("menu.closeWindow") }
+      : { role: "quit", label: mainT("menu.exit") },
+  ];
+
+  const editMenu: MenuItemConstructorOptions[] = [
+    { role: "undo", label: mainT("menu.undo") },
+    { role: "redo", label: mainT("menu.redo") },
+    { type: "separator" },
+    { role: "cut", label: mainT("menu.cut") },
+    { role: "copy", label: mainT("menu.copy") },
+    { role: "paste", label: mainT("menu.paste") },
+    { role: "selectAll", label: mainT("menu.selectAll") },
+  ];
+
+  const viewMenu: MenuItemConstructorOptions[] = [
+    { role: "reload", label: mainT("menu.reload") },
+    { role: "forceReload", label: mainT("menu.forceReload") },
+    { role: "toggleDevTools", label: mainT("menu.toggleDevTools") },
+    { type: "separator" },
+    { role: "resetZoom", label: mainT("menu.resetZoom") },
+    { role: "zoomIn", label: mainT("menu.zoomIn") },
+    { role: "zoomOut", label: mainT("menu.zoomOut") },
+    { type: "separator" },
+    { role: "togglefullscreen", label: mainT("menu.toggleFullScreen") },
+  ];
+
+  const windowMenu: MenuItemConstructorOptions[] = [
+    { role: "minimize", label: mainT("menu.minimize") },
+    ...(isMac
+      ? ([{ role: "zoom", label: mainT("menu.zoom") }] as MenuItemConstructorOptions[])
+      : ([{ role: "close", label: mainT("menu.closeWindow") }] as MenuItemConstructorOptions[])),
+    ...(isMac
+      ? ([{ role: "front", label: mainT("menu.bringAllToFront") }] as MenuItemConstructorOptions[])
+      : []),
+  ];
+
+  const appMenu: MenuItemConstructorOptions = {
+    label: app.name,
+    submenu: [
+      { role: "about", label: mainT("menu.about", { app: app.name }) },
+      { type: "separator" },
+      checkForUpdatesItem,
+      { type: "separator" },
+      { role: "services", label: mainT("menu.services") },
+      { type: "separator" },
+      { role: "hide", label: mainT("menu.hide", { app: app.name }) },
+      { role: "hideOthers", label: mainT("menu.hideOthers") },
+      { role: "unhide", label: mainT("menu.unhide") },
+      { type: "separator" },
+      { role: "quit", label: mainT("menu.quit", { app: app.name }) },
+    ],
+  };
 
   const template: MenuItemConstructorOptions[] = [
-    {
-      label: app.name,
-      submenu: [
-        { role: "about" },
-        { type: "separator" },
-        {
-          id: CHECK_FOR_UPDATES_MENU_ITEM_ID,
-          label: "Check for Updates…",
-          click: () => {
-            void runManualUpdateCheck().catch((error: unknown) => {
-              console.error("[main] runManualUpdateCheck failed", error);
-            });
-          },
-        },
-        { type: "separator" },
-        { role: "services" },
-        { type: "separator" },
-        { role: "hide" },
-        { role: "hideOthers" },
-        { role: "unhide" },
-        { type: "separator" },
-        { role: "quit" },
-      ],
-    },
-    {
-      label: "File",
-      submenu: [
-        {
-          id: NEW_WINDOW_MENU_ITEM_ID,
-          label: "New Window",
-          accelerator: "CommandOrControl+N",
-          click: () => {
-            createAppWindow(getForegroundAppView());
-          },
-        },
-        { type: "separator" },
-        {
-          id: OPEN_FOLDER_MENU_ITEM_ID,
-          label: "Open Folder…",
-          accelerator: "Command+O",
-          click: () => {
-            void pickWorkspaceViaDialog(mainWindow).catch((error: unknown) => {
-              console.error("[main] pickWorkspaceViaDialog failed", error);
-            });
-          },
-        },
-        { type: "separator" },
-        { role: "close" },
-      ],
-    },
-    { role: "editMenu" },
-    { role: "viewMenu" },
-    { role: "windowMenu" },
+    ...(isMac ? [appMenu] : []),
+    { label: mainT("menu.file"), submenu: fileMenu },
+    { label: mainT("menu.edit"), submenu: editMenu },
+    { label: mainT("menu.view"), submenu: viewMenu },
+    { label: mainT("menu.window"), submenu: windowMenu },
   ];
 
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
@@ -1137,14 +1236,25 @@ app
       getWindow: () => mainWindow,
       shouldKeepSessionDialogs: (sessionRef) => isSessionVisibleInAnotherWindow(sessionRef),
       driverOptions,
+      resolveEffectiveLocale,
       generateThreadTitleOverride: async (workspace, options) =>
         generateThreadTitleOverride?.(workspace, options),
     });
     await store.initialize();
     themeManager.setMode(store.state.themeMode);
+    applyMainLocale(store.state.locale);
+    appliedLocale = store.state.locale;
     integratedTerminalShell = (await store.getState()).integratedTerminalShell;
     stopPruningTerminals = store.subscribe((state) => {
       integratedTerminalShell = state.integratedTerminalShell;
+      // The shell (menu labels, native dialog titles) must follow the renderer
+      // when the language changes; rebuilding the menu is the only way Electron
+      // lets us retitle it.
+      if (appliedLocale !== state.locale) {
+        appliedLocale = state.locale;
+        applyMainLocale(state.locale);
+        installApplicationMenu();
+      }
       const workspacePaths = state.workspaces.map((workspace) => workspace.path);
       const workspacePathSignature = workspacePaths.join("\0");
       if (workspacePathSignature !== retainedTerminalWorkspacePathSignature) {
@@ -1228,6 +1338,9 @@ app
     ipcMain.handle(desktopIpc.setThemePresetId, (event, presetId: ThemePresetId) =>
       runWindowScopedForEvent(event, () => store.setThemePresetId(presetId)),
     );
+    ipcMain.handle(desktopIpc.setLocalePreference, (event, preference: LocalePreference) =>
+      runWindowScopedForEvent(event, () => store.setLocalePreference(preference)),
+    );
     ipcMain.handle(desktopIpc.openExternal, (_event, url: string) => {
       const parsed = parseExternalWebUrl(url);
       if (!parsed) {
@@ -1244,6 +1357,7 @@ app
     ipcMain.handle(desktopIpc.addWorkspacePath, (event, workspacePath: string) =>
       runWindowScopedForEvent(event, () => store.addWorkspace(workspacePath)),
     );
+    ipcMain.handle(desktopIpc.discoverPiProjects, () => store.discoverPiProjects());
     ipcMain.handle(desktopIpc.pickWorkspace, (event) =>
       pickWorkspaceViaDialog(BrowserWindow.fromWebContents(event.sender)),
     );
@@ -1307,6 +1421,11 @@ app
     );
     ipcMain.handle(desktopIpc.setSidebarCollapsed, (event, collapsed: boolean) =>
       runWindowScopedForEvent(event, () => store.setSidebarCollapsed(collapsed)),
+    );
+    ipcMain.handle(
+      desktopIpc.setWorkspaceCollapsed,
+      (event, workspaceId: string, collapsed: boolean) =>
+        runWindowScopedForEvent(event, () => store.setWorkspaceCollapsed(workspaceId, collapsed)),
     );
     ipcMain.handle(desktopIpc.refreshRuntime, (event, workspaceId?: string) =>
       runWindowScopedForEvent(event, () => store.refreshRuntime(workspaceId)),
@@ -1434,6 +1553,25 @@ app
       return nextState;
     });
     ipcMain.handle(
+      desktopIpc.setBackgroundImageSettings,
+      (event, patch: Parameters<DesktopAppStore["setBackgroundImageSettings"]>[0]) =>
+        runWindowScopedForEvent(event, () => store.setBackgroundImageSettings(patch)),
+    );
+    ipcMain.handle(desktopIpc.pickBackgroundImageFile, async (event) => {
+      const window = resolveDialogWindow(BrowserWindow.fromWebContents(event.sender));
+      const sourcePath = await pickBackgroundImagePathViaDialog(window);
+      if (!sourcePath) {
+        return stateForWindow(window);
+      }
+      return runWindowScopedForWindow(window, () =>
+        store.setBackgroundImageFileFromPath(sourcePath),
+      );
+    });
+    ipcMain.handle(desktopIpc.clearBackgroundImageFile, (event) =>
+      runWindowScopedForEvent(event, () => store.clearBackgroundImageFile()),
+    );
+    ipcMain.handle(desktopIpc.readBackgroundImageSource, () => store.readBackgroundImageSource());
+    ipcMain.handle(
       desktopIpc.terminalEnsurePanel,
       (
         event,
@@ -1553,11 +1691,11 @@ app
       const result = window
         ? await dialog.showOpenDialog(window, {
             properties: ["openFile", "multiSelections"],
-            title: "Attach files",
+            title: mainT("dialog.attachFiles"),
           })
         : await dialog.showOpenDialog({
             properties: ["openFile", "multiSelections"],
-            title: "Attach files",
+            title: mainT("dialog.attachFiles"),
           });
       if (result.canceled || result.filePaths.length === 0) {
         return stateForWindow(window);

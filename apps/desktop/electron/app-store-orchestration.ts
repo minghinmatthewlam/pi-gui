@@ -41,6 +41,7 @@ import type {
   ReadThreadToolDetails,
   SendMessageToThreadToolDetails,
 } from "./orchestration-runtime";
+import { mainT } from "./i18n";
 
 const CHILD_TITLE_LIMIT = 56;
 const MAX_CHILD_TRANSCRIPT_MESSAGES = 40;
@@ -302,20 +303,20 @@ export async function sendChildThreadFollowUp(
   await store.initialize();
   const text = input.text.trim();
   if (!text) {
-    return store.withError("Child thread follow-up cannot be empty.");
+    return store.withError(mainT("storeError.childFollowUpEmpty"));
   }
 
   const child = store.state.orchestrationChildren.find((entry) => entry.id === input.childThreadId);
   if (!child) {
-    return store.withError("Unknown child thread.");
+    return store.withError(mainT("storeError.unknownChildThread"));
   }
   if (!child.childSessionId) {
-    return store.withError("Legacy child thread records are read-only.");
+    return store.withError(mainT("storeError.legacyChildReadOnly"));
   }
 
   const childRef = childSessionRef(child);
   if (!store.sessionFromState(childRef)) {
-    return store.withError("Child thread session is no longer available.");
+    return store.withError(mainT("storeError.childSessionGone"));
   }
 
   await submitComposerToSession(store, childRef, text, [], {
@@ -339,7 +340,7 @@ export async function setChildSupervisionLoopGate(
   await store.initialize();
   const child = store.state.orchestrationChildren.find((entry) => entry.id === input.childThreadId);
   if (!child) {
-    return store.withError("Unknown child thread.");
+    return store.withError(mainT("storeError.unknownChildThread"));
   }
 
   // Stopping supervision must also stop the child agent: otherwise the loop

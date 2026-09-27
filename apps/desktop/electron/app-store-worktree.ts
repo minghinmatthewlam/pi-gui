@@ -52,6 +52,9 @@ export async function createWorktree(
       throw error;
     }
 
+    // Creating a worktree adds a workspace under the root group; reveal it so the
+    // freshly selected worktree is not hidden behind a collapsed group.
+    store.revealWorkspaceGroup(input.workspaceId);
     return store.refreshState({
       selectedWorkspaceId: created.path,
       selectedSessionId: "",
@@ -167,6 +170,7 @@ export async function startThread(
     // Set selection eagerly so that any subscription replay events
     // (fired by ensureSessionReady inside refreshState) read the new
     // session ID instead of the stale one.
+    store.revealWorkspaceGroup(input.rootWorkspaceId);
     store.state = {
       ...store.state,
       selectedWorkspaceId: session.ref.workspaceId,

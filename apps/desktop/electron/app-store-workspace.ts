@@ -7,6 +7,7 @@ import type {
 import { toSessionRef } from "./app-store-utils";
 import type { AppStoreInternals, RefreshStateOptions } from "./app-store-internals";
 import { NEW_THREAD_PLACEHOLDER_TITLE } from "./thread-title-constants";
+import { mainT } from "./i18n";
 
 function fallbackSelectionAfterWorkspaceRemoval(
   state: DesktopAppState,
@@ -72,7 +73,7 @@ export async function renameWorkspace(
   await store.initialize();
   const nextName = displayName.trim();
   if (!nextName) {
-    return store.withError("Workspace name cannot be empty.");
+    return store.withError(mainT("storeError.workspaceNameEmpty"));
   }
 
   return store.withErrorHandling(async () => {
@@ -147,7 +148,7 @@ export async function renameSession(
   await store.initialize();
   const nextTitle = title.trim();
   if (!nextTitle) {
-    return store.withError("Thread title cannot be empty.");
+    return store.withError(mainT("storeError.threadTitleEmpty"));
   }
 
   return store.withErrorHandling(async () => {
@@ -284,6 +285,7 @@ export async function createSession(
     store.sessionState.transcriptCache.set(key, []);
     store.sessionState.loadedTranscriptKeys.add(key);
     store.updateSessionConfig(snapshot.ref, snapshot.config);
+    store.revealWorkspaceGroup(input.workspaceId);
     store.state = {
       ...store.state,
       selectedWorkspaceId: snapshot.ref.workspaceId,

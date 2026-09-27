@@ -1,6 +1,8 @@
 import type {
   AppView,
+  BackgroundImageSettings,
   ExtensionCommandCompatibilityRecord,
+  LocalePreference,
   ModelSettingsScopeMode,
   NotificationPreferences,
   OrchestrationEvidenceRecord,
@@ -10,12 +12,13 @@ import type {
   ThemeMode,
   ThemePresetId,
 } from "../src/desktop-state";
-import { isThemeMode, isThemePresetId } from "../src/desktop-state";
+import { isLocalePreference, isThemeMode, isThemePresetId } from "../src/desktop-state";
+import { normalizeBackgroundImageSettings } from "../src/background-image";
 import type { ModelSettingsSnapshot } from "@pi-gui/session-driver/runtime-types";
 import { readJsonWithBackup, writeFileAtomicQueued } from "./atomic-file-write";
 
 export interface PersistedUiState {
-  readonly version?: 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15;
+  readonly version?: 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18;
   readonly selectedWorkspaceId?: string;
   readonly selectedSessionId?: string;
   readonly activeView?: AppView;
@@ -34,10 +37,13 @@ export interface PersistedUiState {
   readonly modelSettingsScopeMode?: ModelSettingsScopeMode;
   readonly appGlobalModelSettings?: ModelSettingsSnapshot;
   readonly sidebarCollapsed?: boolean;
+  readonly collapsedWorkspaces?: Record<string, boolean>;
   readonly allowMultiple?: boolean;
   readonly enableTransparency?: boolean;
+  readonly backgroundImage?: BackgroundImageSettings;
   readonly themeMode?: ThemeMode;
   readonly themePresetId?: ThemePresetId;
+  readonly localePreference?: LocalePreference;
   readonly orchestrationChildren?: readonly OrchestrationChildThread[];
 }
 
@@ -95,12 +101,15 @@ export async function readPersistedUiState(
     appGlobalModelSettings: toPersistedModelSettingsSnapshot(candidate.appGlobalModelSettings),
     sidebarCollapsed:
       typeof candidate.sidebarCollapsed === "boolean" ? candidate.sidebarCollapsed : undefined,
+    collapsedWorkspaces: toBooleanRecord(candidate.collapsedWorkspaces),
     allowMultiple:
       typeof candidate.allowMultiple === "boolean" ? candidate.allowMultiple : undefined,
     enableTransparency:
       typeof candidate.enableTransparency === "boolean" ? candidate.enableTransparency : undefined,
+    backgroundImage: normalizeBackgroundImageSettings(candidate.backgroundImage),
     themeMode: toThemeMode(candidate.themeMode),
     themePresetId: toThemePresetId(candidate.themePresetId),
+    localePreference: toLocalePreference(candidate.localePreference),
     orchestrationChildren: toPersistedOrchestrationChildren(candidate.orchestrationChildren),
     composerAttachmentsBySession: toObjectArrayRecord(candidate.composerAttachmentsBySession),
     transcripts: toObjectArrayRecord(candidate.transcripts),
@@ -114,7 +123,7 @@ export async function writePersistedUiState(
   const serialized = `${JSON.stringify(
     {
       ...payload,
-      version: 15,
+      version: 18,
     } satisfies PersistedUiState,
     null,
     2,
@@ -130,6 +139,10 @@ function toThemePresetId(value: unknown): ThemePresetId | undefined {
   return isThemePresetId(value) ? value : undefined;
 }
 
+function toLocalePreference(value: unknown): LocalePreference | undefined {
+  return isLocalePreference(value) ? value : undefined;
+}
+
 function toAppView(value: unknown): AppView | undefined {
   return value === "threads" ||
     value === "new-thread" ||
@@ -141,7 +154,7 @@ function toAppView(value: unknown): AppView | undefined {
 }
 
 function toPersistedVersion(value: unknown): NonNullable<PersistedUiState["version"]> | undefined {
-  return typeof value === "number" && Number.isInteger(value) && value >= 2 && value <= 15
+  return typeof value === "number" && Number.isInteger(value) && value >= 2 && value <= 18
     ? (value as NonNullable<PersistedUiState["version"]>)
     : undefined;
 }
@@ -425,6 +438,18 @@ function toStringRecord(value: unknown): Record<string, string> | undefined {
   const entries = Object.entries(candidate).filter(
     (entry): entry is [string, string] =>
       Boolean(entry[0]) && typeof entry[1] === "string" && Boolean(entry[1]),
+  );
+  return entries.length > 0 ? Object.fromEntries(entries) : undefined;
+}
+
+function toBooleanRecord(value: unknown): Record<string, boolean> | undefined {
+  const candidate = objectRecord(value);
+  if (!candidate) {
+    return undefined;
+  }
+
+  const entries = Object.entries(candidate).filter(
+    (entry): entry is [string, boolean] => Boolean(entry[0]) && typeof entry[1] === "boolean",
   );
   return entries.length > 0 ? Object.fromEntries(entries) : undefined;
 }

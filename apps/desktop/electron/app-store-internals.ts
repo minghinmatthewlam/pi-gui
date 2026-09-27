@@ -24,6 +24,7 @@ import type {
   SessionStateMap,
 } from "./session-state-map";
 import type { GitWorktreeManager } from "./worktree-manager";
+import type { BackgroundImageFileStore } from "./background-image-file";
 import type { JsonFileStore } from "./json-file-store";
 import type { PendingRuntimeCommandExecution } from "./extension-command-compatibility";
 
@@ -49,6 +50,7 @@ export interface AppStoreInternals {
   readonly worktreeManager: GitWorktreeManager;
   readonly worktreeRoot: string;
   readonly attachmentStore: JsonFileStore<ComposerAttachment[]>;
+  readonly backgroundImageFileStore: BackgroundImageFileStore;
 
   /* ── Shared helpers (called by extracted method groups) ── */
   initialize(): Promise<void>;
@@ -60,6 +62,7 @@ export interface AppStoreInternals {
   withErrorHandling(fn: () => Promise<DesktopAppState>): Promise<DesktopAppState>;
   selectSessionFast(target: WorkspaceSessionTarget): Promise<DesktopAppState>;
   workspaceRefFromState(workspaceId: string): WorkspaceRef | undefined;
+  revealWorkspaceGroup(workspaceId: string): void;
   selectedSessionRef(): SessionRef | undefined;
   getExtensionFilePath(workspaceId: string, filePath: string): string | undefined;
   sessionFromState(
