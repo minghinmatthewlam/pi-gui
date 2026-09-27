@@ -8,6 +8,7 @@ import {
   type ChangedFilesResult,
   type BackgroundImageSourcePayload,
   type DesktopNotificationPermissionStatus,
+  type EditorDescriptor,
   type WorkspaceFilePreview,
   type PiDesktopCommand,
   type TerminalDataEvent,
@@ -154,6 +155,12 @@ contextBridge.exposeInMainWorld("piApp", {
     ) as Promise<DesktopAppState>,
   openWorkspaceInFinder: (workspaceId: string) =>
     ipcRenderer.invoke(desktopIpc.openWorkspaceInFinder, workspaceId) as Promise<void>,
+  listAvailableEditors: () =>
+    ipcRenderer.invoke(desktopIpc.listAvailableEditors) as Promise<readonly EditorDescriptor[]>,
+  openWorkspaceInEditor: (workspaceId: string, editorId: string) =>
+    ipcRenderer.invoke(desktopIpc.openWorkspaceInEditor, workspaceId, editorId) as Promise<void>,
+  openPiProjectInEditor: (folderPath: string, editorId: string) =>
+    ipcRenderer.invoke(desktopIpc.openPiProjectInEditor, folderPath, editorId) as Promise<void>,
   createWorktree: (input: CreateWorktreeInput) =>
     ipcRenderer.invoke(desktopIpc.createWorktree, input) as Promise<DesktopAppState>,
   removeWorktree: (input: RemoveWorktreeInput) =>

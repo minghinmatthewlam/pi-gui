@@ -29,6 +29,7 @@ import * as orchestrationTools from "./app-store-orchestration";
 import { getChangedFiles, getFileDiff, stageFile } from "./app-store-diff";
 import { listWorkspaceFiles, readWorkspaceFile } from "./app-store-files";
 import { MAIN_DEV_RELOAD_MARKER } from "./dev-reload-main-probe";
+import { createFolderOpenService, type FolderOpenService } from "./editor-launcher";
 import { NotificationManager } from "./notification-manager";
 import { NotificationPermissionService } from "./notification-permission";
 import { checkForUpdate, initUpdateChecker, openReleasesPage } from "./update-checker";
@@ -81,6 +82,7 @@ let mainWindow: BrowserWindow | null = null;
 let notificationManager: NotificationManager | undefined;
 let notificationPermissionService: NotificationPermissionService | undefined;
 let terminalService: TerminalService | undefined;
+let folderOpenService: FolderOpenService | undefined;
 let integratedTerminalShell = "";
 
 /**
@@ -256,6 +258,33 @@ function getTerminalService(): TerminalService {
     });
   }
   return terminalService;
+}
+
+/**
+ * Detects installed editors and opens folders in them.
+ *
+ * The catalog is cached in the service, so the renderer can ask for it every
+ * time a menu opens without re-probing the disk.
+ */
+function getFolderOpenService(): FolderOpenService {
+  if (!folderOpenService) {
+    folderOpenService = createFolderOpenService({
+      openInFileManager: async (folderPath) => {
+        // `openPath` on a directory is the OS file manager (Explorer / Finder).
+        await shell.openPath(folderPath);
+      },
+    });
+  }
+  return folderOpenService;
+}
+
+/** Guards the path-based editor open: only folders that still exist are opened. */
+async function isExistingDirectory(candidate: string): Promise<boolean> {
+  try {
+    return (await stat(candidate)).isDirectory();
+  } catch {
+    return false;
+  }
 }
 
 // Resolve the bundled application icon. In dev the repo's `resources/icon.png`
@@ -1383,6 +1412,28 @@ app
       }
       await shell.openPath(workspacePath);
     });
+    ipcMain.handle(desktopIpc.listAvailableEditors, () => getFolderOpenService().list());
+    ipcMain.handle(
+      desktopIpc.openWorkspaceInEditor,
+      async (_event, workspaceId: string, editorId: string) => {
+        const workspacePath = store.getWorkspacePath(workspaceId);
+        if (!workspacePath) {
+          throw new Error(`Unknown workspace: ${workspaceId}`);
+        }
+        await getFolderOpenService().open(editorId, workspacePath);
+      },
+    );
+    ipcMain.handle(
+      desktopIpc.openPiProjectInEditor,
+      async (_event, folderPath: string, editorId: string) => {
+        // Pi-history folders are not workspaces yet, so the path comes from the
+        // renderer; re-check it here instead of trusting the payload.
+        if (!(await isExistingDirectory(folderPath))) {
+          throw new Error(`Unknown pi project folder: ${folderPath}`);
+        }
+        await getFolderOpenService().open(editorId, folderPath);
+      },
+    );
     ipcMain.handle(desktopIpc.createWorktree, (event, input: CreateWorktreeInput) =>
       runWindowScopedForEvent(event, () => store.createWorktree(input)),
     );

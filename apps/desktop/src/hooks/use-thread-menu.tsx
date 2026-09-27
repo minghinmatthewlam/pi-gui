@@ -8,8 +8,10 @@ import {
   type SetStateAction,
 } from "react";
 import type { DesktopAppState, WorkspaceSessionTarget } from "../desktop-state";
-import type { PiDesktopApi } from "../ipc";
+import type { EditorDescriptor, PiDesktopApi } from "../ipc";
 import type { ThreadListEntry } from "../thread-groups";
+import { openFolderInTarget } from "../folder-open";
+import { useDetectedEditors } from "./use-detected-editors";
 
 interface UseThreadMenuParams {
   readonly api: PiDesktopApi;
@@ -25,17 +27,25 @@ export interface ThreadMenuState {
   readonly renameSessionId: string | null;
   readonly renameDraft: string;
   readonly setRenameDraft: Dispatch<SetStateAction<string>>;
+  /** Editors detected on this machine; `undefined` until the first menu probe finishes. */
+  readonly editors: readonly EditorDescriptor[] | undefined;
+  /** Host platform, used to name the file manager in the last menu entry. */
+  readonly platform: NodeJS.Platform;
   readonly menuWrapRef: RefObject<HTMLSpanElement | null>;
+  readonly menuPanelRef: RefObject<HTMLDivElement | null>;
+  /** Row or button the open menu hangs off; `null` until the first open. */
+  readonly menuAnchor: HTMLElement | null;
   readonly renamePanelRef: RefObject<HTMLFormElement | null>;
   readonly renameInputRef: RefObject<HTMLInputElement | null>;
-  readonly toggleMenu: (sessionId: string) => void;
-  readonly openMenu: (sessionId: string) => void;
+  readonly toggleMenu: (sessionId: string, anchor: HTMLElement) => void;
+  readonly openMenu: (sessionId: string, anchor: HTMLElement) => void;
   readonly startRename: (thread: ThreadListEntry) => void;
   readonly submitRename: (thread: ThreadListEntry) => void;
   readonly cancelRename: () => void;
   readonly archiveOrRestore: (thread: ThreadListEntry) => void;
   readonly markRead: (thread: ThreadListEntry) => void;
   readonly copySessionId: (thread: ThreadListEntry) => void;
+  readonly openInEditor: (thread: ThreadListEntry, editorId: string) => void;
   readonly runMenuAction: (event: ReactMouseEvent<HTMLElement>, action: () => void) => void;
 }
 
@@ -48,8 +58,11 @@ export function useThreadMenu({
   const [renameSessionId, setRenameSessionId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState("");
   const menuWrapRef = useRef<HTMLSpanElement | null>(null);
+  const menuPanelRef = useRef<HTMLDivElement | null>(null);
   const renamePanelRef = useRef<HTMLFormElement | null>(null);
   const renameInputRef = useRef<HTMLInputElement | null>(null);
+  const [menuAnchor, setMenuAnchor] = useState<HTMLElement | null>(null);
+  const { editors, loadEditors } = useDetectedEditors(api);
 
   useEffect(() => {
     if (renameSessionId) {
@@ -62,7 +75,12 @@ export function useThreadMenu({
     const handlePointerDown = (event: MouseEvent) => {
       const target = event.target;
       if (!(target instanceof Node)) return;
-      if (!menuWrapRef.current?.contains(target) && !renamePanelRef.current?.contains(target)) {
+      // The menu lives in a portal, so the panel is not inside the row any more.
+      const inside =
+        (menuWrapRef.current?.contains(target) ?? false) ||
+        (menuPanelRef.current?.contains(target) ?? false) ||
+        (renamePanelRef.current?.contains(target) ?? false);
+      if (!inside) {
         setMenuSessionId(null);
         setRenameSessionId(null);
       }
@@ -97,15 +115,23 @@ export function useThreadMenu({
     renameSessionId,
     renameDraft,
     setRenameDraft,
+    editors,
+    platform: api.platform,
     menuWrapRef,
+    menuPanelRef,
+    menuAnchor,
     renamePanelRef,
     renameInputRef,
-    toggleMenu: (sessionId) => {
+    toggleMenu: (sessionId, anchor) => {
+      loadEditors();
       setRenameSessionId(null);
+      setMenuAnchor(anchor);
       setMenuSessionId((current) => (current === sessionId ? null : sessionId));
     },
-    openMenu: (sessionId) => {
+    openMenu: (sessionId, anchor) => {
+      loadEditors();
       setRenameSessionId(null);
+      setMenuAnchor(anchor);
       setMenuSessionId(sessionId);
     },
     startRename: (thread) => {
@@ -137,6 +163,12 @@ export function useThreadMenu({
       void navigator.clipboard.writeText(thread.session.id).catch((error: unknown) => {
         console.error("[renderer] navigator.clipboard.writeText failed", error);
       });
+    },
+    openInEditor: (thread, editorId) => {
+      setMenuSessionId(null);
+      // The main process resolves the workspace path, so worktree threads open
+      // their own checkout rather than the root folder.
+      openFolderInTarget(api, { kind: "workspace", workspaceId: thread.workspaceId }, editorId);
     },
     runMenuAction: (event, action) => {
       event.preventDefault();

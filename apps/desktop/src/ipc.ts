@@ -53,6 +53,22 @@ export type CustomProviderProbeResult =
 
 export type { BackgroundImageSourcePayload } from "./background-image";
 
+/**
+ * `editorId` slot value that opens the folder with the OS file manager instead
+ * of an editor. It is `shell.openPath`, i.e. the OS default app for a
+ * directory, which is Explorer / Finder / the desktop's file manager.
+ */
+export const FILE_MANAGER_OPEN_ID = "file-manager";
+
+/**
+ * A code editor found on this machine. `id` is stable across machines and
+ * locales (used for IPC); `label` is the product name shown in the menu.
+ */
+export interface EditorDescriptor {
+  readonly id: string;
+  readonly label: string;
+}
+
 export const desktopIpc = {
   stateRequest: "pi-gui:state-request",
   stateChanged: "pi-gui:state-changed",
@@ -70,6 +86,9 @@ export const desktopIpc = {
   reorderWorkspaces: "pi-gui:reorder-workspaces",
   reorderPinnedSessions: "pi-gui:reorder-pinned-sessions",
   openWorkspaceInFinder: "pi-gui:open-workspace-in-finder",
+  listAvailableEditors: "pi-gui:list-available-editors",
+  openWorkspaceInEditor: "pi-gui:open-workspace-in-editor",
+  openPiProjectInEditor: "pi-gui:open-pi-project-in-editor",
   createWorktree: "pi-gui:create-worktree",
   removeWorktree: "pi-gui:remove-worktree",
   openSkillInFinder: "pi-gui:open-skill-in-finder",
@@ -317,6 +336,12 @@ export interface PiDesktopApi {
   reorderWorkspaces(workspaceOrder: readonly string[]): Promise<DesktopAppState>;
   reorderPinnedSessions(pinnedSessionOrder: readonly string[]): Promise<DesktopAppState>;
   openWorkspaceInFinder(workspaceId: string): Promise<void>;
+  /** Editors detected on this machine, in catalog order; empty when none were found. */
+  listAvailableEditors(): Promise<readonly EditorDescriptor[]>;
+  /** Opens the workspace folder in `editorId` (or the OS file manager for `file-manager`). */
+  openWorkspaceInEditor(workspaceId: string, editorId: string): Promise<void>;
+  /** Opens a folder pi recorded in its history; the main process re-checks it on disk. */
+  openPiProjectInEditor(folderPath: string, editorId: string): Promise<void>;
   createWorktree(input: CreateWorktreeInput): Promise<DesktopAppState>;
   removeWorktree(input: RemoveWorktreeInput): Promise<DesktopAppState>;
   openSkillInFinder(workspaceId: string, filePath: string): Promise<void>;

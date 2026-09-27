@@ -9,7 +9,9 @@ import {
   type SetStateAction,
 } from "react";
 import type { DesktopAppState, WorkspaceRecord, WorktreeRecord } from "../desktop-state";
-import type { PiDesktopApi } from "../ipc";
+import type { EditorDescriptor, PiDesktopApi } from "../ipc";
+import { openFolderInTarget } from "../folder-open";
+import { useDetectedEditors } from "./use-detected-editors";
 
 interface UseWorkspaceMenuParams {
   readonly api: PiDesktopApi | undefined;
@@ -27,15 +29,20 @@ export interface WorkspaceMenuState {
   readonly workspaceRenameId: string | null;
   readonly workspaceRenameDraft: string;
   readonly setWorkspaceRenameDraft: Dispatch<SetStateAction<string>>;
+  /** Editors detected on this machine; `undefined` until the first menu probe finishes. */
+  readonly editors: readonly EditorDescriptor[] | undefined;
   readonly expandedArchivedByWorkspace: Record<string, boolean>;
   readonly isWorkspaceCollapsed: (workspaceId: string) => boolean;
   readonly environmentMenuOpen: boolean;
   readonly setEnvironmentMenuOpen: Dispatch<SetStateAction<boolean>>;
   readonly workspaceMenuWrapRef: RefObject<HTMLSpanElement | null>;
+  readonly workspaceMenuPanelRef: RefObject<HTMLDivElement | null>;
+  /** Row or button the open menu hangs off; `null` until the first open. */
+  readonly workspaceMenuAnchor: HTMLElement | null;
   readonly workspaceRenamePanelRef: RefObject<HTMLFormElement | null>;
   readonly workspaceRenameInputRef: RefObject<HTMLInputElement | null>;
   readonly environmentMenuRef: RefObject<HTMLDivElement | null>;
-  readonly openWorkspaceMenu: (workspaceId: string) => void;
+  readonly openWorkspaceMenu: (workspaceId: string, anchor: HTMLElement) => void;
   readonly closeWorkspaceMenu: () => void;
   readonly startRename: (workspace: WorkspaceRecord) => void;
   readonly submitRename: (workspace: WorkspaceRecord) => void;
@@ -51,6 +58,7 @@ export interface WorkspaceMenuState {
   ) => void;
   readonly removeWorktree: (workspaceId: string, worktree: WorktreeRecord) => void;
   readonly selectWorkspace: (workspaceId: string) => void;
+  readonly openInEditor: (workspaceId: string, editorId: string) => void;
   readonly runWorkspaceMenuAction: (
     event: ReactMouseEvent<HTMLElement>,
     action: () => void,
@@ -67,11 +75,14 @@ export function useWorkspaceMenu(params: UseWorkspaceMenuParams): WorkspaceMenuS
     Record<string, boolean>
   >({});
   const [environmentMenuOpen, setEnvironmentMenuOpen] = useState(false);
+  const { editors, loadEditors } = useDetectedEditors(api);
 
   const workspaceMenuWrapRef = useRef<HTMLSpanElement | null>(null);
+  const workspaceMenuPanelRef = useRef<HTMLDivElement | null>(null);
   const workspaceRenamePanelRef = useRef<HTMLFormElement | null>(null);
   const workspaceRenameInputRef = useRef<HTMLInputElement | null>(null);
   const environmentMenuRef = useRef<HTMLDivElement | null>(null);
+  const [workspaceMenuAnchor, setWorkspaceMenuAnchor] = useState<HTMLElement | null>(null);
 
   // Focus/select rename input when rename starts
   useEffect(() => {
@@ -91,7 +102,9 @@ export function useWorkspaceMenu(params: UseWorkspaceMenuParams): WorkspaceMenuS
       if (!(target instanceof Node)) {
         return;
       }
-      const menuContains = workspaceMenuWrapRef.current?.contains(target) ?? false;
+      const menuContains =
+        (workspaceMenuWrapRef.current?.contains(target) ?? false) ||
+        (workspaceMenuPanelRef.current?.contains(target) ?? false);
       const renamePanelContains = workspaceRenamePanelRef.current?.contains(target) ?? false;
       const environmentMenuContains = environmentMenuRef.current?.contains(target) ?? false;
       if (!menuContains && !renamePanelContains && !environmentMenuContains) {
@@ -117,7 +130,9 @@ export function useWorkspaceMenu(params: UseWorkspaceMenuParams): WorkspaceMenuS
     };
   }, []);
 
-  const openWorkspaceMenu = (workspaceId: string) => {
+  const openWorkspaceMenu = (workspaceId: string, anchor: HTMLElement) => {
+    loadEditors();
+    setWorkspaceMenuAnchor(anchor);
     setWorkspaceMenuId((current) => (current === workspaceId ? null : workspaceId));
   };
 
@@ -254,6 +269,11 @@ export function useWorkspaceMenu(params: UseWorkspaceMenuParams): WorkspaceMenuS
     );
   };
 
+  const openInEditor = (workspaceId: string, editorId: string) => {
+    setWorkspaceMenuId(null);
+    openFolderInTarget(api, { kind: "workspace", workspaceId }, editorId);
+  };
+
   const runWorkspaceMenuAction = (event: ReactMouseEvent<HTMLElement>, action: () => void) => {
     event.preventDefault();
     event.stopPropagation();
@@ -266,11 +286,14 @@ export function useWorkspaceMenu(params: UseWorkspaceMenuParams): WorkspaceMenuS
     workspaceRenameId,
     workspaceRenameDraft,
     setWorkspaceRenameDraft,
+    editors,
     expandedArchivedByWorkspace,
     isWorkspaceCollapsed,
     environmentMenuOpen,
     setEnvironmentMenuOpen,
     workspaceMenuWrapRef,
+    workspaceMenuPanelRef,
+    workspaceMenuAnchor,
     workspaceRenamePanelRef,
     workspaceRenameInputRef,
     environmentMenuRef,
@@ -286,6 +309,7 @@ export function useWorkspaceMenu(params: UseWorkspaceMenuParams): WorkspaceMenuS
     createWorktree,
     removeWorktree,
     selectWorkspace,
+    openInEditor,
     runWorkspaceMenuAction,
   };
 }

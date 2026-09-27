@@ -64,8 +64,19 @@ const en = {
       rescan: "Rescan pi history",
       scanning: "Scanning pi history…",
       empty: "No unopened folders found.",
+      actionsFor: "Folder actions for {{name}}",
       sessionCount_one: "{{count}} session",
       sessionCount_other: "{{count}} sessions",
+    },
+    editor: {
+      openIn: "Open in {{editor}}",
+      openInFileManager: "Open in {{fileManager}}",
+      noneDetected: "No editors detected",
+      fileManager: {
+        finder: "Finder",
+        explorer: "File Explorer",
+        files: "file manager",
+      },
     },
     workspace: {
       actionsFor: "Workspace actions for {{name}}",
@@ -826,8 +837,19 @@ const zhCN: typeof en = {
       rescan: "重新扫描 pi 历史记录",
       scanning: "正在扫描 pi 历史记录…",
       empty: "没有发现未打开的文件夹。",
+      actionsFor: "「{{name}}」的文件夹操作",
       sessionCount_one: "{{count}} 个会话",
       sessionCount_other: "{{count}} 个会话",
+    },
+    editor: {
+      openIn: "在 {{editor}} 中打开",
+      openInFileManager: "在{{fileManager}}中打开",
+      noneDetected: "未检测到可用编辑器",
+      fileManager: {
+        finder: "访达",
+        explorer: "文件资源管理器",
+        files: "文件管理器",
+      },
     },
     workspace: {
       actionsFor: "「{{name}}」的工作区操作",

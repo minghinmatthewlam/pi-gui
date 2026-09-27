@@ -441,16 +441,36 @@ body.shell-row-resizing * {
   background: transparent;
 }
 
+/*
+ * Portalled into `document.body` (see `src/anchored-menu.tsx`), so it is fixed
+ * to the window instead of nested in a row: the sidebar sections scroll and
+ * clip, and a nested menu got cut off at the section edge or hidden behind the
+ * pane next to it. `top`/`left` come from the placement calculation, which
+ * also flips the menu above the anchor when there is no room below.
+ *
+ * `z-index: 50` sits above the narrow-window sidebar drawer (40) and the modal
+ * backdrops (30/34), but stays below the titlebar toggle (80), which has to
+ * keep working as the way out of that drawer.
+ *
+ * Its surface is deliberately the opaque token: a menu is read while the
+ * transcript scrolls behind it, so neither window transparency nor a background
+ * image is allowed to show through it (no `backdrop-filter` either).
+ */
 .workspace-menu {
-  position: absolute;
-  top: calc(100% + 8px);
-  right: 0;
-  z-index: 10;
+  position: fixed;
+  z-index: 50;
   min-width: 160px;
+  /* A full editor catalog can make this list taller than the window; never let
+     it run past the viewport. `overflow-x: hidden` is load-bearing: a
+     non-visible `overflow-y` computes `overflow-x` to `auto` as well, which
+     puts a spurious horizontal scrollbar on a shrink-to-fit popup. */
+  max-height: calc(100vh - 16px);
+  overflow-x: hidden;
+  overflow-y: auto;
   padding: 6px;
   border-radius: var(--radius-2xl);
   border: 1px solid var(--line);
-  background: var(--surface);
+  background: var(--surface-solid);
   box-shadow: var(--shadow-xl);
   display: grid;
   gap: 2px;
@@ -483,6 +503,21 @@ body.shell-row-resizing * {
 
 .workspace-menu__item--danger {
   color: var(--error);
+}
+
+/* Separates the thread/workspace actions from the "open in …" editor list. */
+.workspace-menu__divider {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--line);
+}
+
+.workspace-menu__note {
+  margin: 0;
+  padding: 7px 11px;
+  color: var(--muted-soft);
+  font-size: 12px;
+  white-space: nowrap;
 }
 
 .workspace-rename {
@@ -802,13 +837,7 @@ body.shell-row-resizing * {
   line-height: 1;
 }
 
-.session-row__menu {
-  top: calc(100% + 4px);
-  right: -6px;
-  z-index: 20;
-}
-
-.session-row:has(.session-row__menu) .session-row__menu-button {
+.session-row[data-menu-open] .session-row__menu-button {
   opacity: 1;
   visibility: visible;
   pointer-events: auto;
@@ -976,6 +1005,10 @@ body.shell-row-resizing * {
   padding: 6px 8px;
   border-radius: var(--radius-lg);
   text-align: left;
+}
+
+.pi-history__row {
+  display: grid;
 }
 
 .pi-history__item:hover {

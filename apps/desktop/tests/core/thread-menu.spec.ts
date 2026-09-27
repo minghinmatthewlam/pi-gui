@@ -74,7 +74,8 @@ test("thread menu supports rename, archive/restore, mark read, copy id, and righ
     await expect(row).toHaveAttribute("data-sidebar-indicator", "unseen");
 
     await row.click({ button: "right" });
-    const menu = row.getByRole("menu");
+    // The menu is portalled into the document body, so it is not inside the row.
+    const menu = window.locator(".workspace-menu");
     await expect(menu.getByRole("button", { name: "Rename thread" })).toBeVisible();
     await expect(menu.getByRole("button", { name: "Archive" })).toBeVisible();
     await expect(menu.getByRole("button", { name: "Mark as read" })).toBeVisible();
@@ -87,7 +88,10 @@ test("thread menu supports rename, archive/restore, mark read, copy id, and righ
       .toBe(target!.sessionId);
 
     await row.click({ button: "right" });
-    await row.getByRole("menu").getByRole("button", { name: "Mark as read" }).click();
+    await window
+      .locator(".workspace-menu")
+      .getByRole("button", { name: "Mark as read" })
+      .click();
     await expect(row).toHaveAttribute("data-sidebar-indicator", "none");
     await captureProof(window, "02-marked-read.png");
 
@@ -125,7 +129,10 @@ test("thread menu supports rename, archive/restore, mark read, copy id, and righ
 
     await row.hover();
     await row.locator(".session-row__menu-button").click();
-    await row.getByRole("menu").getByRole("button", { name: "Rename thread" }).click();
+    await window
+      .locator(".workspace-menu")
+      .getByRole("button", { name: "Rename thread" })
+      .click();
     const renameInput = window.getByLabel(`Rename thread ${targetTitle}`);
     await renameInput.fill(renamedTitle);
     await window.getByRole("button", { name: "Save" }).click();
@@ -135,7 +142,10 @@ test("thread menu supports rename, archive/restore, mark read, copy id, and righ
 
     await row.hover();
     await row.locator(".session-row__menu-button").click();
-    await row.getByRole("menu").getByRole("button", { name: "Archive" }).click();
+    await window
+      .locator(".workspace-menu")
+      .getByRole("button", { name: "Archive" })
+      .click();
     await expect(
       window.locator(".session-list > .session-row", { hasText: renamedTitle }),
     ).toHaveCount(0);
@@ -148,7 +158,10 @@ test("thread menu supports rename, archive/restore, mark read, copy id, and righ
       hasText: renamedTitle,
     });
     await archivedRow.click({ button: "right" });
-    await archivedRow.getByRole("menu").getByRole("button", { name: "Restore" }).click();
+    await window
+      .locator(".workspace-menu")
+      .getByRole("button", { name: "Restore" })
+      .click();
     await expect(
       window.locator(".session-list > .session-row", { hasText: renamedTitle }),
     ).toHaveCount(1);
@@ -178,7 +191,9 @@ test("rename shortcut hint shows in menu and Cmd+Shift+R renames current thread"
     const row = window.locator(".session-row", { hasText: targetTitle }).first();
     await row.hover();
     await row.locator(".session-row__menu-button").click();
-    const renameItem = row.getByRole("menu").getByRole("button", { name: "Rename thread" });
+    const renameItem = window
+      .locator(".workspace-menu")
+      .getByRole("button", { name: "Rename thread" });
     await expect(renameItem.locator(".workspace-menu__shortcut")).toHaveText(expectedHint);
     await captureProof(window, "07-rename-hint.png");
     await window.keyboard.press("Escape");

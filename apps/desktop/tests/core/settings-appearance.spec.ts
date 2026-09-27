@@ -28,7 +28,7 @@ const pageLightTokenNames = [
   "--window",
   "--sidebar",
   "--main",
-  "--surface",
+  "--surface-solid",
   "--surface-muted",
   "--line",
   "--text",
@@ -57,6 +57,30 @@ test("toggles and restores window transparency", async () => {
     await transparencyToggle.click();
     await expect.poll(async () => (await getDesktopState(window)).enableTransparency).toBe(true);
     await expect.poll(() => hasTransparencyClass(window)).toBe(true);
+
+    // The effective panel fill really is translucent now...
+    await expect
+      .poll(() =>
+        window.evaluate(() =>
+          getComputedStyle(document.documentElement).getPropertyValue("--surface").trim(),
+        ),
+      )
+      .toContain("rgba(");
+
+    // ...but a context menu is still painted with the opaque surface token, so
+    // nothing shows through it (no alpha in the computed background color).
+    const workspaceRow = window.locator(".workspace-row").first();
+    await expect(workspaceRow).toBeVisible();
+    await workspaceRow.click({ button: "right" });
+    const contextMenu = window.locator(".workspace-menu");
+    await expect(contextMenu).toBeVisible();
+    const menuBackground = await contextMenu.evaluate(
+      (element) => getComputedStyle(element).backgroundColor,
+    );
+    expect(menuBackground).toMatch(/^rgb\(/);
+    await window.keyboard.press("Escape");
+    await expect(contextMenu).toHaveCount(0);
+
     await expect
       .poll(async () => {
         const persisted = JSON.parse(

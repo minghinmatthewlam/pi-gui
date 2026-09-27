@@ -47,6 +47,9 @@ import { formatRelativeTime } from "./string-utils";
 import { useTranslation } from "./i18n";
 import type { WorkspaceMenuState } from "./hooks/use-workspace-menu";
 import { useThreadMenu, type ThreadMenuState } from "./hooks/use-thread-menu";
+import { usePiHistoryMenu } from "./hooks/use-pi-history-menu";
+import { EditorMenuItems, FileManagerMenuItem } from "./editor-menu-items";
+import { AnchoredMenu } from "./anchored-menu";
 import {
   comparePinnedThreads,
   sessionThreadKey,
@@ -138,6 +141,7 @@ export function Sidebar(props: SidebarProps) {
     savePiHistoryHeight(height);
   }, []);
   const threadMenu = useThreadMenu({ api, setSnapshot, updateSnapshot });
+  const piHistoryMenu = usePiHistoryMenu(api);
 
   // Cmd+Shift+R renames the currently selected thread (same flow as the
   // "Rename thread" context-menu item).
@@ -541,16 +545,42 @@ export function Sidebar(props: SidebarProps) {
                 <p className="pi-history__status">{t("sidebar.history.empty")}</p>
               ) : null}
               {discoveredProjects.map((project) => (
-                <button
-                  className="pi-history__item"
+                <div
+                  className="pi-history__row"
                   key={project.path}
-                  onClick={() => onAddDiscoveredProject(project)}
-                  title={project.path}
-                  type="button"
+                  onContextMenu={(event) => {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    piHistoryMenu.toggleProjectMenu(project, event.currentTarget);
+                  }}
                 >
-                  <span className="pi-history__item-name">{project.name}</span>
-                  <span className="pi-history__item-meta">{projectMetaLabel(project, t)}</span>
-                </button>
+                  <button
+                    className="pi-history__item"
+                    onClick={() => onAddDiscoveredProject(project)}
+                    title={project.path}
+                    type="button"
+                  >
+                    <span className="pi-history__item-name">{project.name}</span>
+                    <span className="pi-history__item-meta">{projectMetaLabel(project, t)}</span>
+                  </button>
+                  {piHistoryMenu.openProjectPath === project.path ? (
+                    <AnchoredMenu
+                      anchor={piHistoryMenu.menuAnchor}
+                      ariaLabel={t("sidebar.history.actionsFor", { name: project.name })}
+                      className="workspace-menu"
+                      panelRef={piHistoryMenu.panelRef}
+                    >
+                      <EditorMenuItems
+                        editors={piHistoryMenu.editors}
+                        onOpen={(editorId) => piHistoryMenu.openInEditor(project, editorId)}
+                      />
+                      <FileManagerMenuItem
+                        platform={piHistoryMenu.platform}
+                        onOpen={(editorId) => piHistoryMenu.openInEditor(project, editorId)}
+                      />
+                    </AnchoredMenu>
+                  ) : null}
+                </div>
               ))}
             </div>
           ) : null}
@@ -657,7 +687,15 @@ function WorkspaceGroupContent(
 
   return (
     <>
-      <div className={`workspace-row ${workspaceActive ? "workspace-row--active" : ""}`}>
+      <div
+        className={`workspace-row ${workspaceActive ? "workspace-row--active" : ""}`}
+        onContextMenu={(event) => {
+          // The repo row itself is a right-click target, not just its "…" button.
+          event.preventDefault();
+          event.stopPropagation();
+          wsMenu.openWorkspaceMenu(rootWorkspace.id, event.currentTarget);
+        }}
+      >
         <button
           className={`workspace-row__select ${dragHandleProps ? "workspace-row__select--draggable" : ""}`}
           onClick={() => {
@@ -699,13 +737,18 @@ function WorkspaceGroupContent(
             onClick={(event) => {
               event.preventDefault();
               event.stopPropagation();
-              wsMenu.openWorkspaceMenu(rootWorkspace.id);
+              wsMenu.openWorkspaceMenu(rootWorkspace.id, event.currentTarget);
             }}
           >
             …
           </button>
           {wsMenu.workspaceMenuId === rootWorkspace.id ? (
-            <div className="workspace-menu">
+            <AnchoredMenu
+              anchor={wsMenu.workspaceMenuAnchor}
+              ariaLabel={t("sidebar.workspace.actionsFor", { name: rootWorkspace.name })}
+              className="workspace-menu"
+              panelRef={wsMenu.workspaceMenuPanelRef}
+            >
               <button
                 className="workspace-menu__item"
                 type="button"
@@ -719,6 +762,14 @@ function WorkspaceGroupContent(
               >
                 {t("sidebar.workspace.openFolder")}
               </button>
+              <div className="workspace-menu__divider" role="separator" />
+              <EditorMenuItems
+                editors={wsMenu.editors}
+                onOpen={(editorId) => wsMenu.openInEditor(rootWorkspace.id, editorId)}
+              />
+              {wsMenu.editors && wsMenu.editors.length > 0 ? (
+                <div className="workspace-menu__divider" role="separator" />
+              ) : null}
               {linkedWorktree ? (
                 <button
                   className="workspace-menu__item workspace-menu__item--danger"
@@ -765,7 +816,7 @@ function WorkspaceGroupContent(
               >
                 {t("sidebar.workspace.remove")}
               </button>
-            </div>
+            </AnchoredMenu>
           ) : null}
         </span>
       </div>
@@ -1072,6 +1123,7 @@ const ThreadSessionRow = forwardRef<HTMLDivElement, ThreadSessionRowProps>(
     const indicatorVariant = sessionIndicatorVariant(thread);
     const { t } = useTranslation();
     const pinned = Boolean(thread.session.pinnedAt);
+    const menuOpen = threadMenu?.menuSessionId === thread.session.id;
     const actionContext = showContext
       ? t("sidebar.thread.inContext", { label: thread.contextLabel })
       : "";
@@ -1093,6 +1145,7 @@ const ThreadSessionRow = forwardRef<HTMLDivElement, ThreadSessionRowProps>(
           data-sidebar-indicator={indicatorVariant}
           data-session-pinned={pinned ? "true" : "false"}
           data-session-id={thread.session.id}
+          data-menu-open={menuOpen ? "true" : undefined}
           onClick={() => {
             if (!dragging) onSelect();
           }}
@@ -1100,7 +1153,7 @@ const ThreadSessionRow = forwardRef<HTMLDivElement, ThreadSessionRowProps>(
             if (!threadMenu || overlay) return;
             event.preventDefault();
             event.stopPropagation();
-            threadMenu.openMenu(thread.session.id);
+            threadMenu.openMenu(thread.session.id, event.currentTarget);
           }}
         >
           <button
@@ -1216,13 +1269,21 @@ const ThreadSessionRow = forwardRef<HTMLDivElement, ThreadSessionRowProps>(
                     onClick={(event) => {
                       event.preventDefault();
                       event.stopPropagation();
-                      threadMenu.toggleMenu(thread.session.id);
+                      threadMenu.toggleMenu(thread.session.id, event.currentTarget);
                     }}
                   >
                     …
                   </button>
                   {threadMenu.menuSessionId === thread.session.id ? (
-                    <div className="workspace-menu session-row__menu" role="menu">
+                    <AnchoredMenu
+                      anchor={threadMenu.menuAnchor}
+                      ariaLabel={t("sidebar.thread.actionsFor", {
+                        title: thread.session.title,
+                        context: actionContext,
+                      })}
+                      className="workspace-menu"
+                      panelRef={threadMenu.menuPanelRef}
+                    >
                       <button
                         className="workspace-menu__item"
                         type="button"
@@ -1266,7 +1327,16 @@ const ThreadSessionRow = forwardRef<HTMLDivElement, ThreadSessionRowProps>(
                       >
                         {t("sidebar.thread.copySessionId")}
                       </button>
-                    </div>
+                      <div className="workspace-menu__divider" role="separator" />
+                      <EditorMenuItems
+                        editors={threadMenu.editors}
+                        onOpen={(editorId) => threadMenu.openInEditor(thread, editorId)}
+                      />
+                      <FileManagerMenuItem
+                        platform={threadMenu.platform}
+                        onOpen={(editorId) => threadMenu.openInEditor(thread, editorId)}
+                      />
+                    </AnchoredMenu>
                   ) : null}
                 </span>
               ) : null}

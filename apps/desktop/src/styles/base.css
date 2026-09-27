@@ -6,7 +6,12 @@
   --sidebar-glass: rgba(244, 245, 248, 0.7);
   --main: #f8f8fb;
   --main-glass: rgba(248, 248, 251, 0.6);
-  --surface: #ffffff;
+  --surface-solid: #ffffff;
+  /* `--surface` is the effective panel fill: presets set `--surface-solid` and
+     `.enable-transparency` / `.has-background-image` may swap this to a
+     translucent glass variant. Popups (context menus) use `--surface-solid`
+     directly so the app never shows through them. */
+  --surface: var(--surface-solid);
   --surface-glass: rgba(255, 255, 255, 0.8);
   --surface-muted: #f1f3f7;
   --surface-muted-glass: rgba(241, 243, 247, 0.7);
@@ -63,7 +68,7 @@
   --sidebar-glass: rgba(32, 33, 36, 0.7);
   --main: #1e1f22;
   --main-glass: rgba(30, 31, 34, 0.6);
-  --surface: #2b2d31;
+  --surface-solid: #2b2d31;
   --surface-glass: rgba(43, 45, 49, 0.8);
   --surface-muted: #232428;
   --surface-muted-glass: rgba(35, 36, 40, 0.7);

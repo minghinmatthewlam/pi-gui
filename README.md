@@ -46,6 +46,9 @@ execution all run through upstream `pi`.
 - **Appearance themes** — light and dark, with selectable theme presets.
 - **Native notifications** — get an OS notification when an agent run finishes.
 - **Session archive** — archive threads you're done with to keep the sidebar tidy.
+- **Open in your editor** — right-click a thread or a folder in **pi history** to open
+  that repo in an editor detected on your machine (VS Code, Cursor, Trae, JetBrains,
+  and more), or hand it to your file manager.
 - **Multiple providers** — connect model providers via OAuth or API key under
   **Settings → Providers**.
 
