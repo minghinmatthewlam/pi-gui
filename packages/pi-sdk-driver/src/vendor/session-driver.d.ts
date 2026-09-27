@@ -1,3 +1,6 @@
+// Hand-written mirror of @pi-gui/session-driver's public contract. This ambient
+// declaration shadows the real package for this project, so changes to
+// packages/session-driver/src/types.ts must be mirrored here to stay in sync.
 declare module "@pi-gui/session-driver" {
   export type WorkspaceId = string;
   export type SessionId = string;
@@ -314,6 +317,18 @@ declare module "@pi-gui/session-driver" {
     readonly description?: string;
     readonly source: RuntimeCommandSource;
     readonly sourceInfo: RuntimeSourceInfo;
+  }
+
+  export interface DiscoveredPiProject {
+    readonly path: string;
+    readonly name: string;
+    readonly sessionCount: number;
+    readonly lastUsedAt: string | undefined;
+  }
+
+  export interface DiscoverPiProjectsResult {
+    readonly projects: readonly DiscoveredPiProject[];
+    readonly scannedAt: string;
   }
 
   export interface SessionDriver {

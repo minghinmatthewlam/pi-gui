@@ -1,6 +1,8 @@
 export type {
   AssistantDeltaEvent,
   CreateSessionOptions,
+  DiscoverPiProjectsResult,
+  DiscoveredPiProject,
   ForkPosition,
   ForkSessionOptions,
   ForkSessionResult,
