@@ -120,6 +120,41 @@
   backdrop-filter: var(--glass-blur) var(--glass-saturation);
 }
 
+/*
+ * Background image: the shell paints a fixed layer behind every surface (see
+ * BackgroundImageLayer). Window fills are dropped, and panels move to their
+ * translucent glass variants, so the image reads through the app while text
+ * keeps its contrast. Only the user's own opacity setting dims it further.
+ */
+.has-background-image {
+  --main: color-mix(in srgb, var(--main-glass) 60%, transparent) !important;
+  --sidebar: color-mix(in srgb, var(--sidebar-glass) 72%, transparent) !important;
+  --surface: color-mix(in srgb, var(--surface-glass) 88%, transparent) !important;
+  --surface-muted: color-mix(in srgb, var(--surface-muted-glass) 85%, transparent) !important;
+}
+
+.has-background-image .shell {
+  background: transparent;
+}
+
+/* The secondary surfaces (settings, skills, extensions) own their own fill and
+ * would otherwise sit directly on the image, so they take the main fill too. */
+.has-background-image .secondary-surface {
+  background: color-mix(in srgb, var(--main-glass) 60%, transparent);
+}
+
+/*
+ * The layer carries the themed window color, so the image composites over the
+ * active theme instead of the window's flat OS background.
+ */
+.background-image-layer {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background-color: var(--window);
+}
+
 * {
   box-sizing: border-box;
 }
@@ -131,6 +166,38 @@ body,
   height: 100%;
   margin: 0;
   background: transparent;
+}
+
+/*
+ * One scrollbar treatment for the whole app: a slim, rounded, theme-aware thumb on
+ * a transparent track. Without it every scroll container (transcript pane,
+ * sidebar, prompts rail, panels, code blocks) falls back to the platform
+ * scrollbar, which reads as unstyled next to the hairline/border language used
+ * everywhere else. The buttons are hidden because Windows draws platform arrows.
+ */
+*::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+*::-webkit-scrollbar-button {
+  display: none;
+}
+
+*::-webkit-scrollbar-track,
+*::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+*::-webkit-scrollbar-thumb {
+  border: 2px solid transparent;
+  border-radius: 999px;
+  background-color: var(--border-heavy);
+  background-clip: content-box;
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background-color: var(--muted);
 }
 
 body {

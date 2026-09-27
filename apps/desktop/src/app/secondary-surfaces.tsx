@@ -8,14 +8,10 @@ import { SkillsView } from "../skills-view";
 import { ExtensionsView } from "../extensions-view";
 import { SettingsView, type SettingsSection } from "../settings-view";
 import { SecondarySurface } from "../secondary-surface";
+import type { BackgroundImageSettings, BackgroundImageSourceStatus } from "../background-image";
+import { useTranslation } from "../i18n";
 
-const settingsNav = [
-  { id: "appearance", label: "Appearance" },
-  { id: "general", label: "General" },
-  { id: "providers", label: "Providers" },
-  { id: "models", label: "Models" },
-  { id: "notifications", label: "Notifications" },
-] as const;
+const settingsNavIds = ["appearance", "general", "providers", "models", "notifications"] as const;
 
 interface SecondarySurfacesProps {
   readonly api: NonNullable<typeof window.piApp>;
@@ -31,6 +27,7 @@ interface SecondarySurfacesProps {
   readonly onSelectSkillsWorkspace: (workspaceId: string) => void;
   readonly extensionsWorkspaceId: string;
   readonly onSelectExtensionsWorkspace: (workspaceId: string) => void;
+  readonly backgroundImageSourceStatus: BackgroundImageSourceStatus;
   readonly onBack: () => void;
   readonly onTrySkill: (command: string) => void;
 }
@@ -49,12 +46,18 @@ export function SecondarySurfaces({
   onSelectSkillsWorkspace,
   extensionsWorkspaceId,
   onSelectExtensionsWorkspace,
+  backgroundImageSourceStatus,
   onBack,
   onTrySkill,
 }: SecondarySurfacesProps) {
   const [notificationPermissionStatus, setNotificationPermissionStatus] =
     useState<DesktopNotificationPermissionStatus>("unknown");
   const [notificationPermissionPending, setNotificationPermissionPending] = useState(false);
+  const { t } = useTranslation();
+  // Labels are rebuilt on every render so they follow a language change without
+  // a remount; the ids stay stable for `onSelectNav`.`
+  const settingsNav = settingsNavIds.map((id) => ({ id, label: t(`settings.nav.${id}`) }));
+  const [backgroundImageError, setBackgroundImageError] = useState<string>();
 
   const settingsWorkspace = settingsWorkspaceId
     ? rootWorkspaceOptions.find((workspace) => workspace.id === settingsWorkspaceId)
@@ -301,6 +304,33 @@ export function SecondarySurfaces({
     );
   };
 
+  const handleSetBackgroundImage = (patch: Partial<BackgroundImageSettings>) => {
+    void updateSnapshot(setSnapshot, () => api.setBackgroundImageSettings(patch)).catch(
+      (error: unknown) => {
+        console.error("[renderer] setBackgroundImageSettings failed", error);
+      },
+    );
+  };
+
+  const handlePickBackgroundImageFile = () => {
+    setBackgroundImageError(undefined);
+    void updateSnapshot(setSnapshot, () => api.pickBackgroundImageFile()).catch(
+      (error: unknown) => {
+        console.error("[renderer] pickBackgroundImageFile failed", error);
+        setBackgroundImageError(backgroundImageErrorMessage(error));
+      },
+    );
+  };
+
+  const handleClearBackgroundImageFile = () => {
+    setBackgroundImageError(undefined);
+    void updateSnapshot(setSnapshot, () => api.clearBackgroundImageFile()).catch(
+      (error: unknown) => {
+        console.error("[renderer] clearBackgroundImageFile failed", error);
+      },
+    );
+  };
+
   const handleRequestNotificationPermission = () => {
     if (!api.requestNotificationPermission) {
       return;
@@ -336,10 +366,10 @@ export function SecondarySurfaces({
 
   if (activeView === "skills") {
     return (
-      <SecondarySurface onBack={onBack} testId="skills-surface" title="Skills">
+      <SecondarySurface onBack={onBack} testId="skills-surface" title={t("surface.skills")}>
         <div className="surface-toolbar">
           <label className="surface-toolbar__field">
-            <span>Workspace</span>
+            <span>{t("surface.workspace")}</span>
             <select
               value={skillsWorkspace?.id ?? ""}
               onChange={(event) => onSelectSkillsWorkspace(event.target.value)}
@@ -371,7 +401,7 @@ export function SecondarySurfaces({
             onTrySkill(
               skill.filePath
                 ? `${skill.slashCommand} `
-                : "Create a new skill for this workspace and explain which files you will add.",
+                : t("surface.createSkillPrompt"),
             )
           }
         />
@@ -381,10 +411,14 @@ export function SecondarySurfaces({
 
   if (activeView === "extensions") {
     return (
-      <SecondarySurface onBack={onBack} testId="extensions-surface" title="Extensions">
+      <SecondarySurface
+        onBack={onBack}
+        testId="extensions-surface"
+        title={t("surface.extensions")}
+      >
         <div className="surface-toolbar">
           <label className="surface-toolbar__field">
-            <span>Workspace</span>
+            <span>{t("surface.workspace")}</span>
             <select
               value={extensionsWorkspace?.id ?? ""}
               onChange={(event) => onSelectExtensionsWorkspace(event.target.value)}
@@ -425,13 +459,13 @@ export function SecondarySurfaces({
       onBack={onBack}
       onSelectNav={(section) => onSelectSettingsSection(section as SettingsSection)}
       testId="settings-surface"
-      title="Settings"
+      title={t("settings.surface.title")}
     >
       {settingsSection === "providers" ||
       (settingsSection === "models" && snapshot.modelSettingsScopeMode === "per-repo") ? (
         <div className="surface-toolbar">
           <label className="surface-toolbar__field">
-            <span>Workspace</span>
+            <span>{t("surface.workspace")}</span>
             <select
               value={settingsWorkspace?.id ?? ""}
               onChange={(event) => onSelectSettingsWorkspace(event.target.value)}
@@ -456,7 +490,14 @@ export function SecondarySurfaces({
         integratedTerminalShell={snapshot.integratedTerminalShell}
         themeMode={snapshot.themeMode}
         themePresetId={snapshot.themePresetId}
+        localePreference={snapshot.localePreference}
         enableTransparency={snapshot.enableTransparency}
+        backgroundImage={snapshot.backgroundImage}
+        backgroundImageSourceStatus={backgroundImageSourceStatus}
+        backgroundImageError={backgroundImageError}
+        onSetBackgroundImage={handleSetBackgroundImage}
+        onPickBackgroundImageFile={handlePickBackgroundImageFile}
+        onClearBackgroundImageFile={handleClearBackgroundImageFile}
         onLoginProvider={handleLoginProvider}
         onLogoutProvider={handleLogoutProvider}
         onSetProviderApiKey={handleSetProviderApiKey}
@@ -472,6 +513,13 @@ export function SecondarySurfaces({
         onSetScopedModelPatterns={handleSetScopedModelPatterns}
         onSetThemeMode={handleSetThemeMode}
         onSetThemePresetId={handleSetThemePresetId}
+        onSetLocalePreference={(preference) => {
+          void updateSnapshot(setSnapshot, () => api.setLocalePreference(preference)).catch(
+            (error: unknown) => {
+              console.error("[renderer] setLocalePreference failed", error);
+            },
+          );
+        }}
         onSetThinkingLevel={handleSetThinkingLevel}
         onToggleSkillCommands={handleToggleSkillCommands}
         onSetEnableTransparency={(enabled) => {
@@ -484,4 +532,15 @@ export function SecondarySurfaces({
       />
     </SecondarySurface>
   );
+}
+
+/**
+ * A rejected IPC handler arrives wrapped as
+ * "Error invoking remote method '…': Error: <message>"; only the message itself
+ * is useful next to the picker button.
+ */
+function backgroundImageErrorMessage(error: unknown): string {
+  const raw = error instanceof Error ? error.message : String(error);
+  const marker = raw.lastIndexOf("Error: ");
+  return marker >= 0 ? raw.slice(marker + "Error: ".length) : raw;
 }
