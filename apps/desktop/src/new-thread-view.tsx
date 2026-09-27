@@ -11,7 +11,6 @@ import type { ComposerAttachment, NewThreadEnvironment, WorkspaceRecord } from "
 import type { MentionOption } from "./hooks/use-mention-menu";
 import { ArrowUpIcon, PiLogoMark, PlusIcon } from "./icons";
 import {
-  MODEL_OPTIONS_EMPTY_TITLE,
   type ComposerSlashCommand,
   type ComposerSlashCommandSection,
   type ComposerSlashOption,
@@ -21,6 +20,7 @@ import { ComposerSurface } from "./composer-surface";
 import { ModelOnboardingNoticeBanner } from "./model-onboarding-notice";
 import type { ModelOnboardingState, ModelOnboardingSettingsSection } from "./model-onboarding";
 import { ModelSelector } from "./model-selector";
+import { useTranslation } from "./i18n";
 
 interface NewThreadViewProps {
   readonly workspaces: readonly WorkspaceRecord[];
@@ -111,6 +111,7 @@ export function NewThreadView({
   onRemoveAttachment,
   onSubmit,
 }: NewThreadViewProps) {
+  const { t } = useTranslation();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const workspace = workspaces.find((entry) => entry.id === selectedWorkspaceId);
 
@@ -132,12 +133,9 @@ export function NewThreadView({
     return (
       <section className="canvas canvas--empty">
         <div className="empty-panel">
-          <div className="session-header__eyebrow">New thread</div>
-          <h1>Open a folder to begin</h1>
-          <p>
-            Select a repository from the sidebar first, then start a local or worktree-backed
-            thread.
-          </p>
+          <div className="session-header__eyebrow">{t("app.newThread")}</div>
+          <h1>{t("newThread.emptyTitle")}</h1>
+          <p>{t("newThread.emptyBody")}</p>
         </div>
       </section>
     );
@@ -208,10 +206,10 @@ export function NewThreadView({
               selectedMentionIndex={selectedMentionIndex}
               onSelectMention={onSelectMention}
               onEnableMentionExtension={onEnableMentionExtension}
-              textareaLabel="New thread prompt"
+              textareaLabel={t("composer.newThreadLabel")}
               textareaTestId="new-thread-composer"
               textareaClassName="new-thread__textarea"
-              textareaPlaceholder="Ask pi anything, use / for commands and skills"
+              textareaPlaceholder={t("newThread.promptPlaceholder")}
               footer={
                 <NewThreadComposerFooter
                   runtime={runtime}
@@ -268,6 +266,7 @@ function NewThreadComposerFooter({
   onAddAttachments,
   onSubmit,
 }: NewThreadComposerFooterProps) {
+  const { t } = useTranslation();
   return (
     <>
       <div className="composer__footer">
@@ -279,14 +278,14 @@ function NewThreadComposerFooter({
                 type="button"
                 onClick={() => onSelectEnvironment("local")}
               >
-                <span>Local</span>
+                <span>{t("environment.local")}</span>
               </button>
               <button
                 className={`new-thread__environment ${environment === "worktree" ? "new-thread__environment--active" : ""}`}
                 type="button"
                 onClick={() => onSelectEnvironment("worktree")}
               >
-                <span>Worktree</span>
+                <span>{t("environment.worktree")}</span>
               </button>
             </div>
             <span className="new-thread__hint-separator">·</span>
@@ -298,7 +297,7 @@ function NewThreadComposerFooter({
               dropdownPlacement="below"
               showEmptyModelControl
               unselectedModelLabel={modelOnboarding.unselectedModelLabel}
-              emptyModelLabel={MODEL_OPTIONS_EMPTY_TITLE}
+              emptyModelLabel={t("modelOnboarding.noModels")}
               emptyModelTitle={modelOnboarding.emptyModelTitle}
               onSetModel={onSetModel}
               onSetThinking={onSetThinking}
@@ -320,7 +319,7 @@ function NewThreadComposerFooter({
               }}
             />
             <button
-              aria-label="Attach files"
+              aria-label={t("composer.attachFiles")}
               className="icon-button composer__attach"
               type="button"
               onClick={() => fileInputRef.current?.click()}
@@ -328,7 +327,7 @@ function NewThreadComposerFooter({
               <PlusIcon />
             </button>
             <button
-              aria-label="Start thread"
+              aria-label={t("composer.startThread")}
               className="button button--primary button--cta-icon"
               type="button"
               disabled={!hasContent || modelOnboarding.requiresModelSelection}

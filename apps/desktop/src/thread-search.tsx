@@ -1,4 +1,5 @@
 import type { RefObject } from "react";
+import { useTranslation } from "./i18n";
 
 interface ThreadSearchBarProps {
   readonly query: string;
@@ -21,13 +22,14 @@ export function ThreadSearchBar({
   onPrev,
   onClose,
 }: ThreadSearchBarProps) {
+  const { t } = useTranslation();
   return (
     <div className="thread-search-bar" data-testid="thread-search-bar">
       <input
         ref={inputRef}
         className="thread-search-bar__input"
         type="text"
-        placeholder="Search thread..."
+        placeholder={t("search.placeholder")}
         value={query}
         onChange={(e) => onSearch(e.target.value)}
         onKeyDown={(e) => {
@@ -49,7 +51,7 @@ export function ThreadSearchBar({
       </span>
       <div className="thread-search-bar__actions">
         <button
-          aria-label="Previous match"
+          aria-label={t("search.previousMatch")}
           className="icon-button"
           type="button"
           disabled={matchCount === 0}
@@ -58,7 +60,7 @@ export function ThreadSearchBar({
           &#x25B2;
         </button>
         <button
-          aria-label="Next match"
+          aria-label={t("search.nextMatch")}
           className="icon-button"
           type="button"
           disabled={matchCount === 0}
@@ -66,7 +68,12 @@ export function ThreadSearchBar({
         >
           &#x25BC;
         </button>
-        <button aria-label="Close search" className="icon-button" type="button" onClick={onClose}>
+        <button
+          aria-label={t("search.close")}
+          className="icon-button"
+          type="button"
+          onClick={onClose}
+        >
           &#x2715;
         </button>
       </div>

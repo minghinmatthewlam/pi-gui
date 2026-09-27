@@ -20,6 +20,7 @@ import {
 } from "../composer-commands";
 import type { PiDesktopApi } from "../ipc";
 import { deriveModelOnboardingState } from "../model-onboarding";
+import { useTranslation } from "../i18n";
 import type { SettingsSection } from "../settings-view";
 
 interface ActiveSlashFlow {
@@ -107,6 +108,7 @@ export interface SlashMenuState {
 }
 
 export function useSlashMenu(params: UseSlashMenuParams): SlashMenuState {
+  const { t } = useTranslation();
   const {
     composerDraft,
     setComposerDraft,
@@ -148,6 +150,7 @@ export function useSlashMenu(params: UseSlashMenuParams): SlashMenuState {
         {
           allowTreeCommand,
         },
+        t,
       )
     : [];
   const slashSuggestions = flattenSlashSections(slashSections);
@@ -171,14 +174,19 @@ export function useSlashMenu(params: UseSlashMenuParams): SlashMenuState {
   const activeSlashOptionEmptyState = slashOptionEmptyState(
     activeSlashOptionCommand,
     activeSlashOptionCommand?.kind === "model" ? undefined : selectedRuntime,
+    t,
   );
   const modelSlashEmptyState =
     activeSlashOptionCommand?.kind === "model" && slashOptions.length === 0
       ? (() => {
-          const state = deriveModelOnboardingState(selectedModelRuntime, {
-            provider: undefined,
-            modelId: undefined,
-          });
+          const state = deriveModelOnboardingState(
+            selectedModelRuntime,
+            {
+              provider: undefined,
+              modelId: undefined,
+            },
+            t,
+          );
           return {
             title: state.emptyModelTitle,
             description: state.emptyModelDescription,

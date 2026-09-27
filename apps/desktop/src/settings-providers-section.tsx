@@ -3,6 +3,7 @@ import type { RuntimeSnapshot } from "@pi-gui/session-driver/runtime-types";
 import type { CustomProviderConfig } from "./ipc";
 import { SettingsCustomEndpointsSection } from "./settings-custom-endpoints-section";
 import { filterProviders, ProviderRow, SettingsGroup } from "./settings-utils";
+import { useTranslation } from "./i18n";
 
 interface SettingsProvidersSectionProps {
   readonly runtime?: RuntimeSnapshot;
@@ -23,6 +24,7 @@ export function SettingsProvidersSection({
   onSaveCustomProvider,
   onDeleteCustomProvider,
 }: SettingsProvidersSectionProps) {
+  const { t } = useTranslation();
   const [providerQuery, setProviderQuery] = useState("");
   const [apiKeyProviderId, setApiKeyProviderId] = useState<string | undefined>();
   const [apiKeyDraft, setApiKeyDraft] = useState("");
@@ -84,8 +86,8 @@ export function SettingsProvidersSection({
   return (
     <>
       <SettingsGroup
-        title="Connected"
-        description="Connected providers are used first for picking models."
+        title={t("providers.connectedGroup")}
+        description={t("providers.connectedGroupDescription")}
       >
         {connectedProviders.length > 0 ? (
           connectedProviders.map((provider) => (
@@ -99,14 +101,14 @@ export function SettingsProvidersSection({
           ))
         ) : (
           <div className="settings-row">
-            <span className="settings-row__description">No providers connected yet.</span>
+            <span className="settings-row__description">{t("providers.noConnected")}</span>
           </div>
         )}
       </SettingsGroup>
 
       <SettingsGroup
-        title="Sign in"
-        description="OAuth-capable providers can sign in directly from the desktop app."
+        title={t("providers.signInGroup")}
+        description={t("providers.signInGroupDescription")}
       >
         {oauthProviders.map((provider) => (
           <ProviderRow
@@ -125,17 +127,20 @@ export function SettingsProvidersSection({
         onDeleteCustomProvider={onDeleteCustomProvider}
       />
 
-      <SettingsGroup title="All providers" description="Browse the full provider inventory.">
+      <SettingsGroup
+        title={t("providers.allGroup")}
+        description={t("providers.allGroupDescription")}
+      >
         <details className="settings-disclosure">
           <summary className="settings-disclosure__summary">
-            <span>Browse all providers</span>
+            <span>{t("providers.browseAll")}</span>
             <span>{filteredProviders.length}</span>
           </summary>
           <div className="settings-disclosure__body">
             <input
-              aria-label="Search providers"
+              aria-label={t("providers.searchLabel")}
               className="settings-search"
-              placeholder="Search providers"
+              placeholder={t("providers.searchLabel")}
               value={providerQuery}
               onChange={(event) => setProviderQuery(event.target.value)}
             />
@@ -189,11 +194,15 @@ function ProviderApiKeyDialog({
   readonly onRemove?: () => Promise<void>;
   readonly onSave: () => Promise<void>;
 }) {
-  const title = provider.authSource === "auth_file" ? "Manage API key" : "Set API key";
+  const { t } = useTranslation();
+  const title =
+    provider.authSource === "auth_file"
+      ? t("providers.manageApiKey")
+      : t("providers.setApiKey");
   const body =
     provider.authSource === "auth_file"
-      ? `Replace or remove the saved API key for ${provider.name}.`
-      : `Save an API key locally for ${provider.name}.`;
+      ? t("providers.manageBody", { name: provider.name })
+      : t("providers.saveBody", { name: provider.name });
 
   return (
     <div className="extension-dialog-backdrop">
@@ -205,7 +214,7 @@ function ProviderApiKeyDialog({
           autoFocus
           className="settings-search"
           disabled={pending}
-          placeholder="Enter API key"
+          placeholder={t("providers.apiKeyPlaceholder")}
           type="password"
           value={draft}
           onChange={(event) => onChangeDraft(event.target.value)}
@@ -257,7 +266,9 @@ function ProviderApiKeyDialog({
               })
             }
           >
-            {provider.authSource === "auth_file" ? "Save key" : "Set API key"}
+            {provider.authSource === "auth_file"
+              ? t("providers.saveKey")
+              : t("providers.setApiKey")}
           </button>
         </div>
       </div>

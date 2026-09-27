@@ -83,9 +83,6 @@
   min-height: 0;
   min-width: 0;
   flex-direction: column;
-  /* Preserve the 768px transcript measure beside the prompt rail when macOS
-   * uses classic 15px scrollbars instead of overlay scrollbars. */
-  width: min(927px, 100%);
 }
 
 .conversation--composer {
@@ -1955,6 +1952,85 @@
   background: var(--surface);
   color: var(--text-strong);
   font: inherit;
+}
+
+/*
+ * Custom single-select for settings rows. The trigger reuses the text-input
+ * chrome and the panel reuses the shell's dropdown surface, because a native
+ * `<select>` popup is drawn by the OS and cannot follow the app theme.
+ */
+.settings-select-field {
+  position: relative;
+  display: inline-flex;
+}
+
+.settings-select--trigger {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  cursor: pointer;
+  text-align: left;
+}
+
+.settings-select__value {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.settings-select__chevron {
+  display: inline-flex;
+  flex: none;
+  color: var(--muted);
+}
+
+.settings-select__menu {
+  left: 0;
+  right: auto;
+  min-width: 100%;
+}
+
+.settings-select__option {
+  width: 100%;
+}
+
+.settings-number-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.settings-number-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted-soft);
+  font-size: 13px;
+  font-weight: 560;
+}
+
+.settings-number-input {
+  width: 92px;
+}
+
+.settings-range-field {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.settings-range {
+  width: min(220px, 40vw);
+  accent-color: var(--accent);
+}
+
+.settings-range-field__value {
+  min-width: 42px;
+  color: var(--muted-soft);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
 }
 
 .settings-option-list {

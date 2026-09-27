@@ -7,6 +7,7 @@ import type {
 } from "@pi-gui/session-driver/runtime-types";
 import type { ExtensionCommandCompatibilityRecord } from "./desktop-state";
 import { titleCase } from "./string-utils";
+import type { TFunction } from "i18next";
 
 export type ComposerSlashCommandKind =
   | "runtime"
@@ -63,9 +64,8 @@ export interface ComposerProviderOption extends ComposerSlashOption {
   readonly providerId: string;
 }
 
-export const MODEL_OPTIONS_EMPTY_TITLE = "No models available";
-export const MODEL_OPTIONS_EMPTY_DESCRIPTION =
-  "Open Settings to enable a model or log in to a provider.";
+// Model-picker empty copy lives in the dictionary now (`modelOnboarding.noModels`
+// and `modelOnboarding.connectProviderHint`) so it follows the active language.
 
 export type ParsedComposerCommand =
   | { type: "model"; provider: string; modelId: string }
@@ -77,25 +77,36 @@ export type ParsedComposerCommand =
   | { type: "compact"; customInstructions?: string }
   | { type: "name"; title: string };
 
-const INCOMPLETE_COMMAND_MESSAGES: Readonly<Record<string, string>> = {
-  "/compact": "Add optional instructions after /compact or send it directly from the slash menu.",
-  "/login": "Choose a provider from the slash menu before sending /login.",
-  "/logout": "Choose a connected provider from the slash menu before sending /logout.",
-  "/model": "Choose a provider and model from the slash menu before sending /model.",
-  "/name": "Add a thread title after /name.",
-  "/scoped-models": "Open Enabled models from the slash menu or Settings.",
-  "/settings": "Open Settings from the slash menu or Cmd+,.",
-  "/thinking": "Choose a reasoning level from the slash menu before sending /thinking.",
+const INCOMPLETE_COMMAND_MESSAGE_KEYS: Readonly<Record<string, string>> = {
+  "/compact": "composer.slashHint.compact",
+  "/login": "composer.slashHint.login",
+  "/logout": "composer.slashHint.logout",
+  "/model": "composer.slashHint.model",
+  "/name": "composer.slashHint.name",
+  "/scoped-models": "composer.slashHint.scopedModels",
+  "/settings": "composer.slashHint.settings",
+  "/thinking": "composer.slashHint.thinking",
 } as const;
 
-const HOST_ACTION_SLASH_COMMANDS: readonly ComposerSlashCommand[] = [
+/**
+ * Host commands carry dictionary keys, not literals: `buildSlashCommandSections`
+ * resolves them via `t`, so every downstream consumer keeps working with plain
+ * strings while the copy still follows the active language.
+ */
+interface HostSlashCommandDefinition
+  extends Omit<ComposerSlashCommand, "title" | "description"> {
+  readonly titleKey: string;
+  readonly descriptionKey: string;
+}
+
+const HOST_ACTION_SLASH_COMMANDS: readonly HostSlashCommandDefinition[] = [
   {
     id: "host:model",
     kind: "model",
     command: "/model",
     template: "/model",
-    title: "Model",
-    description: "Choose the model for this session",
+    titleKey: "composer.slash.model",
+    descriptionKey: "composer.slash.modelDescription",
     submitMode: "pick-option",
     section: "host",
   },
@@ -104,8 +115,8 @@ const HOST_ACTION_SLASH_COMMANDS: readonly ComposerSlashCommand[] = [
     kind: "thinking",
     command: "/thinking",
     template: "/thinking",
-    title: "Reasoning",
-    description: "Set thinking level for this session",
+    titleKey: "composer.slash.thinking",
+    descriptionKey: "composer.slash.thinkingDescription",
     submitMode: "pick-option",
     section: "host",
   },
@@ -114,8 +125,8 @@ const HOST_ACTION_SLASH_COMMANDS: readonly ComposerSlashCommand[] = [
     kind: "tree",
     command: "/tree",
     template: "/tree",
-    title: "Tree",
-    description: "Browse and jump between branches in this session",
+    titleKey: "composer.slash.tree",
+    descriptionKey: "composer.slash.treeDescription",
     submitMode: "immediate",
     section: "host",
   },
@@ -124,8 +135,8 @@ const HOST_ACTION_SLASH_COMMANDS: readonly ComposerSlashCommand[] = [
     kind: "status",
     command: "/status",
     template: "/status",
-    title: "Status",
-    description: "Show current session overrides in the timeline",
+    titleKey: "composer.slash.status",
+    descriptionKey: "composer.slash.statusDescription",
     submitMode: "immediate",
     section: "host",
   },
@@ -134,8 +145,8 @@ const HOST_ACTION_SLASH_COMMANDS: readonly ComposerSlashCommand[] = [
     kind: "login",
     command: "/login",
     template: "/login",
-    title: "Login",
-    description: "Authenticate a provider for this workspace",
+    titleKey: "composer.slash.login",
+    descriptionKey: "composer.slash.loginDescription",
     submitMode: "pick-option",
     section: "host",
   },
@@ -144,8 +155,8 @@ const HOST_ACTION_SLASH_COMMANDS: readonly ComposerSlashCommand[] = [
     kind: "logout",
     command: "/logout",
     template: "/logout",
-    title: "Logout",
-    description: "Remove a provider login from this workspace",
+    titleKey: "composer.slash.logout",
+    descriptionKey: "composer.slash.logoutDescription",
     submitMode: "pick-option",
     section: "host",
   },
@@ -154,8 +165,8 @@ const HOST_ACTION_SLASH_COMMANDS: readonly ComposerSlashCommand[] = [
     kind: "settings",
     command: "/settings",
     template: "/settings",
-    title: "Settings",
-    description: "Open model, skill, and notification settings",
+    titleKey: "composer.slash.settings",
+    descriptionKey: "composer.slash.settingsDescription",
     submitMode: "immediate",
     section: "host",
   },
@@ -164,8 +175,8 @@ const HOST_ACTION_SLASH_COMMANDS: readonly ComposerSlashCommand[] = [
     kind: "scoped-models",
     command: "/scoped-models",
     template: "/scoped-models",
-    title: "Enabled models",
-    description: "Choose which models appear in pickers",
+    titleKey: "composer.slash.scopedModels",
+    descriptionKey: "composer.slash.scopedModelsDescription",
     submitMode: "immediate",
     section: "host",
   },
@@ -174,8 +185,8 @@ const HOST_ACTION_SLASH_COMMANDS: readonly ComposerSlashCommand[] = [
     kind: "session",
     command: "/session",
     template: "/session",
-    title: "Session",
-    description: "Show current session details in the timeline",
+    titleKey: "composer.slash.session",
+    descriptionKey: "composer.slash.sessionDescription",
     submitMode: "immediate",
     section: "host",
   },
@@ -184,8 +195,8 @@ const HOST_ACTION_SLASH_COMMANDS: readonly ComposerSlashCommand[] = [
     kind: "name",
     command: "/name",
     template: "/name New thread title",
-    title: "Rename",
-    description: "Rename the current session",
+    titleKey: "composer.slash.rename",
+    descriptionKey: "composer.slash.renameDescription",
     submitMode: "prefill",
     section: "host",
   },
@@ -194,8 +205,8 @@ const HOST_ACTION_SLASH_COMMANDS: readonly ComposerSlashCommand[] = [
     kind: "compact",
     command: "/compact",
     template: "/compact",
-    title: "Compact",
-    description: "Compact session context now",
+    titleKey: "composer.slash.compact",
+    descriptionKey: "composer.slash.compactDescription",
     submitMode: "immediate",
     section: "host",
   },
@@ -204,8 +215,8 @@ const HOST_ACTION_SLASH_COMMANDS: readonly ComposerSlashCommand[] = [
     kind: "reload",
     command: "/reload",
     template: "/reload",
-    title: "Reload",
-    description: "Reload prompts, skills, and session resources",
+    titleKey: "composer.slash.reload",
+    descriptionKey: "composer.slash.reloadDescription",
     submitMode: "immediate",
     section: "host",
   },
@@ -247,6 +258,7 @@ export function buildSlashCommandSections(
   options: {
     readonly allowTreeCommand?: boolean;
   } = {},
+  t: TFunction,
 ): readonly ComposerSlashCommandSection[] {
   const normalizedQuery = query.trim().toLowerCase();
   const availableRuntimeCommands = resolveRuntimeCommands(runtime, sessionCommands);
@@ -271,7 +283,10 @@ export function buildSlashCommandSections(
     }))
     .filter((command) => matchesCommand(command, normalizedQuery));
   const allowTreeCommand = options.allowTreeCommand ?? true;
-  const hostMatches = HOST_ACTION_SLASH_COMMANDS.filter(
+  const hostCommands = HOST_ACTION_SLASH_COMMANDS.map((command) =>
+    resolveHostCommand(command, t),
+  );
+  const hostMatches = hostCommands.filter(
     (command) =>
       (allowTreeCommand || command.kind !== "tree") && matchesCommand(command, normalizedQuery),
   );
@@ -287,12 +302,12 @@ export function buildSlashCommandSections(
   );
   const runtimeSection: ComposerSlashCommandSection = {
     id: "runtime",
-    title: runtimeMatches.length > 0 ? "Runtime Commands" : undefined,
+    title: runtimeMatches.length > 0 ? t("composer.sectionRuntime") : undefined,
     items: runtimeMatches,
   };
   const hostSection: ComposerSlashCommandSection = {
     id: "host",
-    title: hostMatches.length > 0 ? "Host Actions" : undefined,
+    title: hostMatches.length > 0 ? t("composer.sectionHost") : undefined,
     items: hostMatches,
   };
   const sections: ComposerSlashCommandSection[] =
@@ -466,7 +481,8 @@ export function slashOptionsForCommand(
 
 export function slashOptionEmptyState(
   command: ComposerSlashCommand | undefined,
-  runtime?: RuntimeSnapshot,
+  runtime: RuntimeSnapshot | undefined,
+  t: TFunction,
 ): ComposerSlashOptionEmptyState | undefined {
   if (!command) {
     return undefined;
@@ -474,8 +490,8 @@ export function slashOptionEmptyState(
 
   if (command.kind === "model" && buildModelOptions(runtime).length === 0) {
     return {
-      title: MODEL_OPTIONS_EMPTY_TITLE,
-      description: MODEL_OPTIONS_EMPTY_DESCRIPTION,
+      title: t("modelOnboarding.noModels"),
+      description: t("modelOnboarding.connectProviderHint"),
     };
   }
 
@@ -675,14 +691,40 @@ export function parseComposerCommand(value: string): ParsedComposerCommand | und
   return undefined;
 }
 
-export function incompleteComposerCommandMessage(value: string): string | undefined {
+function resolveHostCommand(
+  command: HostSlashCommandDefinition,
+  t: TFunction,
+): ComposerSlashCommand {
+  return {
+    id: command.id,
+    kind: command.kind,
+    command: command.command,
+    template: command.template,
+    title: t(command.titleKey),
+    description: t(command.descriptionKey),
+    submitMode: command.submitMode,
+    section: command.section,
+  };
+}
+
+/**
+ * Minimal translate signature: both the renderer's `useTranslation()` result and
+ * the main-process `mainT` satisfy it, and this module is shared by both.
+ */
+type TranslateFn = (key: string) => string;
+
+export function incompleteComposerCommandMessage(
+  value: string,
+  translate: TranslateFn,
+): string | undefined {
   const trimmed = value.trim();
   if (!trimmed.startsWith("/")) {
     return undefined;
   }
 
   const [command] = trimmed.split(/\s+/);
-  return INCOMPLETE_COMMAND_MESSAGES[command as keyof typeof INCOMPLETE_COMMAND_MESSAGES];
+  const key = command ? INCOMPLETE_COMMAND_MESSAGE_KEYS[command] : undefined;
+  return key ? translate(key) : undefined;
 }
 
 export function isExactSlashCommand(query: string, command: ComposerSlashCommand): boolean {

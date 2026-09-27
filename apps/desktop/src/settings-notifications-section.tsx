@@ -1,6 +1,8 @@
 import type { DesktopNotificationPermissionStatus } from "./ipc";
 import type { NotificationPreferences } from "./desktop-state";
 import { SettingsGroup, SettingsRow } from "./settings-utils";
+import type { TFunction } from "i18next";
+import { useTranslation } from "./i18n";
 
 interface SettingsNotificationsSectionProps {
   readonly notificationPreferences: NotificationPreferences;
@@ -19,8 +21,9 @@ export function SettingsNotificationsSection({
   onRequestNotificationPermission,
   onOpenSystemNotificationSettings,
 }: SettingsNotificationsSectionProps) {
-  const statusLabel = labelForPermissionStatus(notificationPermissionStatus);
-  const statusDescription = descriptionForPermissionStatus(notificationPermissionStatus);
+  const { t } = useTranslation();
+  const statusLabel = labelForPermissionStatus(notificationPermissionStatus, t);
+  const statusDescription = descriptionForPermissionStatus(notificationPermissionStatus, t);
   const showAskMacOs = notificationPermissionStatus === "default";
   const showOpenSystemSettings = notificationPermissionStatus === "denied";
   const showRecoveryActions = showAskMacOs || showOpenSystemSettings;
@@ -28,19 +31,19 @@ export function SettingsNotificationsSection({
   return (
     <>
       <SettingsGroup
-        title="System"
-        description="macOS decides whether pi-gui can show desktop notifications at all."
+        title={t("notifications.systemGroup")}
+        description={t("notifications.systemGroupDescription")}
       >
-        <SettingsRow title="macOS notification access" description={statusDescription}>
+        <SettingsRow title={t("notifications.accessTitle")} description={statusDescription}>
           <span className="settings-row__value">{statusLabel}</span>
         </SettingsRow>
         {showRecoveryActions ? (
           <SettingsRow
-            title="Turn on notifications"
+            title={t("notifications.turnOnTitle")}
             description={
               showAskMacOs
-                ? "pi-gui asks macOS when active work first moves into the background. You can also ask now."
-                : "macOS notifications are already turned off for pi-gui. Open System Settings to enable them again."
+                ? t("notifications.askHint")
+                : t("notifications.deniedHint")
             }
           >
             <div className="settings-row__actions">
@@ -51,7 +54,7 @@ export function SettingsNotificationsSection({
                   type="button"
                   onClick={onRequestNotificationPermission}
                 >
-                  Ask macOS
+                  {t("notifications.askMacOs")}
                 </button>
               ) : null}
               {showOpenSystemSettings ? (
@@ -61,7 +64,7 @@ export function SettingsNotificationsSection({
                   type="button"
                   onClick={onOpenSystemNotificationSettings}
                 >
-                  Open System Settings
+                  {t("notifications.openSystemSettings")}
                 </button>
               ) : null}
             </div>
@@ -70,15 +73,15 @@ export function SettingsNotificationsSection({
       </SettingsGroup>
 
       <SettingsGroup
-        title="In-app alerts"
-        description="Choose which background events should try to notify once macOS access is enabled."
+        title={t("notifications.inAppGroup")}
+        description={t("notifications.inAppGroupDescription")}
       >
         <SettingsRow
-          title="Background completion"
-          description="Notify when a background session finishes."
+          title={t("notifications.backgroundCompletion")}
+          description={t("notifications.backgroundCompletionDescription")}
         >
           <input
-            aria-label="Background completion"
+            aria-label={t("notifications.backgroundCompletion")}
             checked={notificationPreferences.backgroundCompletion}
             type="checkbox"
             onChange={(event) =>
@@ -87,11 +90,11 @@ export function SettingsNotificationsSection({
           />
         </SettingsRow>
         <SettingsRow
-          title="Background failures"
-          description="Notify when a background session fails."
+          title={t("notifications.backgroundFailure")}
+          description={t("notifications.backgroundFailureDescription")}
         >
           <input
-            aria-label="Background failures"
+            aria-label={t("notifications.backgroundFailure")}
             checked={notificationPreferences.backgroundFailure}
             type="checkbox"
             onChange={(event) =>
@@ -100,11 +103,11 @@ export function SettingsNotificationsSection({
           />
         </SettingsRow>
         <SettingsRow
-          title="Needs input or approval"
-          description="Notify when input is needed to continue."
+          title={t("notifications.needsInput")}
+          description={t("notifications.needsInputDescription")}
         >
           <input
-            aria-label="Needs input or approval"
+            aria-label={t("notifications.needsInput")}
             checked={notificationPreferences.attentionNeeded}
             type="checkbox"
             onChange={(event) =>
@@ -117,32 +120,38 @@ export function SettingsNotificationsSection({
   );
 }
 
-function labelForPermissionStatus(status: DesktopNotificationPermissionStatus): string {
+function labelForPermissionStatus(
+  status: DesktopNotificationPermissionStatus,
+  t: TFunction,
+): string {
   switch (status) {
     case "granted":
-      return "Enabled";
+      return t("notifications.statusGranted");
     case "denied":
-      return "Turned off";
+      return t("notifications.statusDenied");
     case "default":
-      return "Not enabled yet";
+      return t("notifications.statusDefault");
     case "unsupported":
-      return "Unavailable";
+      return t("notifications.statusUnsupported");
     default:
-      return "Checking…";
+      return t("notifications.statusChecking");
   }
 }
 
-function descriptionForPermissionStatus(status: DesktopNotificationPermissionStatus): string {
+function descriptionForPermissionStatus(
+  status: DesktopNotificationPermissionStatus,
+  t: TFunction,
+): string {
   switch (status) {
     case "granted":
-      return "macOS will allow pi-gui to show desktop notifications for background thread updates.";
+      return t("notifications.descGranted");
     case "denied":
-      return "macOS notifications are turned off for pi-gui. Enable them in System Settings to receive background completion alerts.";
+      return t("notifications.descDenied");
     case "default":
-      return "pi-gui has not asked macOS for desktop notification access yet.";
+      return t("notifications.descDefault");
     case "unsupported":
-      return "Desktop notifications are unavailable on this system.";
+      return t("notifications.descUnsupported");
     default:
-      return "Checking whether macOS notifications are available for pi-gui.";
+      return t("notifications.descChecking");
   }
 }

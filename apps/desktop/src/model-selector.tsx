@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { RuntimeSnapshot } from "@pi-gui/session-driver/runtime-types";
+import type { RuntimeSettingsSnapshot, RuntimeSnapshot } from "@pi-gui/session-driver/runtime-types";
 import {
   buildModelOptions,
-  MODEL_OPTIONS_EMPTY_TITLE,
   THINKING_OPTIONS,
   type ComposerModelOption,
 } from "./composer-commands";
+import { useTranslation } from "./i18n";
+import { labelForThinking } from "./settings-utils";
 
 interface ModelSelectorProps {
   readonly runtime: RuntimeSnapshot | undefined;
@@ -32,12 +33,16 @@ export function ModelSelector({
   disabled,
   dropdownPlacement = "above",
   showEmptyModelControl = false,
-  unselectedModelLabel = "Choose model",
-  emptyModelLabel = "Choose model",
-  emptyModelTitle = MODEL_OPTIONS_EMPTY_TITLE,
+  unselectedModelLabel,
+  emptyModelLabel,
+  emptyModelTitle,
   onSetModel,
   onSetThinking,
 }: ModelSelectorProps) {
+  const { t } = useTranslation();
+  const resolvedUnselectedModelLabel = unselectedModelLabel ?? t("model.choose");
+  const resolvedEmptyModelLabel = emptyModelLabel ?? t("model.choose");
+  const resolvedEmptyModelTitle = emptyModelTitle ?? t("modelOnboarding.noModels");
   const [open, setOpen] = useState<OpenDropdown>("none");
   const [modelFilter, setModelFilter] = useState("");
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -62,8 +67,8 @@ export function ModelSelector({
     provider && modelId
       ? `${provider}:${modelId}`
       : hasAvailableModelOptions
-        ? unselectedModelLabel
-        : emptyModelLabel;
+        ? resolvedUnselectedModelLabel
+        : resolvedEmptyModelLabel;
   const noMatchingModels =
     hasAvailableModelOptions && modelFilter.trim().length > 0 && groupedModels.length === 0;
 
@@ -117,7 +122,7 @@ export function ModelSelector({
               <div className="model-selector__filter">
                 <input
                   className="model-selector__filter-input"
-                  placeholder="Filter models..."
+                  placeholder={t("model.filter")}
                   value={modelFilter}
                   onChange={(e) => setModelFilter(e.target.value)}
                   autoFocus
@@ -142,7 +147,7 @@ export function ModelSelector({
                       >
                         <span className="model-selector__item-label">{option.label}</span>
                         {isActive ? (
-                          <span className="model-selector__item-meta">active</span>
+                          <span className="model-selector__item-meta">{t("model.active")}</span>
                         ) : null}
                       </button>
                     );
@@ -152,10 +157,10 @@ export function ModelSelector({
               {groupedModels.length === 0 ? (
                 <>
                   <div className="model-selector__group-title">
-                    {noMatchingModels ? "No matching models" : emptyModelTitle}
+                    {noMatchingModels ? t("model.noMatches") : resolvedEmptyModelTitle}
                   </div>
                   {noMatchingModels ? (
-                    <div className="model-selector__empty">Try a different filter.</div>
+                    <div className="model-selector__empty">{t("model.tryDifferentFilter")}</div>
                   ) : null}
                 </>
               ) : null}
@@ -178,7 +183,7 @@ export function ModelSelector({
               className={`model-selector__dropdown ${dropdownPlacement === "below" ? "model-selector__dropdown--below" : ""}`}
               onWheel={(event) => event.stopPropagation()}
             >
-              <div className="model-selector__group-title">Thinking Level</div>
+              <div className="model-selector__group-title">{t("model.thinkingLevel")}</div>
               {THINKING_OPTIONS.map((option) => {
                 const isActive = option.value === thinkingLevel;
                 return (
@@ -193,8 +198,17 @@ export function ModelSelector({
                       setOpen("none");
                     }}
                   >
-                    <span className="model-selector__item-label">{option.label}</span>
-                    <span className="model-selector__item-meta">{option.description}</span>
+                    <span className="model-selector__item-label">
+                      {labelForThinking(
+                        option.value as NonNullable<
+                          RuntimeSettingsSnapshot["defaultThinkingLevel"]
+                        >,
+                        t,
+                      )}
+                    </span>
+                    <span className="model-selector__item-meta">
+                      {t(`model.thinkingDescription.${option.value}`)}
+                    </span>
                   </button>
                 );
               })}

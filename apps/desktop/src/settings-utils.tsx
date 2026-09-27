@@ -1,4 +1,6 @@
 import type { ReactNode } from "react";
+import type { TFunction } from "i18next";
+import { useTranslation } from "./i18n";
 import type {
   RuntimeSettingsSnapshot,
   RuntimeSnapshot,
@@ -20,41 +22,21 @@ export function settingsPill(active: boolean): string {
 
 export function labelForThinking(
   level: NonNullable<RuntimeSettingsSnapshot["defaultThinkingLevel"]>,
+  t: TFunction,
 ): string {
-  if (level === "xhigh") {
-    return "Extra High";
-  }
-  return level.charAt(0).toUpperCase() + level.slice(1);
+  return t(`settings.thinking.${level}`);
 }
 
-export function sectionTitle(section: SettingsSection): string {
-  switch (section) {
-    case "appearance":
-      return "Appearance";
-    case "providers":
-      return "Providers";
-    case "models":
-      return "Models";
-    case "notifications":
-      return "Notifications";
-    default:
-      return "General";
-  }
+export function sectionTitle(section: SettingsSection, t: TFunction): string {
+  return t(`settings.section.${section}.title`);
 }
 
-export function sectionDescription(section: SettingsSection, workspaceName: string): string {
-  switch (section) {
-    case "appearance":
-      return "Choose a preset palette and light, dark, or automatic system mode.";
-    case "providers":
-      return `Connect providers and manage auth for ${workspaceName}.`;
-    case "models":
-      return "Choose the default model and which models appear in pickers.";
-    case "notifications":
-      return "Manage both macOS notification access and which background events should alert you.";
-    default:
-      return "Keep the high-value app and runtime controls close to hand.";
-  }
+export function sectionDescription(
+  section: SettingsSection,
+  t: TFunction,
+  workspaceName: string,
+): string {
+  return t(`settings.section.${section}.description`, { workspace: workspaceName });
 }
 
 export function filterProviders(
@@ -157,17 +139,19 @@ export function ProviderRow({
   readonly onLogoutProvider: (providerId: string) => void;
   readonly onConfigureApiKey: (provider: RuntimeSnapshot["providers"][number]) => void;
 }) {
+  const { t } = useTranslation();
   const action = resolveProviderAction(
     provider,
     onLoginProvider,
     onLogoutProvider,
     onConfigureApiKey,
+    t,
   );
   return (
     <div className="settings-row">
       <div className="settings-row__label">
         <div className="settings-row__title">{provider.name}</div>
-        <div className="settings-row__description">{describeProviderStatus(provider)}</div>
+        <div className="settings-row__description">{describeProviderStatus(provider, t)}</div>
       </div>
       {action ? (
         <div className="settings-row__control">
@@ -185,24 +169,31 @@ export function ProviderRow({
   );
 }
 
-function describeProviderStatus(provider: RuntimeSnapshot["providers"][number]): string {
+function describeProviderStatus(
+  provider: RuntimeSnapshot["providers"][number],
+  t: TFunction,
+): string {
   switch (provider.authSource) {
     case "oauth":
-      return "OAuth · connected";
+      return t("providers.statusOauthConnected");
     case "auth_file":
-      return "API key · connected";
+      return t("providers.statusApiKeyConnected");
     case "env":
-      return "Environment variable · connected";
+      return t("providers.statusEnvConnected");
     case "external":
-      return provider.hasAuth ? "Configured externally · connected" : "Configure externally";
+      return provider.hasAuth
+        ? t("providers.statusExternalConnected")
+        : t("providers.statusConfigureExternally");
     default:
       if (provider.oauthSupported) {
-        return "OAuth";
+        return t("providers.statusOauth");
       }
       if (provider.apiKeySetupSupported) {
-        return "API key";
+        return t("providers.statusApiKey");
       }
-      return provider.authType === "api_key" ? "API key" : "Built in";
+      return provider.authType === "api_key"
+        ? t("providers.statusApiKey")
+        : t("providers.statusBuiltIn");
   }
 }
 
@@ -211,6 +202,7 @@ function resolveProviderAction(
   onLoginProvider: (providerId: string) => void,
   onLogoutProvider: (providerId: string) => void,
   onConfigureApiKey: (provider: RuntimeSnapshot["providers"][number]) => void,
+  t: TFunction,
 ):
   | {
       readonly disabled: boolean;
@@ -221,7 +213,7 @@ function resolveProviderAction(
   if (provider.authSource === "oauth") {
     return {
       disabled: false,
-      label: "Logout",
+      label: t("providers.actionLogout"),
       onClick: () => onLogoutProvider(provider.id),
     };
   }
@@ -229,7 +221,7 @@ function resolveProviderAction(
   if (provider.oauthSupported && provider.authSource === "none") {
     return {
       disabled: false,
-      label: "Login",
+      label: t("providers.actionLogin"),
       onClick: () => onLoginProvider(provider.id),
     };
   }
@@ -240,7 +232,10 @@ function resolveProviderAction(
   ) {
     return {
       disabled: false,
-      label: provider.authSource === "auth_file" ? "Manage" : "Set API key",
+      label:
+        provider.authSource === "auth_file"
+          ? t("providers.actionManage")
+          : t("providers.setApiKey"),
       onClick: () => onConfigureApiKey(provider),
     };
   }
@@ -251,6 +246,6 @@ function resolveProviderAction(
 
   return {
     disabled: true,
-    label: "Configure externally",
+    label: t("providers.actionConfigureExternally"),
   };
 }

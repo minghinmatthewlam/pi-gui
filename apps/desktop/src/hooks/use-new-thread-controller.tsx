@@ -28,6 +28,7 @@ import {
 import { buildModelOptions, parseTreeComposerCommand } from "../composer-commands";
 import type { PiDesktopApi } from "../ipc";
 import { deriveModelOnboardingState } from "../model-onboarding";
+import { useTranslation } from "../i18n";
 import { getEffectiveModelRuntime } from "../model-settings";
 import type { SettingsSection } from "../settings-view";
 import { useMentionMenu } from "./use-mention-menu";
@@ -47,6 +48,7 @@ interface UseNewThreadControllerParams {
 }
 
 export function useNewThreadController(params: UseNewThreadControllerParams) {
+  const { t } = useTranslation();
   const {
     api,
     snapshot,
@@ -84,10 +86,14 @@ export function useNewThreadController(params: UseNewThreadControllerParams) {
   const resolvedModelId =
     modelId ?? (defaultEnabled ? runtime?.settings.defaultModelId : undefined);
   const resolvedThinkingLevel = thinkingLevel ?? runtime?.settings.defaultThinkingLevel;
-  const modelOnboarding = deriveModelOnboardingState(runtime, {
-    provider: resolvedProvider,
-    modelId: resolvedModelId,
-  });
+  const modelOnboarding = deriveModelOnboardingState(
+    runtime,
+    {
+      provider: resolvedProvider,
+      modelId: resolvedModelId,
+    },
+    t,
+  );
 
   const focusComposer = useCallback(() => {
     window.requestAnimationFrame(() => {
