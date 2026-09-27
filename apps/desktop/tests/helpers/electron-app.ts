@@ -304,6 +304,11 @@ function buildDesktopLaunchEnv(
     PI_APP_USER_DATA_DIR: userDataDir,
     PI_APP_INITIAL_WORKSPACES: (options.initialWorkspaces ?? []).join(delimiter),
     PI_APP_TEST_MODE: options.testMode ?? process.env.PI_APP_TEST_MODE ?? "foreground",
+    // Pin the language for the test harness. The specs assert English copy, so a
+    // developer whose own OS locale is zh-CN would otherwise see every text
+    // locator fail. A spec that exercises the zh-CN lane overrides this through
+    // `envOverrides`.
+    PI_APP_LOCALE: process.env.PI_APP_LOCALE ?? "en",
     PI_CODING_AGENT_DIR: agentDir,
     ...(options.notificationLogPath
       ? { PI_APP_NOTIFICATION_LOG_PATH: options.notificationLogPath }
@@ -748,6 +753,34 @@ export async function seedExternalLinkSessionFixture(
       sessionId: sessionManager.getSessionId(),
       title: "External link fixture session",
     };
+  });
+}
+
+/**
+ * Leave one pi session behind for `workspacePath` in `agentDir`, the way the pi
+ * CLI does, so the sidebar's pi-history discovery section can offer a folder
+ * that was never opened in the app.
+ */
+export async function seedPiHistorySession(agentDir: string, workspacePath: string): Promise<void> {
+  const { SessionManager } = (await import("@earendil-works/pi-coding-agent")) as {
+    SessionManager: {
+      create(cwd: string): {
+        appendMessage(message: {
+          role: "user" | "assistant";
+          content: string;
+          timestamp: number;
+        }): string;
+      };
+    };
+  };
+
+  await withAgentDirEnv(agentDir, async () => {
+    const sessionManager = SessionManager.create(workspacePath);
+    sessionManager.appendMessage({
+      role: "user",
+      content: "pi history fixture",
+      timestamp: Date.now(),
+    });
   });
 }
 
@@ -1232,6 +1265,35 @@ export async function triggerApplicationMenuItem(
     Reflect.apply(item.click, item, [item, BrowserWindow.getFocusedWindow() ?? undefined, {}]);
     return true;
   }, menuItemId);
+}
+
+/** Resizes the Electron window and waits for the renderer to observe it. */
+export async function setElectronWindowSize(
+  harness: DesktopHarness,
+  window: Page,
+  width: number,
+  height: number,
+): Promise<void> {
+  const didSetSize = await harness.electronApp.evaluate(
+    ({ BrowserWindow }, size) => {
+      const appWindow = BrowserWindow.getAllWindows()[0];
+      if (!appWindow) {
+        return false;
+      }
+      appWindow.setBounds({ x: 40, y: 40, width: size.width, height: size.height });
+      return true;
+    },
+    { width, height },
+  );
+  expect(didSetSize).toBe(true);
+  await expect
+    .poll(() =>
+      window.evaluate(() => ({
+        height: globalThis.window.innerHeight,
+        width: globalThis.window.innerWidth,
+      })),
+    )
+    .toEqual({ height, width });
 }
 
 export async function getDesktopState(window: Page): Promise<DesktopAppState> {
@@ -1834,7 +1896,55 @@ export async function selectSession(window: Page, sessionTitle: string): Promise
 }
 
 export async function clickSession(window: Page, sessionTitle: string): Promise<void> {
+  await revealSessionGroup(window, sessionTitle);
   await window.locator(".session-row__select", { hasText: sessionTitle }).click();
+}
+
+/**
+ * Expand the sidebar group that owns `sessionTitle` so its session rows render.
+ * Groups start collapsed unless a previous run expanded them, and a collapsed
+ * group renders no session rows at all, so clicking a session from a freshly
+ * seeded workspace (fixtures written straight to disk) has to reveal its group
+ * through the same workspace-row affordance a user clicks.
+ */
+export async function revealSessionGroup(window: Page, sessionTitle: string): Promise<void> {
+  const row = window.locator(".session-row__select", { hasText: sessionTitle });
+  if ((await row.count()) > 0) {
+    return;
+  }
+
+  const groupName = await readOwningGroupName(window, sessionTitle);
+  if (!groupName) {
+    throw new Error(`No sidebar group owns a session titled: ${sessionTitle}`);
+  }
+  await window.locator(".workspace-row__select", { hasText: groupName }).first().click();
+  await expect(row).toBeVisible({ timeout: 15_000 });
+}
+
+async function readOwningGroupName(window: Page, sessionTitle: string): Promise<string | null> {
+  const deadline = Date.now() + 15_000;
+  while (Date.now() < deadline) {
+    const groupName = await window.evaluate(async (title) => {
+      const app = globalThis.window.piApp;
+      if (!app) {
+        throw new Error("piApp IPC bridge is unavailable");
+      }
+      const state = await app.getState();
+      for (const workspace of state.workspaces) {
+        if (!workspace.sessions.some((session) => session.title === title)) {
+          continue;
+        }
+        const groupId = workspace.rootWorkspaceId ?? workspace.id;
+        return state.workspaces.find((entry) => entry.id === groupId)?.name ?? null;
+      }
+      return null;
+    }, sessionTitle);
+    if (groupName) {
+      return groupName;
+    }
+    await new Promise((resolve) => globalThis.setTimeout(resolve, 100));
+  }
+  return null;
 }
 
 export async function openNewThread(window: Page): Promise<void> {

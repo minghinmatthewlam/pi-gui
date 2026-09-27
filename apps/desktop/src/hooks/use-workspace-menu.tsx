@@ -1,4 +1,5 @@
 import {
+  useCallback,
   useEffect,
   useRef,
   useState,
@@ -17,6 +18,8 @@ interface UseWorkspaceMenuParams {
     setSnapshot: Dispatch<SetStateAction<DesktopAppState | null>>,
     action: () => Promise<DesktopAppState>,
   ) => Promise<DesktopAppState>;
+  /** Persisted per-group collapse overrides; a missing entry means collapsed. */
+  readonly collapsedWorkspaces: Readonly<Record<string, boolean>> | undefined;
 }
 
 export interface WorkspaceMenuState {
@@ -25,7 +28,7 @@ export interface WorkspaceMenuState {
   readonly workspaceRenameDraft: string;
   readonly setWorkspaceRenameDraft: Dispatch<SetStateAction<string>>;
   readonly expandedArchivedByWorkspace: Record<string, boolean>;
-  readonly collapsedWorkspaces: Record<string, boolean>;
+  readonly isWorkspaceCollapsed: (workspaceId: string) => boolean;
   readonly environmentMenuOpen: boolean;
   readonly setEnvironmentMenuOpen: Dispatch<SetStateAction<boolean>>;
   readonly workspaceMenuWrapRef: RefObject<HTMLSpanElement | null>;
@@ -55,7 +58,7 @@ export interface WorkspaceMenuState {
 }
 
 export function useWorkspaceMenu(params: UseWorkspaceMenuParams): WorkspaceMenuState {
-  const { api, setSnapshot, updateSnapshot } = params;
+  const { api, setSnapshot, updateSnapshot, collapsedWorkspaces } = params;
 
   const [workspaceMenuId, setWorkspaceMenuId] = useState<string | null>(null);
   const [workspaceRenameId, setWorkspaceRenameId] = useState<string | null>(null);
@@ -63,7 +66,6 @@ export function useWorkspaceMenu(params: UseWorkspaceMenuParams): WorkspaceMenuS
   const [expandedArchivedByWorkspace, setExpandedArchivedByWorkspace] = useState<
     Record<string, boolean>
   >({});
-  const [collapsedWorkspaces, setCollapsedWorkspaces] = useState<Record<string, boolean>>({});
   const [environmentMenuOpen, setEnvironmentMenuOpen] = useState(false);
 
   const workspaceMenuWrapRef = useRef<HTMLSpanElement | null>(null);
@@ -173,16 +175,40 @@ export function useWorkspaceMenu(params: UseWorkspaceMenuParams): WorkspaceMenuS
     setExpandedArchivedByWorkspace((current) => ({ ...current, [workspaceId]: open }));
   };
 
-  const toggleWorkspaceCollapsed = (workspaceId: string) => {
-    setCollapsedWorkspaces((current) => ({ ...current, [workspaceId]: !current[workspaceId] }));
-  };
+  const isWorkspaceCollapsed = useCallback(
+    (workspaceId: string) => collapsedWorkspaces?.[workspaceId] ?? true,
+    [collapsedWorkspaces],
+  );
 
-  const expandWorkspace = (workspaceId: string) => {
-    setCollapsedWorkspaces((current) => {
-      if (!current[workspaceId]) return current;
-      return { ...current, [workspaceId]: false };
-    });
-  };
+  const setWorkspaceCollapsed = useCallback(
+    (workspaceId: string, collapsed: boolean) => {
+      if (!api) {
+        return;
+      }
+      void updateSnapshot(setSnapshot, () =>
+        api.setWorkspaceCollapsed(workspaceId, collapsed),
+      ).catch((error: unknown) => {
+        console.error("[renderer] setWorkspaceCollapsed failed", error);
+      });
+    },
+    [api, setSnapshot, updateSnapshot],
+  );
+
+  const toggleWorkspaceCollapsed = useCallback(
+    (workspaceId: string) => {
+      setWorkspaceCollapsed(workspaceId, !isWorkspaceCollapsed(workspaceId));
+    },
+    [isWorkspaceCollapsed, setWorkspaceCollapsed],
+  );
+
+  const expandWorkspace = useCallback(
+    (workspaceId: string) => {
+      // Idempotent on purpose: the store skips the write (and the disk persist)
+      // when the group is already expanded, so this stays a stable callback.
+      setWorkspaceCollapsed(workspaceId, false);
+    },
+    [setWorkspaceCollapsed],
+  );
 
   const createWorktree = (
     workspaceId: string,
@@ -241,7 +267,7 @@ export function useWorkspaceMenu(params: UseWorkspaceMenuParams): WorkspaceMenuS
     workspaceRenameDraft,
     setWorkspaceRenameDraft,
     expandedArchivedByWorkspace,
-    collapsedWorkspaces,
+    isWorkspaceCollapsed,
     environmentMenuOpen,
     setEnvironmentMenuOpen,
     workspaceMenuWrapRef,

@@ -1,12 +1,19 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import type { RuntimeSnapshot } from "@pi-gui/session-driver/runtime-types";
+import type { DiscoveredPiProject } from "@pi-gui/session-driver/types";
 import { getSelectedSession, getSelectedWorkspace, type AppView } from "./desktop-state";
+import { defaultBackgroundImageSettings } from "./background-image";
+import {
+  BackgroundImageLayer,
+  useBackgroundImageSource,
+} from "./background-image-layer";
 import { updateSnapshot, useDesktopAppState } from "./app/desktop-app-state";
 import { buildFileWorkbenchContexts } from "./app/file-workbench-contexts";
 import { canTogglePrimarySidebar, isEventInsideTerminal } from "./app/app-shell-utils";
-import { useRunningLabel } from "./hooks/use-running-label";
+import { RunningLabel } from "./running-label";
 import { useTimelineScroll, type SidePanelMode } from "./hooks/use-timeline-scroll";
 import { formatRelativeTime } from "./string-utils";
+import { applyLocale, useTranslation } from "./i18n";
 import { restoreTopmostDialogFocus } from "./dialog-focus";
 import { ComposerPanel } from "./composer-panel";
 import { DiffPanel } from "./diff-panel";
@@ -24,11 +31,23 @@ import { SecondarySurfaces } from "./app/secondary-surfaces";
 import { NewThreadView } from "./new-thread-view";
 import { buildThreadGroups } from "./thread-groups";
 import { Sidebar } from "./sidebar";
-import { SidebarToggleButton } from "./sidebar-toggle-button";
 import { Topbar } from "./topbar";
 import { TerminalPanel } from "./terminal-panel";
-import { ConversationTimeline } from "./conversation-timeline";
+import { ConversationTimeline, type ConversationTimelineActions } from "./conversation-timeline";
+import { buildContextRailPrompts, TimelineContextRail } from "./timeline-context-rail";
+import { ShellResizer } from "./shell-resizer";
 import { loadPromptRailVisible, savePromptRailVisible } from "./prompt-rail-store";
+import { loadTranscriptWide, saveTranscriptWide } from "./transcript-width-store";
+import {
+  CONTEXT_RAIL_WIDTH_MAX,
+  CONTEXT_RAIL_WIDTH_MIN,
+  SIDEBAR_WIDTH_MAX,
+  SIDEBAR_WIDTH_MIN,
+  loadContextRailWidth,
+  loadSidebarWidth,
+  saveContextRailWidth,
+  saveSidebarWidth,
+} from "./shell-layout-store";
 import { useSlashMenu } from "./hooks/use-slash-menu";
 import { useMentionMenu } from "./hooks/use-mention-menu";
 import { useThreadSearch } from "./hooks/use-thread-search";
@@ -48,7 +67,14 @@ import { useTreeForkModals } from "./hooks/use-tree-fork-modals";
 import { useComposerDraftSync } from "./hooks/use-composer-draft-sync";
 import { useSessionComposer } from "./hooks/use-session-composer";
 
+/**
+ * Delay before the first pi-history scan. The scan streams pi's whole session
+ * store, so it waits for the shell to render before spending disk time on it.
+ */
+const PI_HISTORY_SCAN_DELAY_MS = 1_500;
+
 export default function App() {
+  const { t } = useTranslation();
   const [snapshot, setSnapshot, selectedTranscript] = useDesktopAppState();
   const [settingsSection, setSettingsSection] = useState<SettingsSection>("general");
   const [settingsWorkspaceId, setSettingsWorkspaceId] = useState("");
@@ -68,6 +94,12 @@ export default function App() {
   const [terminalHeight, setTerminalHeight] = useState(340);
   const [diffFileRequest, setDiffFileRequest] = useState<DiffPanelFileRequest | null>(null);
   const [promptRailVisible, setPromptRailVisible] = useState(loadPromptRailVisible);
+  const [transcriptWide, setTranscriptWide] = useState(loadTranscriptWide);
+  const [sidebarWidth, setSidebarWidth] = useState(loadSidebarWidth);
+  const [contextRailWidth, setContextRailWidth] = useState(loadContextRailWidth);
+  const [discoveredProjects, setDiscoveredProjects] = useState<readonly DiscoveredPiProject[]>([]);
+  const [scanningPiHistory, setScanningPiHistory] = useState(false);
+  const timelineActionsRef = useRef<ConversationTimelineActions | null>(null);
   const threadSearch = useThreadSearch(timelinePaneRef);
   const api = window.piApp;
   const sidebarToggleStateRef = useRef<{
@@ -121,6 +153,29 @@ export default function App() {
     }
   }, [snapshot?.enableTransparency]);
 
+  // The main process is the source of truth for the effective locale; mirroring
+  // it into i18next here keeps the shell and the renderer on the same language,
+  // including when the OS locale changes between launches.
+  useEffect(() => {
+    if (snapshot) {
+      applyLocale(snapshot.locale);
+      document.documentElement.lang = snapshot.locale;
+    }
+  }, [snapshot?.locale]);
+
+  // The background image is a fixed layer behind every shell surface; the class
+  // switches those surfaces to their translucent fills so the image shows through.
+  const backgroundImage = snapshot?.backgroundImage ?? defaultBackgroundImageSettings;
+  const backgroundImageSource = useBackgroundImageSource(api, backgroundImage);
+  const backgroundImageSourceUrl =
+    backgroundImageSource.status === "ready" ? backgroundImageSource.url : undefined;
+  const backgroundImageActive =
+    backgroundImage.enabled && backgroundImageSource.status === "ready";
+
+  useEffect(() => {
+    document.documentElement.classList.toggle("has-background-image", backgroundImageActive);
+  }, [backgroundImageActive]);
+
   const {
     activeWorktrees,
     linkedWorktreeByWorkspaceId,
@@ -154,15 +209,16 @@ export default function App() {
     (selectedDefaultEnabled ? selectedModelRuntime?.settings.defaultModelId : undefined);
   const resolvedSessionThinkingLevel =
     selectedSession?.config?.thinkingLevel ?? selectedModelRuntime?.settings.defaultThinkingLevel;
-  const selectedSessionModelOnboarding = deriveModelOnboardingState(selectedModelRuntime, {
-    provider: resolvedSessionProvider,
-    modelId: resolvedSessionModelId,
-  });
+  const selectedSessionModelOnboarding = deriveModelOnboardingState(
+    selectedModelRuntime,
+    {
+      provider: resolvedSessionProvider,
+      modelId: resolvedSessionModelId,
+    },
+    t,
+  );
   const queuedComposerMessages = snapshot?.queuedComposerMessages ?? [];
   const editingQueuedMessageId = snapshot?.editingQueuedMessageId;
-  const runningLabel = useRunningLabel(
-    selectedSession?.status === "running" ? selectedSession.runningSince : undefined,
-  );
   const selectedSessionKey =
     selectedWorkspace && selectedSession ? `${selectedWorkspace.id}:${selectedSession.id}` : "";
   const { composerDraft, setComposerDraft, composerDraftRef, flushComposerDraft } =
@@ -185,6 +241,10 @@ export default function App() {
       : null;
   const activeTranscript = selectedTranscriptForSession?.transcript ?? [];
   const isTranscriptLoading = Boolean(selectedSession) && !selectedTranscriptForSession;
+  const contextRailPrompts = useMemo(
+    () => buildContextRailPrompts(activeTranscript),
+    [activeTranscript],
+  );
   const {
     setTimelinePaneElement,
     disableTimelineVirtualization,
@@ -284,6 +344,43 @@ export default function App() {
     setDiffFileRequest({ path, nonce: Date.now() });
   }, []);
 
+  const refreshPiHistory = useCallback(() => {
+    if (!api) {
+      return;
+    }
+    setScanningPiHistory(true);
+    void api
+      .discoverPiProjects()
+      .then((projects) => setDiscoveredProjects(projects))
+      .catch((error: unknown) => {
+        console.error("[renderer] discoverPiProjects failed", error);
+      })
+      .finally(() => setScanningPiHistory(false));
+  }, [api]);
+
+  const handleAddDiscoveredProject = useCallback(
+    (project: DiscoveredPiProject) => {
+      if (!api) {
+        return;
+      }
+      void updateSnapshot(setSnapshot, () => api.addWorkspacePath(project.path))
+        .then(() => {
+          setDiscoveredProjects((current) =>
+            current.filter((entry) => entry.path !== project.path),
+          );
+        })
+        .catch((error: unknown) => {
+          console.error("[renderer] addWorkspacePath failed", error);
+        });
+    },
+    [api, setSnapshot, updateSnapshot],
+  );
+
+  useEffect(() => {
+    const timer = setTimeout(refreshPiHistory, PI_HISTORY_SCAN_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [refreshPiHistory]);
+
   const dismissSchemaSkewNotice = useCallback((sessionKey: string) => {
     setDismissedSchemaSkewSessionKeys((current) => {
       if (current.has(sessionKey)) {
@@ -325,6 +422,48 @@ export default function App() {
       return next;
     });
   }, []);
+
+  const toggleTranscriptWide = useCallback(() => {
+    setTranscriptWide((current) => {
+      const next = !current;
+      saveTranscriptWide(next);
+      return next;
+    });
+  }, []);
+
+  const commitSidebarWidth = useCallback((width: number) => {
+    setSidebarWidth(width);
+    saveSidebarWidth(width);
+  }, []);
+
+  const commitContextRailWidth = useCallback((width: number) => {
+    setContextRailWidth(width);
+    saveContextRailWidth(width);
+  }, []);
+
+  // Resizing a side column reflows the transcript, so keep a bottom-pinned
+  // thread pinned while the divider moves (same contract as the diff panel).
+  const resizeSidebar = useCallback(
+    (width: number) => {
+      const shouldPreserveBottom = beginPreserveTimelineBottom();
+      setSidebarWidth(width);
+      if (shouldPreserveBottom) {
+        schedulePinnedBottomRealignment(3);
+      }
+    },
+    [beginPreserveTimelineBottom, schedulePinnedBottomRealignment],
+  );
+
+  const resizeContextRail = useCallback(
+    (width: number) => {
+      const shouldPreserveBottom = beginPreserveTimelineBottom();
+      setContextRailWidth(width);
+      if (shouldPreserveBottom) {
+        schedulePinnedBottomRealignment(3);
+      }
+    },
+    [beginPreserveTimelineBottom, schedulePinnedBottomRealignment],
+  );
 
   const openSettings = (workspaceId?: string, section?: SettingsSection) => {
     if (!api) {
@@ -416,6 +555,7 @@ export default function App() {
     api,
     setSnapshot,
     updateSnapshot,
+    collapsedWorkspaces: snapshot?.collapsedWorkspaces,
   });
 
   const newThread = useNewThreadController({
@@ -637,8 +777,8 @@ export default function App() {
       <div className="shell shell--loading">
         <main className="loading-card">
           <div className="loading-card__eyebrow">pi-gui</div>
-          <h1>Loading sessions</h1>
-          <p>The desktop shell is restoring folder and thread state from the main process.</p>
+          <h1>{t("app.loadingSessions")}</h1>
+          <p>{t("app.loadingSessionsBody")}</p>
         </main>
       </div>
     );
@@ -824,39 +964,64 @@ export default function App() {
     );
   };
 
+  // The secondary surfaces replace the shell entirely, so the layer is rendered
+  // in both branches to keep the background visible behind them.
   if (secondarySurfaceView) {
     return (
-      <SecondarySurfaces
-        api={api}
-        snapshot={snapshot}
-        setSnapshot={setSnapshot}
-        activeView={secondarySurfaceView}
-        rootWorkspaceOptions={rootWorkspaceOptions}
-        settingsSection={settingsSection}
-        onSelectSettingsSection={setSettingsSection}
-        settingsWorkspaceId={settingsWorkspaceId}
-        onSelectSettingsWorkspace={setSettingsWorkspaceId}
-        skillsWorkspaceId={skillsWorkspaceId}
-        onSelectSkillsWorkspace={setSkillsWorkspaceId}
-        extensionsWorkspaceId={extensionsWorkspaceId}
-        onSelectExtensionsWorkspace={setExtensionsWorkspaceId}
-        onBack={() => setActiveView("threads")}
-        onTrySkill={handleTrySkill}
-      />
+      <>
+        <BackgroundImageLayer settings={backgroundImage} source={backgroundImageSourceUrl} />
+        <SecondarySurfaces
+          api={api}
+          snapshot={snapshot}
+          setSnapshot={setSnapshot}
+          activeView={secondarySurfaceView}
+          rootWorkspaceOptions={rootWorkspaceOptions}
+          settingsSection={settingsSection}
+          onSelectSettingsSection={setSettingsSection}
+          settingsWorkspaceId={settingsWorkspaceId}
+          onSelectSettingsWorkspace={setSettingsWorkspaceId}
+          skillsWorkspaceId={skillsWorkspaceId}
+          onSelectSkillsWorkspace={setSkillsWorkspaceId}
+          extensionsWorkspaceId={extensionsWorkspaceId}
+          onSelectExtensionsWorkspace={setExtensionsWorkspaceId}
+          backgroundImageSourceStatus={backgroundImageSource.status}
+          onBack={() => setActiveView("threads")}
+          onTrySkill={handleTrySkill}
+        />
+      </>
     );
   }
 
-  const shellClassName = `shell${snapshot.sidebarCollapsed ? " shell--sidebar-collapsed" : ""}`;
+  // The prompts rail is a shell-level right sidebar. Like the left sidebar it is
+  // never dropped for lack of width: the transcript gives up the room instead,
+  // and the narrow-window media queries in sidebar.css keep the columns laid out.
+  const shouldShowContextRail =
+    snapshot.activeView === "threads" &&
+    promptRailVisible &&
+    !isTranscriptLoading &&
+    contextRailPrompts.length > 1;
+
+  const shellClassName = [
+    "shell",
+    snapshot.sidebarCollapsed ? "shell--sidebar-collapsed" : "",
+    api.platform === "darwin" ? "shell--mac-titlebar" : "",
+    shouldShowContextRail ? "shell--with-context-rail" : "",
+    transcriptWide ? "shell--transcript-wide" : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+
+  // The sidebar and rail widths are user-resizable, so the shell grid reads them
+  // from CSS variables instead of a fixed stylesheet value.
+  const shellStyle = {
+    "--sidebar-width": `${sidebarWidth}px`,
+    "--context-rail-width": `${contextRailWidth}px`,
+  } as CSSProperties;
 
   return (
-    <div className={shellClassName}>
-      {primarySidebarToggleVisible ? (
-        <SidebarToggleButton
-          collapsed={snapshot.sidebarCollapsed}
-          shortcutLabel={sidebarToggleShortcutLabel}
-          onToggle={handleTogglePrimarySidebar}
-        />
-      ) : null}
+    <div className={shellClassName} style={shellStyle}>
+      <BackgroundImageLayer settings={backgroundImage} source={backgroundImageSourceUrl} />
+
       {!snapshot.sidebarCollapsed ? (
         <Sidebar
           activeView={snapshot.activeView}
@@ -881,6 +1046,10 @@ export default function App() {
           onSelectSession={handleSelectSession}
           onSetSessionPinned={handleSetSessionPinned}
           onUnarchiveSession={handleUnarchiveSession}
+          discoveredProjects={discoveredProjects}
+          scanningPiHistory={scanningPiHistory}
+          onRefreshPiHistory={refreshPiHistory}
+          onAddDiscoveredProject={handleAddDiscoveredProject}
         />
       ) : null}
 
@@ -896,6 +1065,10 @@ export default function App() {
           workspaces={snapshot.workspaces}
           wsMenu={wsMenu}
           api={api}
+          sidebarToggleVisible={primarySidebarToggleVisible}
+          sidebarCollapsed={snapshot.sidebarCollapsed}
+          sidebarToggleShortcut={sidebarToggleShortcutLabel}
+          onToggleSidebar={handleTogglePrimarySidebar}
           terminalAvailable={Boolean(selectedSessionKey)}
           terminalVisible={isTerminalVisibleForSelectedThread}
           onToggleTerminal={toggleTerminal}
@@ -906,11 +1079,13 @@ export default function App() {
           onToggleFiles={toggleFilesPanel}
           promptRailVisible={promptRailVisible}
           onTogglePromptRail={togglePromptRail}
+          transcriptWide={transcriptWide}
+          onToggleTranscriptWide={toggleTranscriptWide}
         />
 
         {snapshot.startupDiagnostics.length > 0 ? (
           <div className="startup-diagnostics" role="status" data-testid="startup-diagnostics">
-            <strong>Some saved workspaces could not be refreshed.</strong>
+            <strong>{t("app.diagnosticsTitle")}</strong>
             <span>
               {snapshot.startupDiagnostics
                 .map((diagnostic) => {
@@ -918,7 +1093,9 @@ export default function App() {
                     ?.split(/[\\/]/)
                     .filter(Boolean)
                     .at(-1);
-                  return workspaceName ? `${workspaceName} is unavailable.` : diagnostic.message;
+                  return workspaceName
+                    ? t("app.diagnosticsWorkspaceUnavailable", { name: workspaceName })
+                    : diagnostic.message;
                 })
                 .join(" ")}
             </span>
@@ -989,9 +1166,9 @@ export default function App() {
               ) : (
                 <section className="canvas canvas--empty">
                   <div className="empty-panel">
-                    <div className="session-header__eyebrow">Workspace</div>
-                    <h1>Open a folder to start</h1>
-                    <p>Add a project folder before creating a new thread.</p>
+                    <div className="session-header__eyebrow">{t("app.workspaceEyebrow")}</div>
+                    <h1>{t("app.openFolderToStart")}</h1>
+                    <p>{t("app.addFolderBeforeThread")}</p>
                   </div>
                 </section>
               )
@@ -1008,9 +1185,11 @@ export default function App() {
                       <div className="chat-header__row">
                         <h1 className="chat-header__title">{displayedSessionTitle}</h1>
                         <div className="chat-header__status">
-                          {selectedSession.status === "running"
-                            ? runningLabel
-                            : formatRelativeTime(selectedSession.updatedAt)}
+                          {selectedSession.status === "running" ? (
+                            <RunningLabel startedAt={selectedSession.runningSince} />
+                          ) : (
+                            formatRelativeTime(selectedSession.updatedAt, t)
+                          )}
                         </div>
                       </div>
                     </div>
@@ -1022,16 +1201,15 @@ export default function App() {
                         data-testid="schema-skew-notice"
                       >
                         <span className="schema-skew-notice__text">
-                          This session was written by a newer version of pi — some content may not
-                          display. Update pi-gui (or open it with the pi CLI) to see everything.
+                          {t("app.schemaSkewNotice")}
                         </span>
                         <button
                           type="button"
                           className="schema-skew-notice__dismiss"
-                          aria-label="Dismiss notice"
+                          aria-label={t("app.dismissNotice")}
                           onClick={() => dismissSchemaSkewNotice(selectedSessionKey)}
                         >
-                          Dismiss
+                          {t("app.dismiss")}
                         </button>
                       </div>
                     ) : null}
@@ -1053,7 +1231,7 @@ export default function App() {
                       onForkFromMessage={
                         selectedSession.status === "running" ? undefined : openForkModal
                       }
-                      promptRailVisible={promptRailVisible}
+                      actionsRef={timelineActionsRef}
                     />
                   </div>
                 </section>
@@ -1096,7 +1274,7 @@ export default function App() {
                     )
                   }
                   onSubmit={submitComposerDraft}
-                  runningLabel={runningLabel}
+                  runningStartedAt={selectedSession.runningSince}
                   selectedSession={selectedSession}
                   lastError={snapshot.lastError}
                   selectedSlashCommand={
@@ -1148,11 +1326,9 @@ export default function App() {
             ) : selectedWorkspace ? (
               <section className="canvas canvas--empty">
                 <div className="empty-panel">
-                  <div className="session-header__eyebrow">Workspace</div>
+                  <div className="session-header__eyebrow">{t("app.workspaceEyebrow")}</div>
                   <h1>{selectedWorkspace.name}</h1>
-                  <p>
-                    Create a thread for this folder, then jump between sessions from the sidebar.
-                  </p>
+                  <p>{t("app.createThreadForFolder")}</p>
                   <div className="empty-panel__actions">
                     <button
                       className="button button--primary"
@@ -1163,7 +1339,7 @@ export default function App() {
                         )
                       }
                     >
-                      New thread
+                      {t("app.newThread")}
                     </button>
                   </div>
                 </div>
@@ -1171,12 +1347,9 @@ export default function App() {
             ) : (
               <section className="canvas canvas--empty">
                 <div className="empty-panel">
-                  <div className="session-header__eyebrow">Workspace</div>
-                  <h1>Open a folder to start</h1>
-                  <p>
-                    Add project folders, group sessions under them, and jump between threads from
-                    the sidebar.
-                  </p>
+                  <div className="session-header__eyebrow">{t("app.workspaceEyebrow")}</div>
+                  <h1>{t("app.openFolderToStart")}</h1>
+                  <p>{t("app.addFoldersBody")}</p>
                 </div>
               </section>
             )}
@@ -1197,6 +1370,36 @@ export default function App() {
           />
         ) : null}
       </main>
+      {!snapshot.sidebarCollapsed ? (
+        <ShellResizer
+          label={t("app.resizeSidebar")}
+          edge="left"
+          testId="sidebar-resizer"
+          width={sidebarWidth}
+          min={SIDEBAR_WIDTH_MIN}
+          max={SIDEBAR_WIDTH_MAX}
+          onResize={resizeSidebar}
+          onCommit={commitSidebarWidth}
+        />
+      ) : null}
+      {shouldShowContextRail ? (
+        <>
+          <ShellResizer
+            label={t("app.resizePromptPanel")}
+            edge="right"
+            testId="context-rail-resizer"
+            width={contextRailWidth}
+            min={CONTEXT_RAIL_WIDTH_MIN}
+            max={CONTEXT_RAIL_WIDTH_MAX}
+            onResize={resizeContextRail}
+            onCommit={commitContextRailWidth}
+          />
+          <TimelineContextRail
+            prompts={contextRailPrompts}
+            onSelect={(messageId) => timelineActionsRef.current?.scrollToMessage(messageId)}
+          />
+        </>
+      ) : null}
     </div>
   );
 }

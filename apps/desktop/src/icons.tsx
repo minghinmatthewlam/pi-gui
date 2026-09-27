@@ -531,6 +531,26 @@ export function PromptRailIcon() {
   );
 }
 
+export function FullWidthIcon() {
+  return (
+    <Icon>
+      <path
+        d="M3.6 4.8v10.4M16.4 4.8v10.4"
+        stroke="currentColor"
+        strokeLinecap="round"
+        strokeWidth="1.35"
+      />
+      <path
+        d="M7 10h6M8.9 8.2 7 10l1.9 1.8M11.1 8.2 13 10l-1.9 1.8"
+        stroke="currentColor"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        strokeWidth="1.3"
+      />
+    </Icon>
+  );
+}
+
 export function DiffIcon() {
   return (
     <Icon>

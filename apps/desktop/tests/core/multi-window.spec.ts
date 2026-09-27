@@ -10,6 +10,7 @@ import {
   makeWorkspace,
   selectSession,
   streamAssistantDeltas,
+  stubNextOpenDialog,
   waitForWorkspaceByPath,
   type DesktopHarness,
 } from "../helpers/electron-app";
@@ -261,7 +262,7 @@ async function resolveDelayedOpenDialog(harness: DesktopHarness): Promise<void> 
   });
 }
 
-test("selects an empty workspace from the sidebar row", async () => {
+test("selects an already-open empty workspace from the folder picker", async () => {
   const userDataDir = await makeUserDataDir();
   const alphaPath = await makeWorkspace("empty-workspace-alpha");
   const betaPath = await makeWorkspace("empty-workspace-beta");
@@ -275,7 +276,10 @@ test("selects an empty workspace from the sidebar row", async () => {
     await waitForWorkspaceByPath(window, alphaPath);
     await waitForWorkspaceByPath(window, betaPath);
 
-    await window.locator(".workspace-row__select", { hasText: basename(betaPath) }).click();
+    // Sidebar group rows only fold their threads now, so an empty workspace is
+    // entered by opening its folder again.
+    await stubNextOpenDialog(harness, [betaPath]);
+    await window.getByRole("button", { name: "Open folder" }).click();
     await expect
       .poll(() => selectedSummary(window), { timeout: 15_000 })
       .toEqual({

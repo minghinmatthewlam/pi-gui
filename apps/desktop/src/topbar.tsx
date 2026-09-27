@@ -1,8 +1,10 @@
 import type { MouseEvent as ReactMouseEvent, ReactNode } from "react";
 import type { AppView, SessionRecord, WorkspaceRecord, WorktreeRecord } from "./desktop-state";
-import { DiffIcon, FileIcon, PromptRailIcon, TerminalIcon } from "./icons";
+import { DiffIcon, FileIcon, FullWidthIcon, PromptRailIcon, TerminalIcon } from "./icons";
 import { getDesktopShortcutLabel, type PiDesktopApi } from "./ipc";
 import type { WorkspaceMenuState } from "./hooks/use-workspace-menu";
+import { SidebarToggleButton } from "./sidebar-toggle-button";
+import { useTranslation } from "./i18n";
 
 interface TopbarProps {
   readonly activeView: AppView;
@@ -15,6 +17,10 @@ interface TopbarProps {
   readonly workspaces: readonly WorkspaceRecord[];
   readonly wsMenu: WorkspaceMenuState;
   readonly api: PiDesktopApi;
+  readonly sidebarToggleVisible: boolean;
+  readonly sidebarCollapsed: boolean;
+  readonly sidebarToggleShortcut: string;
+  readonly onToggleSidebar: () => void;
   readonly terminalAvailable: boolean;
   readonly terminalVisible: boolean;
   readonly onToggleTerminal: () => void;
@@ -25,6 +31,8 @@ interface TopbarProps {
   readonly onToggleFiles: () => void;
   readonly promptRailVisible: boolean;
   readonly onTogglePromptRail: () => void;
+  readonly transcriptWide: boolean;
+  readonly onToggleTranscriptWide: () => void;
 }
 
 export function Topbar(props: TopbarProps) {
@@ -39,6 +47,10 @@ export function Topbar(props: TopbarProps) {
     workspaces,
     wsMenu,
     api,
+    sidebarToggleVisible,
+    sidebarCollapsed,
+    sidebarToggleShortcut,
+    onToggleSidebar,
     terminalAvailable,
     terminalVisible,
     onToggleTerminal,
@@ -49,9 +61,16 @@ export function Topbar(props: TopbarProps) {
     onToggleFiles,
     promptRailVisible,
     onTogglePromptRail,
+    transcriptWide,
+    onToggleTranscriptWide,
   } = props;
+  const { t } = useTranslation();
   const terminalShortcut = getDesktopShortcutLabel(api.platform, "J");
   const diffShortcut = getDesktopShortcutLabel(api.platform, "D");
+
+  const transcriptWidthLabel = transcriptWide
+    ? t("topbar.fitTranscript")
+    : t("topbar.stretchTranscript");
 
   const handleDoubleClick = (event: ReactMouseEvent<HTMLElement>) => {
     const target = event.target;
@@ -59,7 +78,7 @@ export function Topbar(props: TopbarProps) {
       return;
     }
 
-    if (target.closest(".topbar__actions")) {
+    if (target.closest(".topbar__actions") || target.closest(".sidebar-toggle")) {
       return;
     }
 
@@ -71,8 +90,15 @@ export function Topbar(props: TopbarProps) {
   return (
     <header className="topbar" data-testid="topbar" onDoubleClick={handleDoubleClick}>
       <div className="topbar__title">
+        {sidebarToggleVisible ? (
+          <SidebarToggleButton
+            collapsed={sidebarCollapsed}
+            shortcutLabel={sidebarToggleShortcut}
+            onToggle={onToggleSidebar}
+          />
+        ) : null}
         <span className="topbar__workspace">
-          {rootWorkspace ? rootWorkspace.name : "Open a folder to begin"}
+          {rootWorkspace ? rootWorkspace.name : t("topbar.openFolderToBegin")}
         </span>
         {selectedWorkspace && activeView === "threads" ? (
           <>
@@ -87,7 +113,7 @@ export function Topbar(props: TopbarProps) {
               >
                 {selectedWorkspace.kind === "worktree"
                   ? (selectedWorktree?.name ?? selectedWorkspace.name)
-                  : "Local"}
+                  : t("topbar.local")}
               </button>
               {wsMenu.environmentMenuOpen && rootWorkspace ? (
                 <div className="workspace-menu environment-picker__menu">
@@ -96,7 +122,7 @@ export function Topbar(props: TopbarProps) {
                     type="button"
                     onClick={() => wsMenu.selectWorkspace(rootWorkspace.id)}
                   >
-                    Local
+                    {t("topbar.local")}
                   </button>
                   {activeWorktrees.map((worktree) => {
                     const linkedWorkspace = workspaces.find(
@@ -118,7 +144,13 @@ export function Topbar(props: TopbarProps) {
                       >
                         {worktree.name}
                         {!worktreeSelectable
-                          ? ` (${worktree.status !== "ready" ? worktree.status : "unavailable"})`
+                          ? ` (${t(
+                              worktree.status === "missing"
+                                ? "topbar.worktreeStatus.missing"
+                                : worktree.status === "error"
+                                  ? "topbar.worktreeStatus.error"
+                                  : "topbar.worktreeStatus.unavailable",
+                            )})`
                           : ""}
                       </button>
                     );
@@ -136,7 +168,7 @@ export function Topbar(props: TopbarProps) {
         ) : activeView === "new-thread" && rootWorkspace ? (
           <>
             <span className="topbar__separator">/</span>
-            <span className="topbar__session">New thread</span>
+            <span className="topbar__session">{t("topbar.newThread")}</span>
           </>
         ) : null}
       </div>
@@ -146,7 +178,7 @@ export function Topbar(props: TopbarProps) {
           active={terminalVisible}
           disabled={!terminalAvailable}
           icon={<TerminalIcon />}
-          label="Toggle terminal"
+          label={t("topbar.toggleTerminal")}
           shortcut={terminalShortcut}
           onClick={onToggleTerminal}
         />
@@ -154,7 +186,7 @@ export function Topbar(props: TopbarProps) {
           active={changesVisible}
           disabled={!panelAvailable}
           icon={<DiffIcon />}
-          label="Toggle changes"
+          label={t("topbar.toggleChanges")}
           shortcut={diffShortcut}
           onClick={onToggleChanges}
         />
@@ -162,14 +194,25 @@ export function Topbar(props: TopbarProps) {
           active={filesVisible}
           disabled={!panelAvailable}
           icon={<FileIcon />}
-          label="Toggle files"
+          label={t("topbar.toggleFiles")}
           onClick={onToggleFiles}
         />
         <TopbarActionButton
           active={promptRailVisible}
           icon={<PromptRailIcon />}
-          label={promptRailVisible ? "Hide prompt navigation" : "Show prompt navigation"}
+          label={
+            promptRailVisible
+              ? t("topbar.hidePromptNavigation")
+              : t("topbar.showPromptNavigation")
+          }
           onClick={onTogglePromptRail}
+        />
+        <TopbarActionButton
+          active={transcriptWide}
+          icon={<FullWidthIcon />}
+          label={transcriptWidthLabel}
+          testId="transcript-width-toggle"
+          onClick={onToggleTranscriptWide}
         />
       </div>
     </header>
@@ -182,6 +225,7 @@ interface TopbarActionButtonProps {
   readonly active?: boolean;
   readonly disabled?: boolean;
   readonly shortcut?: string;
+  readonly testId?: string;
   readonly onClick: () => void;
 }
 
@@ -191,6 +235,7 @@ function TopbarActionButton({
   active = false,
   disabled = false,
   shortcut,
+  testId,
   onClick,
 }: TopbarActionButtonProps) {
   return (
@@ -198,6 +243,7 @@ function TopbarActionButton({
       <button
         aria-label={label}
         className={`icon-button topbar__icon ${active ? "icon-button--active" : ""}`}
+        data-testid={testId}
         type="button"
         disabled={disabled}
         onClick={onClick}

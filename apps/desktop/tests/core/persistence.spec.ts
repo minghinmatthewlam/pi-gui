@@ -449,6 +449,8 @@ test("preserves durable ui state when one startup workspace is unavailable", asy
         await app.setIntegratedTerminalShell("/bin/zsh");
         await app.setThemePresetId("github");
         await app.setSidebarCollapsed(true);
+        await app.setWorkspaceCollapsed(unavailable.id, false);
+        await app.setWorkspaceCollapsed(healthy.id, true);
         state = await app.getState();
         return {
           state,
@@ -497,6 +499,7 @@ test("preserves durable ui state when one startup workspace is unavailable", asy
     },
     pinnedSessionOrder: [sessionKey],
     workspaceOrder: [unavailableWorkspaceId, healthyWorkspaceId],
+    collapsedWorkspaces: { [unavailableWorkspaceId]: false, [healthyWorkspaceId]: true },
     themePresetId: "github",
     sidebarCollapsed: true,
   } satisfies Record<string, unknown>;
@@ -525,6 +528,10 @@ test("preserves durable ui state when one startup workspace is unavailable", asy
     expect(state.integratedTerminalShell).toBe("/bin/zsh");
     expect(state.themePresetId).toBe("github");
     expect(state.sidebarCollapsed).toBe(true);
+    expect(state.collapsedWorkspaces).toEqual({
+      [unavailableWorkspaceId]: false,
+      [healthyWorkspaceId]: true,
+    });
     expect(diagnostics).toEqual([
       expect.objectContaining({
         scope: "workspace",
@@ -547,6 +554,7 @@ test("preserves durable ui state when one startup workspace is unavailable", asy
       "workspaceOrder",
       "themePresetId",
       "sidebarCollapsed",
+      "collapsedWorkspaces",
     ]) {
       expect(afterFailure[key], `persisted key ${key}`).toEqual(beforeFailure[key]);
     }
@@ -595,6 +603,10 @@ test("preserves durable ui state when one startup workspace is unavailable", asy
     expect(state.selectedSessionId).toBe(unavailableSessionId);
     expect(state.composerDraft).toBe("draft survives unavailable workspace");
     expect(state.workspaces.some((entry) => entry.id === healthyWorkspaceId)).toBe(true);
+    expect(state.collapsedWorkspaces).toEqual({
+      [unavailableWorkspaceId]: false,
+      [healthyWorkspaceId]: true,
+    });
     await expect(window.getByTestId("startup-diagnostics")).toContainText(
       "unavailable-startup-workspace",
     );

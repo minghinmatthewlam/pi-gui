@@ -141,21 +141,20 @@
 
 .sidebar-toggle {
   -webkit-app-region: no-drag;
-  position: absolute;
-  top: 11px;
-  left: var(--titlebar-toggle-left);
-  z-index: 80;
+  flex: none;
+  /* The topbar's own title gap (6px) plus this margin spaces the first item. */
+  margin-right: 4px;
 }
 
 .sidebar-toggle__button {
-  width: var(--titlebar-toggle-size);
-  height: var(--titlebar-toggle-size);
-  border-radius: var(--radius-lg);
   color: var(--muted-soft);
   background: var(--surface-overlay-muted);
 }
 
+/*
+ * With the sidebar hidden the topbar spans the window, so its first item has to
+ * clear the macOS traffic lights. Other platforms keep the normal 16px inset.
+ */
 .shell--sidebar-collapsed .topbar {
-  margin-left: var(--titlebar-collapsed-main-padding-left);
-  padding-left: 0;
+  padding-left: max(16px, var(--titlebar-inset-left));
 }

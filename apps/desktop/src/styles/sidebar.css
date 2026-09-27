@@ -1,19 +1,26 @@
 .shell {
+  /* Defaults; App overrides both from the user-resizable widths. */
   --sidebar-width: 292px;
-  --titlebar-toggle-left: 86px;
-  --titlebar-toggle-size: 30px;
-  --titlebar-toggle-main-gap: 16px;
-  --titlebar-collapsed-main-padding-left: calc(
-    var(--titlebar-toggle-left) + var(--titlebar-toggle-size) + var(--titlebar-toggle-main-gap)
-  );
+  --context-rail-width: 220px;
+  /*
+   * Space reserved at the window's left edge when the topbar spans it (sidebar
+   * collapsed). macOS needs it for the traffic lights; other platforms do not.
+   */
+  --titlebar-inset-left: 0px;
+  /* The left sidebar, the main column, and the optional prompts rail. */
+  --shell-columns: var(--sidebar-width) minmax(0, 1fr);
   width: 100%;
   height: 100%;
   display: grid;
-  grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
+  grid-template-columns: var(--shell-columns);
   gap: 0;
   padding: 0;
   position: relative;
   background: var(--window);
+}
+
+.shell--with-context-rail {
+  --shell-columns: var(--sidebar-width) minmax(0, 1fr) var(--context-rail-width);
 }
 
 .shell--loading {
@@ -22,7 +29,81 @@
 }
 
 .shell--sidebar-collapsed {
-  grid-template-columns: minmax(0, 1fr);
+  --shell-columns: minmax(0, 1fr);
+}
+
+.shell--sidebar-collapsed.shell--with-context-rail {
+  --shell-columns: minmax(0, 1fr) var(--context-rail-width);
+}
+
+/*
+ * Splitter handles for the side columns. They are absolutely positioned on the
+ * column dividers so they never consume a grid cell of their own.
+ */
+.shell-resizer {
+  -webkit-app-region: no-drag;
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 7px;
+  z-index: 30;
+  cursor: col-resize;
+  background: transparent;
+  transition: background var(--motion-base) var(--ease-out);
+}
+
+.shell-resizer--left {
+  left: calc(var(--sidebar-width) - 3px);
+}
+
+.shell-resizer--right {
+  right: calc(var(--context-rail-width) - 3px);
+}
+
+.shell-resizer:hover,
+.shell-resizer:active,
+.shell-resizer:focus-visible {
+  background: var(--border-heavy);
+}
+
+body.shell-resizing {
+  cursor: col-resize;
+}
+
+body.shell-resizing * {
+  user-select: none !important;
+}
+
+/*
+ * Splitter handle for sections pinned to the bottom of a column. It bleeds over
+ * the footer's own padding so it rides the divider instead of adding a row to it.
+ */
+.row-resizer {
+  -webkit-app-region: no-drag;
+  height: 7px;
+  margin: -8px -12px 6px;
+  cursor: ns-resize;
+  background: transparent;
+  transition: background var(--motion-base) var(--ease-out);
+}
+
+.row-resizer:hover,
+.row-resizer:active,
+.row-resizer:focus-visible {
+  background: var(--border-heavy);
+}
+
+body.shell-row-resizing {
+  cursor: ns-resize;
+}
+
+body.shell-row-resizing * {
+  user-select: none !important;
+}
+
+/* macOS draws the traffic lights over the window's top-left corner. */
+.shell--mac-titlebar {
+  --titlebar-inset-left: 86px;
 }
 
 .sidebar,
@@ -48,7 +129,8 @@
   padding: 10px 12px;
 }
 
-.sidebar__top {
+/* macOS traffic lights sit over the sidebar's top-left corner. */
+.shell--mac-titlebar .sidebar__top {
   padding-top: 52px;
 }
 
@@ -275,6 +357,8 @@
 .workspace-row__icon-chevron {
   display: grid;
   place-items: center;
+  transform: rotate(0deg);
+  transition: transform var(--motion-base) var(--ease-out);
 }
 
 .workspace-row__icon-folder {
@@ -289,6 +373,9 @@
 
 .workspace-row__icon[data-collapsed] .workspace-row__icon-chevron {
   display: none;
+  /* A folded group points right; unfolding rotates the chevron down so the
+     click gets a visible answer even while the row stays hovered. */
+  transform: rotate(-90deg);
 }
 
 /* Collapsed + hover on workspace row: swap folder → chevron */
@@ -809,6 +896,110 @@
 .sidebar__footer {
   border-top: 1px solid var(--line);
   background: var(--surface-overlay-muted);
+  padding: 8px 12px 10px;
+}
+
+/* pi history: folders pi was used in that the sidebar does not show yet. */
+.pi-history {
+  display: grid;
+  gap: 4px;
+}
+
+.pi-history__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.pi-history__toggle {
+  min-height: 28px;
+  padding: 2px 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border-radius: var(--radius-pill);
+  color: var(--muted-soft);
+  font-size: 11px;
+  font-weight: 620;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.pi-history__toggle:hover {
+  background: var(--overlay-hover);
+}
+
+.pi-history__chevron {
+  width: 14px;
+  height: 14px;
+  display: grid;
+  place-items: center;
+  transition: transform var(--motion-base) var(--ease-out);
+}
+
+.pi-history__toggle[aria-expanded="true"] .pi-history__chevron {
+  transform: rotate(0deg);
+}
+
+.pi-history__toggle:not([aria-expanded="true"]) .pi-history__chevron {
+  transform: rotate(-90deg);
+}
+
+.pi-history__count {
+  color: var(--muted-subtle);
+}
+
+.pi-history__refresh {
+  width: 26px;
+  height: 26px;
+}
+
+/* Height comes from the persisted pi-history size (see shell-layout-store). */
+.pi-history__list {
+  overflow: auto;
+  display: grid;
+  align-content: start;
+  gap: 2px;
+}
+
+.pi-history__status {
+  margin: 0;
+  padding: 6px 8px;
+  color: var(--muted-subtle);
+  font-size: 12px;
+}
+
+.pi-history__item {
+  display: grid;
+  gap: 1px;
+  padding: 6px 8px;
+  border-radius: var(--radius-lg);
+  text-align: left;
+}
+
+.pi-history__item:hover {
+  background: var(--overlay-hover);
+}
+
+.pi-history__item-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted-strong);
+  font-size: 13px;
+  font-weight: 470;
+}
+
+.pi-history__item-meta {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted-soft);
+  font-size: 11px;
+  font-weight: 500;
 }
 
 .sidebar__settings {
@@ -835,6 +1026,12 @@
   .shell:not(.shell--sidebar-collapsed) {
     grid-template-columns: 272px minmax(0, 1fr);
   }
+
+  /* The prompts rail keeps its column at every width, so the narrow sidebar
+     still leaves it a track instead of pushing it onto a stray grid row. */
+  .shell:not(.shell--sidebar-collapsed).shell--with-context-rail {
+    grid-template-columns: 272px minmax(0, 1fr) var(--context-rail-width);
+  }
 }
 
 /* Narrow window: the sidebar becomes an overlay drawer over the main surface
@@ -843,6 +1040,12 @@
 @media (max-width: 760px) {
   .shell:not(.shell--sidebar-collapsed) {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  /* The rail is the one column that never floats away: with the sidebar out of
+     flow it still owns the last track, so an enabled rail stays reachable. */
+  .shell:not(.shell--sidebar-collapsed).shell--with-context-rail {
+    grid-template-columns: minmax(0, 1fr) var(--context-rail-width);
   }
 
   .shell:not(.shell--sidebar-collapsed) > .sidebar {
