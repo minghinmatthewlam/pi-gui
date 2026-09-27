@@ -3,6 +3,9 @@
 Thanks for your interest in improving pi-gui. This guide covers local setup, the
 test lanes, and what "done" means for a change.
 
+> Localization: the desktop UI ships English (`en`) and Simplified Chinese
+> (`zh-CN`). See [Localization](#localization) before adding user-visible copy.
+
 ## Prerequisites
 
 - Node 20+
@@ -58,6 +61,32 @@ for the full lane list and platform-specific packaging notes.
 
 Repo-wide conventions live in [`AGENTS.md`](./AGENTS.md) (the root `CLAUDE.md` is a
 symlink to it). Path-scoped guidance lives in nested `AGENTS.md` files.
+
+## Localization
+
+The desktop UI is localized with `i18next` + `react-i18next`. English (`en`) is
+the source language and Simplified Chinese (`zh-CN`) is the second locale.
+
+- **Never hard-code user-visible copy.** Add a key to
+  `apps/desktop/src/i18n/resources.ts` and render it through `useTranslation()`
+  (renderer) or `mainT()` (Electron main process).
+- **Keep English values byte-identical when migrating existing copy.** The
+  Playwright suites locate elements by English text and run with
+  `PI_APP_LOCALE=en`, so changing an English value breaks them.
+- `zhCN` is typed as `typeof en`, and a unit test compares every key path and
+  interpolation placeholder between locales — adding an English key without its
+  `zh-CN` counterpart fails `pnpm typecheck` or `pnpm test:desktop-unit`.
+- The language picker offers "follow system" plus every locale that has
+  resources; shipping a translation is what makes a language selectable.
+- Text produced by the **main process** must not be translated where it is
+  created: rows are persisted and must re-render in whatever language is active
+  later. Ship `labelParts` (dictionary key + params) and let the renderer resolve
+  it — see `apps/desktop/src/timeline-labels.ts`. Strings shown once and never
+  stored (menu items, native dialogs, OS notifications) may use `mainT()`
+  directly.
+- Copy that is part of the agent-facing surface (tool descriptions and tool
+  results handed back to the model) must stay English; translating it changes
+  model behavior.
 
 ## Pull requests
 
