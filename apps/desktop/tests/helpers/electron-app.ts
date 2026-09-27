@@ -14,6 +14,7 @@ import { createRequire } from "node:module";
 import { basename, delimiter, dirname, extname, join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { promisify } from "node:util";
+import { deflateSync } from "node:zlib";
 import { expect, type Page } from "@playwright/test";
 import { _electron as electron, type ElectronApplication } from "playwright";
 import type { SessionDriverEvent, SessionRef } from "@pi-gui/session-driver";
@@ -1001,6 +1002,85 @@ export async function commitAllInGitRepo(workspacePath: string, message: string)
 
 export async function writeTinyPng(filePath: string): Promise<void> {
   await writeFile(filePath, Buffer.from(TINY_PNG_BASE64, "base64"));
+}
+
+const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+
+const CRC_TABLE: readonly number[] = Array.from({ length: 256 }, (_unused, index) => {
+  let value = index;
+  for (let bit = 0; bit < 8; bit += 1) {
+    value = (value & 1) === 1 ? 0xedb88320 ^ (value >>> 1) : value >>> 1;
+  }
+  return value >>> 0;
+});
+
+function crc32(buffer: Buffer): number {
+  let crc = 0xffffffff;
+  for (const byte of buffer) {
+    crc = (CRC_TABLE[(crc ^ byte) & 0xff] ?? 0) ^ (crc >>> 8);
+  }
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+function pngChunk(type: string, data: Buffer): Buffer {
+  const typeAndData = Buffer.concat([Buffer.from(type, "ascii"), data]);
+  const length = Buffer.alloc(4);
+  length.writeUInt32BE(data.length, 0);
+  const checksum = Buffer.alloc(4);
+  checksum.writeUInt32BE(crc32(typeAndData), 0);
+  return Buffer.concat([length, typeAndData, checksum]);
+}
+
+/**
+ * Writes a real, decodable PNG that is deliberately too big to cache as-is.
+ *
+ * The pixels are deterministic but high-frequency noise quantised to 6 bits per
+ * channel: deflate cannot do anything with that, so the file lands well over the
+ * 10 MB background limit, while WebP still has enough structure to compress it
+ * below the limit — exactly the shape the compression prompt is built for.
+ */
+export async function writeLargeNoisePng(
+  filePath: string,
+  width: number,
+  height: number,
+): Promise<void> {
+  const rowBytes = width * 3 + 1;
+  const raw = Buffer.alloc(rowBytes * height);
+  let seed = 0x2545f491;
+  for (let y = 0; y < height; y += 1) {
+    const rowStart = y * rowBytes;
+    // Filter type 0 keeps the row bytes untouched, so noise stays noise.
+    raw[rowStart] = 0;
+    for (let x = 0; x < width * 3; x += 3) {
+      const offset = rowStart + 1 + x;
+      for (let channel = 0; channel < 3; channel += 1) {
+        seed ^= seed << 13;
+        seed >>>= 0;
+        seed ^= seed >>> 17;
+        seed ^= seed << 5;
+        seed >>>= 0;
+        raw[offset + channel] = (seed >>> 16) & 0xfc;
+      }
+    }
+  }
+
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(width, 0);
+  header.writeUInt32BE(height, 4);
+  header[8] = 8; // bit depth
+  header[9] = 2; // colour type: truecolour
+  // Bytes 10-12 stay zero: deflate compression, adaptive filtering, no interlace.
+  const idat = deflateSync(raw, { level: 1 });
+
+  await writeFile(
+    filePath,
+    Buffer.concat([
+      PNG_SIGNATURE,
+      pngChunk("IHDR", header),
+      pngChunk("IDAT", idat),
+      pngChunk("IEND", Buffer.alloc(0)),
+    ]),
+  );
 }
 
 export async function writeTextFile(filePath: string, contents: string): Promise<void> {

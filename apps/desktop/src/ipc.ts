@@ -54,6 +54,34 @@ export type CustomProviderProbeResult =
 export type { BackgroundImageSourcePayload } from "./background-image";
 
 /**
+ * A picked background image that is larger than the copy limit, waiting for the
+ * renderer to decide whether to cache a compressed copy. The token is an opaque
+ * handle for the pending pick — the source path never leaves the main process.
+ */
+export interface OversizedBackgroundImage {
+  readonly token: string;
+  readonly name: string;
+  readonly mimeType: string;
+  readonly sizeBytes: number;
+  /** The limit the file exceeded, so the dialog can state it. */
+  readonly limitBytes: number;
+}
+
+/** Bytes of the pending pick, handed to the renderer to re-encode as WebP. */
+export interface PickedBackgroundImage {
+  readonly name: string;
+  readonly mimeType: string;
+  /** Whole file, base64-encoded: a Blob cannot cross the IPC boundary. */
+  readonly data: string;
+}
+
+export interface BackgroundImagePickResult {
+  readonly state: DesktopAppState;
+  /** Set when the file was too large to copy as-is instead of failing the pick. */
+  readonly oversized?: OversizedBackgroundImage;
+}
+
+/**
  * `editorId` slot value that opens the folder with the OS file manager instead
  * of an editor. It is `shell.openPath`, i.e. the OS default app for a
  * directory, which is Explorer / Finder / the desktop's file manager.
@@ -132,6 +160,8 @@ export const desktopIpc = {
   setEnableTransparency: "pi-gui:set-enable-transparency",
   setBackgroundImageSettings: "pi-gui:set-background-image-settings",
   pickBackgroundImageFile: "pi-gui:pick-background-image-file",
+  readPickedBackgroundImage: "pi-gui:read-picked-background-image",
+  saveCompressedBackgroundImage: "pi-gui:save-compressed-background-image",
   clearBackgroundImageFile: "pi-gui:clear-background-image-file",
   readBackgroundImageSource: "pi-gui:read-background-image-source",
   terminalEnsurePanel: "pi-gui:terminal-ensure-panel",
@@ -421,7 +451,12 @@ export interface PiDesktopApi {
   setEnableTransparency(enabled: boolean): Promise<DesktopAppState>;
   setBackgroundImageSettings(patch: Partial<BackgroundImageSettings>): Promise<DesktopAppState>;
   /** Opens the native picker, copies the chosen image into the profile, and enables it. */
-  pickBackgroundImageFile(): Promise<DesktopAppState>;
+  /** Opens the native picker and copies the chosen image into the profile. */
+  pickBackgroundImageFile(): Promise<BackgroundImagePickResult>;
+  /** Bytes of the oversized pick behind `token`; `null` once it is stale. */
+  readPickedBackgroundImage(token: string): Promise<PickedBackgroundImage | null>;
+  /** Stores the WebP the renderer produced for the pending pick. */
+  saveCompressedBackgroundImage(token: string, data: string): Promise<DesktopAppState>;
   /** Drops the copied local image and its file; the web link is remembered. */
   clearBackgroundImageFile(): Promise<DesktopAppState>;
   readBackgroundImageSource(): Promise<BackgroundImageSourcePayload | null>;

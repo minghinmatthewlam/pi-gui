@@ -117,7 +117,7 @@ import { resolveRepoWorkspaceId } from "../src/workspace-roots";
 import { SessionStateMap, type QueuedComposerEditState } from "./session-state-map";
 import { createEmptyExtensionUiState, serializeExtensionUiState } from "./session-state-map";
 import { GitWorktreeManager } from "./worktree-manager";
-import { BackgroundImageFileStore } from "./background-image-file";
+import { BackgroundImageFileStore, type BackgroundImageInspection } from "./background-image-file";
 import * as workspace from "./app-store-workspace";
 import * as worktree from "./app-store-worktree";
 import * as composer from "./app-store-composer";
@@ -954,8 +954,36 @@ export class DesktopAppStore implements AppStoreInternals {
    */
   async setBackgroundImageFileFromPath(sourcePath: string): Promise<DesktopAppState> {
     await this.initialize();
-    const previous = this.state.backgroundImage.file;
     const file: BackgroundImageFileRef = await this.backgroundImageFileStore.save(sourcePath);
+    return this.applyBackgroundImageFile(file);
+  }
+
+  /**
+   * Apply a copy the renderer produced — the compressed WebP for a pick that was
+   * too large to cache as-is. Same bookkeeping as the picked-file path.
+   */
+  async setBackgroundImageFileFromBytes(
+    name: string,
+    mimeType: string,
+    data: Buffer,
+  ): Promise<DesktopAppState> {
+    await this.initialize();
+    const file = await this.backgroundImageFileStore.saveBytes({ name, mimeType, data });
+    return this.applyBackgroundImageFile(file);
+  }
+
+  /**
+   * Validates a picked background image without copying it, so the picker can
+   * offer a compressed copy instead of failing on an oversized file.
+   */
+  async inspectBackgroundImageFile(sourcePath: string): Promise<BackgroundImageInspection> {
+    await this.initialize();
+    return this.backgroundImageFileStore.inspect(sourcePath);
+  }
+
+  /** Selects a stored copy and drops the previous one. */
+  private async applyBackgroundImageFile(file: BackgroundImageFileRef): Promise<DesktopAppState> {
+    const previous = this.state.backgroundImage.file;
     this.state = {
       ...this.state,
       backgroundImage: applyBackgroundImageSettingsPatch(this.state.backgroundImage, {

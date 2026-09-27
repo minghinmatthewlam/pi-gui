@@ -46,13 +46,14 @@ import {
 import {
   desktopIpc,
   getDesktopCommandFromShortcut,
+  type BackgroundImagePickResult,
   type ChangedFilesResult,
   type CustomProviderConfig,
   type CustomProviderProbeInput,
   type CustomProviderProbeResult,
 } from "../src/ipc";
 import { SUPPORTED_COMPOSER_IMAGE_TYPES } from "../src/composer-attachments";
-import { BACKGROUND_IMAGE_EXTENSIONS } from "../src/background-image";
+import { BACKGROUND_IMAGE_EXTENSIONS, MAX_BACKGROUND_IMAGE_BYTES } from "../src/background-image";
 import type {
   ComposerAttachment,
   ComposerFileAttachment,
@@ -83,6 +84,20 @@ let notificationManager: NotificationManager | undefined;
 let notificationPermissionService: NotificationPermissionService | undefined;
 let terminalService: TerminalService | undefined;
 let folderOpenService: FolderOpenService | undefined;
+/**
+ * A picked background image that is too large to cache as-is, kept in main until
+ * the renderer answers the compression prompt. The renderer only ever holds the
+ * token, so it can never ask us to read an arbitrary path.
+ */
+let pendingBackgroundImagePick:
+  | {
+      readonly token: string;
+      readonly path: string;
+      readonly name: string;
+      readonly mimeType: string;
+      readonly sizeBytes: number;
+    }
+  | undefined;
 let integratedTerminalShell = "";
 
 /**
@@ -1608,16 +1623,69 @@ app
       (event, patch: Parameters<DesktopAppStore["setBackgroundImageSettings"]>[0]) =>
         runWindowScopedForEvent(event, () => store.setBackgroundImageSettings(patch)),
     );
-    ipcMain.handle(desktopIpc.pickBackgroundImageFile, async (event) => {
-      const window = resolveDialogWindow(BrowserWindow.fromWebContents(event.sender));
-      const sourcePath = await pickBackgroundImagePathViaDialog(window);
-      if (!sourcePath) {
-        return stateForWindow(window);
-      }
-      return runWindowScopedForWindow(window, () =>
-        store.setBackgroundImageFileFromPath(sourcePath),
-      );
-    });
+    ipcMain.handle(
+      desktopIpc.pickBackgroundImageFile,
+      async (event): Promise<BackgroundImagePickResult> => {
+        const window = resolveDialogWindow(BrowserWindow.fromWebContents(event.sender));
+        const sourcePath = await pickBackgroundImagePathViaDialog(window);
+        if (!sourcePath) {
+          return { state: await stateForWindow(window) };
+        }
+
+        // A too-large pick is not an error any more: it becomes an offer to cache
+        // a compressed copy instead, and the source stays here until answered.
+        const inspection = await store.inspectBackgroundImageFile(sourcePath);
+        if (inspection.kind === "oversized") {
+          pendingBackgroundImagePick = { token: randomUUID(), path: sourcePath, ...inspection };
+          return {
+            state: await stateForWindow(window),
+            oversized: {
+              token: pendingBackgroundImagePick.token,
+              name: inspection.name,
+              mimeType: inspection.mimeType,
+              sizeBytes: inspection.sizeBytes,
+              limitBytes: MAX_BACKGROUND_IMAGE_BYTES,
+            },
+          };
+        }
+
+        const state = await runWindowScopedForWindow(window, () =>
+          store.setBackgroundImageFileFromPath(sourcePath),
+        );
+        return { state };
+      },
+    );
+    ipcMain.handle(
+      desktopIpc.readPickedBackgroundImage,
+      async (_event, token: string) => {
+        const pending = pendingBackgroundImagePick;
+        if (!pending || pending.token !== token) {
+          return null;
+        }
+        const data = await readFile(pending.path).catch(() => undefined);
+        if (!data) {
+          pendingBackgroundImagePick = undefined;
+          return null;
+        }
+        return { name: pending.name, mimeType: pending.mimeType, data: data.toString("base64") };
+      },
+    );
+    ipcMain.handle(
+      desktopIpc.saveCompressedBackgroundImage,
+      (event, token: string, data: string) => {
+        const pending = pendingBackgroundImagePick;
+        if (!pending || pending.token !== token) {
+          throw new Error("That image is no longer waiting to be compressed.");
+        }
+        const bytes = Buffer.from(data, "base64");
+        pendingBackgroundImagePick = undefined;
+        // The copy is WebP now, so the displayed name says so too.
+        const name = `${path.parse(pending.name).name}.webp`;
+        return runWindowScopedForEvent(event, () =>
+          store.setBackgroundImageFileFromBytes(name, "image/webp", bytes),
+        );
+      },
+    );
     ipcMain.handle(desktopIpc.clearBackgroundImageFile, (event) =>
       runWindowScopedForEvent(event, () => store.clearBackgroundImageFile()),
     );

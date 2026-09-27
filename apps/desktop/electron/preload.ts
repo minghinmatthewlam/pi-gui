@@ -7,8 +7,10 @@ import {
   type CustomProviderProbeResult,
   type ChangedFilesResult,
   type BackgroundImageSourcePayload,
+  type BackgroundImagePickResult,
   type DesktopNotificationPermissionStatus,
   type EditorDescriptor,
+  type PickedBackgroundImage,
   type WorkspaceFilePreview,
   type PiDesktopCommand,
   type TerminalDataEvent,
@@ -333,7 +335,15 @@ contextBridge.exposeInMainWorld("piApp", {
       patch,
     ) as Promise<DesktopAppState>,
   pickBackgroundImageFile: () =>
-    ipcRenderer.invoke(desktopIpc.pickBackgroundImageFile) as Promise<DesktopAppState>,
+    ipcRenderer.invoke(desktopIpc.pickBackgroundImageFile) as Promise<BackgroundImagePickResult>,
+  readPickedBackgroundImage: (token: string) =>
+    ipcRenderer.invoke(desktopIpc.readPickedBackgroundImage, token) as Promise<
+      PickedBackgroundImage | null
+    >,
+  saveCompressedBackgroundImage: (token: string, data: string) =>
+    ipcRenderer.invoke(desktopIpc.saveCompressedBackgroundImage, token, data) as Promise<
+      DesktopAppState
+    >,
   clearBackgroundImageFile: () =>
     ipcRenderer.invoke(desktopIpc.clearBackgroundImageFile) as Promise<DesktopAppState>,
   readBackgroundImageSource: () =>

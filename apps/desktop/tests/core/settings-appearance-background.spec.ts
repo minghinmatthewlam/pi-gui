@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, readdir } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
@@ -10,6 +10,7 @@ import {
   makeWorkspace,
   stubNextOpenDialog,
   waitForWorkspaceByPath,
+  writeLargeNoisePng,
   writeTinyPng,
 } from "../helpers/electron-app";
 
@@ -19,7 +20,12 @@ interface PersistedBackgroundImage {
   readonly enabled?: unknown;
   readonly sourceKind?: unknown;
   readonly url?: unknown;
-  readonly file?: { readonly storedName?: unknown } | null;
+  readonly file?: {
+    readonly name?: unknown;
+    readonly storedName?: unknown;
+    readonly mimeType?: unknown;
+    readonly sizeBytes?: unknown;
+  } | null;
 }
 
 async function openAppearanceSettings(window: Page): Promise<void> {
@@ -123,6 +129,83 @@ test("paints a web-link background and restores it after a restart", async () =>
     const styled = await layerStyle(window);
     expect(styled.backgroundImage).toContain(IMAGE_URL);
     expect(styled.backgroundRepeat).toBe("repeat");
+  } finally {
+    await harness.close();
+  }
+});
+
+test("offers a compressed copy for a background image over the size limit", async () => {
+  const userDataDir = await makeUserDataDir();
+  const workspacePath = await makeWorkspace("appearance-background-compress");
+  const imageDir = await mkdtemp(join(tmpdir(), "pi-gui-background-image-"));
+  const imagePath = join(imageDir, "wallpaper.png");
+  // Real, decodable, and deliberately over the 10 MB copy limit.
+  await writeLargeNoisePng(imagePath, 3_000, 2_000);
+  const sourceSize = (await stat(imagePath)).size;
+  expect(sourceSize).toBeGreaterThan(10 * 1024 * 1024);
+  const backgroundDir = join(userDataDir, "background-image");
+
+  const harness = await launchDesktop(userDataDir, {
+    initialWorkspaces: [workspacePath],
+    testMode: "background",
+  });
+
+  try {
+    const window = await harness.firstWindow();
+    await waitForWorkspaceByPath(window, workspacePath);
+    await openAppearanceSettings(window);
+
+    await window.getByLabel("Enable background image").click();
+    await stubNextOpenDialog(harness, [imagePath]);
+    await window.getByRole("button", { name: "Local file" }).click();
+
+    // The pick is held back and offered as a compressed copy instead of failing.
+    const dialog = window.getByTestId("background-image-compression-dialog");
+    await expect(dialog).toBeVisible({ timeout: 30_000 });
+    await expect(dialog).toContainText("wallpaper.png");
+    await expect(dialog).toContainText("over the 10.0 MB background limit");
+    expect(await readdir(backgroundDir).catch(() => [])).toHaveLength(0);
+
+    await window.getByTestId("background-image-compression-confirm").click();
+    await expect(dialog).toHaveCount(0, { timeout: 60_000 });
+
+    await expect.poll(() => hasBackgroundImageClass(window)).toBe(true);
+    expect((await layerStyle(window)).backgroundImage).toContain("data:image/webp;base64,");
+
+    const stored = (await readPersistedBackground(userDataDir)).file;
+    expect(stored?.mimeType).toBe("image/webp");
+    expect(stored?.name).toBe("wallpaper.webp");
+    expect(stored?.storedName).toMatch(/\.webp$/);
+    const sizeBytes = Number(stored?.sizeBytes);
+    expect(sizeBytes).toBeGreaterThan(0);
+    expect(sizeBytes).toBeLessThanOrEqual(10 * 1024 * 1024);
+    expect(sizeBytes).toBeLessThan(sourceSize);
+
+    const storedFiles = await readdir(backgroundDir);
+    expect(storedFiles).toEqual([String(stored?.storedName)]);
+    expect((await stat(join(backgroundDir, storedFiles[0]!))).size).toBe(sizeBytes);
+
+    // The cached copy really is within 1.5× the screen, decoded as WebP.
+    const fit = await window.evaluate(async () => {
+      const app = globalThis.window.piApp;
+      if (!app) throw new Error("piApp IPC bridge is unavailable");
+      const source = await app.readBackgroundImageSource();
+      if (!source) return null;
+      const response = await fetch(`data:${source.mimeType};base64,${source.data}`);
+      const bitmap = await createImageBitmap(await response.blob());
+      const ratio = globalThis.window.devicePixelRatio || 1;
+      return {
+        type: source.mimeType,
+        width: bitmap.width,
+        height: bitmap.height,
+        maxWidth: Math.round(globalThis.window.screen.width * ratio * 1.5),
+        maxHeight: Math.round(globalThis.window.screen.height * ratio * 1.5),
+      };
+    });
+    expect(fit?.type).toBe("image/webp");
+    expect(fit!.width).toBeGreaterThan(0);
+    expect(fit!.width).toBeLessThanOrEqual(fit!.maxWidth);
+    expect(fit!.height).toBeLessThanOrEqual(fit!.maxHeight);
   } finally {
     await harness.close();
   }

@@ -3,12 +3,23 @@ import type { RuntimeSnapshot } from "@pi-gui/session-driver/runtime-types";
 import type { AppView, DesktopAppState, WorkspaceRecord } from "../desktop-state";
 import { updateSnapshot } from "./desktop-app-state";
 import { getEffectiveModelRuntime } from "../model-settings";
-import { type CustomProviderConfig, type DesktopNotificationPermissionStatus } from "../ipc";
+import {
+  type CustomProviderConfig,
+  type DesktopNotificationPermissionStatus,
+  type OversizedBackgroundImage,
+} from "../ipc";
 import { SkillsView } from "../skills-view";
 import { ExtensionsView } from "../extensions-view";
 import { SettingsView, type SettingsSection } from "../settings-view";
 import { SecondarySurface } from "../secondary-surface";
 import type { BackgroundImageSettings, BackgroundImageSourceStatus } from "../background-image";
+import {
+  base64ToBlob,
+  blobToBase64,
+  compressBackgroundImage,
+  currentScreenSize,
+} from "../background-image-compression";
+import { BackgroundImageCompressionDialog } from "../background-image-compression-dialog";
 import { useTranslation } from "../i18n";
 
 const settingsNavIds = ["appearance", "general", "providers", "models", "notifications"] as const;
@@ -58,6 +69,12 @@ export function SecondarySurfaces({
   // a remount; the ids stay stable for `onSelectNav`.`
   const settingsNav = settingsNavIds.map((id) => ({ id, label: t(`settings.nav.${id}`) }));
   const [backgroundImageError, setBackgroundImageError] = useState<string>();
+  // Set when the picked file is too large to copy as-is; the dialog below asks
+  // whether to cache a compressed copy instead.
+  const [oversizedBackgroundImage, setOversizedBackgroundImage] =
+    useState<OversizedBackgroundImage>();
+  const [compressingBackgroundImage, setCompressingBackgroundImage] = useState(false);
+  const [compressionError, setCompressionError] = useState<string>();
 
   const settingsWorkspace = settingsWorkspaceId
     ? rootWorkspaceOptions.find((workspace) => workspace.id === settingsWorkspaceId)
@@ -314,12 +331,56 @@ export function SecondarySurfaces({
 
   const handlePickBackgroundImageFile = () => {
     setBackgroundImageError(undefined);
-    void updateSnapshot(setSnapshot, () => api.pickBackgroundImageFile()).catch(
-      (error: unknown) => {
-        console.error("[renderer] pickBackgroundImageFile failed", error);
-        setBackgroundImageError(backgroundImageErrorMessage(error));
-      },
-    );
+    void updateSnapshot(setSnapshot, async () => {
+      const result = await api.pickBackgroundImageFile();
+      if (result.oversized) {
+        setCompressionError(undefined);
+        setOversizedBackgroundImage(result.oversized);
+      }
+      return result.state;
+    }).catch((error: unknown) => {
+      console.error("[renderer] pickBackgroundImageFile failed", error);
+      setBackgroundImageError(backgroundImageErrorMessage(error));
+    });
+  };
+
+  const handleCancelBackgroundImageCompression = () => {
+    setOversizedBackgroundImage(undefined);
+    setCompressionError(undefined);
+  };
+
+  const handleConfirmBackgroundImageCompression = () => {
+    const pending = oversizedBackgroundImage;
+    if (!pending || compressingBackgroundImage) {
+      return;
+    }
+    setCompressingBackgroundImage(true);
+    setCompressionError(undefined);
+    void (async () => {
+      const source = await api.readPickedBackgroundImage(pending.token);
+      if (!source) {
+        throw new Error(t("appearance.compressStale"));
+      }
+      const outcome = await compressBackgroundImage(
+        base64ToBlob(source.data, source.mimeType),
+        currentScreenSize(),
+        pending.limitBytes,
+      );
+      const data = await blobToBase64(outcome.blob);
+      await updateSnapshot(setSnapshot, () =>
+        api.saveCompressedBackgroundImage(pending.token, data),
+      );
+      setOversizedBackgroundImage(undefined);
+    })()
+      .catch((error: unknown) => {
+        console.error("[renderer] background image compression failed", error);
+        setCompressionError(
+          backgroundImageErrorMessage(error) || t("appearance.compressFailed"),
+        );
+      })
+      .finally(() => {
+        setCompressingBackgroundImage(false);
+      });
   };
 
   const handleClearBackgroundImageFile = () => {
@@ -530,6 +591,15 @@ export function SecondarySurfaces({
           );
         }}
       />
+      {oversizedBackgroundImage ? (
+        <BackgroundImageCompressionDialog
+          busy={compressingBackgroundImage}
+          error={compressionError}
+          image={oversizedBackgroundImage}
+          onCancel={handleCancelBackgroundImageCompression}
+          onConfirm={handleConfirmBackgroundImageCompression}
+        />
+      ) : null}
     </SecondarySurface>
   );
 }

@@ -49,7 +49,15 @@ export type BackgroundImageMimeType = (typeof backgroundImageMimeTypes)[number][
 const MIME_TYPE_BY_EXTENSION = new Map<string, string>(
   backgroundImageMimeTypes.map((type) => [type.extension, type.mimeType] as const),
 );
+const EXTENSION_BY_MIME_TYPE = new Map<string, string>(
+  backgroundImageMimeTypes.map((type) => [type.mimeType, type.extension] as const),
+);
 const SUPPORTED_MIME_TYPES = new Set<string>(backgroundImageMimeTypes.map((type) => type.mimeType));
+
+/** Extension to store a copy under, so the file on disk matches its content. */
+export function backgroundImageExtensionForMimeType(mimeType: string): string | undefined {
+  return EXTENSION_BY_MIME_TYPE.get(mimeType);
+}
 
 export const BACKGROUND_IMAGE_EXTENSIONS: readonly string[] = backgroundImageMimeTypes.map(
   (type) => type.extension,
