@@ -1,11 +1,17 @@
-import { useEffect, useState, type Dispatch, type SetStateAction } from "react";
-import type { DesktopAppState, SelectedTranscriptRecord } from "../desktop-state";
+import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
+import type {
+  DesktopAppState,
+  SelectedTranscriptRecord,
+  SessionSchemaInfo,
+} from "../desktop-state";
+import { reuseUnchangedTranscriptMessages } from "../transcript-identity";
 
 export function useDesktopAppState() {
   const [snapshot, setSnapshot] = useState<DesktopAppState | null>(null);
   const [selectedTranscript, setSelectedTranscript] = useState<SelectedTranscriptRecord | null>(
     null,
   );
+  const selectedTranscriptRef = useRef<SelectedTranscriptRecord | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -21,6 +27,13 @@ export function useDesktopAppState() {
       applySnapshotIfNewer(setSnapshot, incoming);
     };
 
+    // Keep unchanged message objects across pushes so memoized timeline rows can skip rendering.
+    const applyTranscript = (incoming: SelectedTranscriptRecord | null) => {
+      const next = reconcileSelectedTranscript(selectedTranscriptRef.current, incoming);
+      selectedTranscriptRef.current = next;
+      setSelectedTranscript(next);
+    };
+
     void Promise.all([api.getState(), api.getSelectedTranscript()])
       .then(([state, transcript]) => {
         if (!active) {
@@ -30,7 +43,7 @@ export function useDesktopAppState() {
         // SelectedTranscriptRecord carries no revision marker, so the stale initial transcript is
         // only applied when no pushed transcript has arrived yet.
         if (!receivedPushedTranscript) {
-          setSelectedTranscript(transcript);
+          applyTranscript(transcript);
         }
       })
       .catch((error: unknown) => {
@@ -45,7 +58,7 @@ export function useDesktopAppState() {
     const unsubscribeTranscript = api.onSelectedTranscriptChanged((payload) => {
       if (active) {
         receivedPushedTranscript = true;
-        setSelectedTranscript(payload);
+        applyTranscript(payload);
       }
     });
 
@@ -57,6 +70,46 @@ export function useDesktopAppState() {
   }, []);
 
   return [snapshot, setSnapshot, selectedTranscript] as const;
+}
+
+/**
+ * Reuse the previous transcript record whenever a push carries identical content.
+ * Every push crosses the IPC boundary as a fresh object graph, so without this
+ * every timeline row would re-render on every delta.
+ */
+function reconcileSelectedTranscript(
+  previous: SelectedTranscriptRecord | null,
+  next: SelectedTranscriptRecord | null,
+): SelectedTranscriptRecord | null {
+  if (!previous || !next) {
+    return next;
+  }
+  if (previous.workspaceId !== next.workspaceId || previous.sessionId !== next.sessionId) {
+    return next;
+  }
+
+  const transcript = reuseUnchangedTranscriptMessages(previous.transcript, next.transcript);
+  if (transcript !== previous.transcript) {
+    return { ...next, transcript };
+  }
+  return isSameSchemaInfo(previous.schemaInfo, next.schemaInfo) ? previous : next;
+}
+
+function isSameSchemaInfo(
+  a: SessionSchemaInfo | undefined,
+  b: SessionSchemaInfo | undefined,
+): boolean {
+  if (a === b) {
+    return true;
+  }
+  if (!a || !b) {
+    return false;
+  }
+  return (
+    a.fileSchemaVersion === b.fileSchemaVersion &&
+    a.runtimeSchemaVersion === b.runtimeSchemaVersion &&
+    a.writtenByNewerRuntime === b.writtenByNewerRuntime
+  );
 }
 
 /**

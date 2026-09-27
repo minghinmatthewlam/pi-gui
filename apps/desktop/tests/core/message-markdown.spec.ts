@@ -118,6 +118,74 @@ test("renders markdown formatting in assistant responses", async () => {
   }
 });
 
+const codeSnippet = ['const copied = true;', "console.log(copied);"].join("\n");
+const copyResponse = [
+  "## Copyable snippet",
+  "",
+  "```ts",
+  ...codeSnippet.split("\n"),
+  "```",
+].join("\n");
+
+test("copies a fenced code block from its copy button", async () => {
+  test.setTimeout(60_000);
+  const userDataDir = await makeUserDataDir();
+  const workspacePath = await makeWorkspace("message-markdown-copy-workspace");
+  const firstRun = await launchDesktop(userDataDir, {
+    initialWorkspaces: [workspacePath],
+    testMode: "background",
+  });
+
+  let workspaceId = "";
+  let sessionId = "";
+  try {
+    const window = await firstRun.firstWindow();
+    await waitForWorkspaceByPath(window, workspacePath);
+    await createNamedThread(window, "Markdown copy proof thread");
+    const state = await getDesktopState(window);
+    workspaceId = state.selectedWorkspaceId;
+    sessionId = state.selectedSessionId;
+  } finally {
+    await firstRun.close();
+  }
+
+  const sessionFilePath = await sessionFilePathFromCatalog(userDataDir, { workspaceId, sessionId });
+  await appendMessagesToSessionFile(sessionFilePath, [
+    { role: "user", text: "Return a copyable snippet." },
+    { role: "assistant", text: copyResponse },
+  ]);
+
+  const secondRun = await launchDesktop(userDataDir, { testMode: "background" });
+  try {
+    const window = await secondRun.firstWindow();
+    await waitForWorkspaceByPath(window, workspacePath);
+
+    const messageRow = window.locator(".timeline-item--assistant", { hasText: "Copyable snippet" });
+    await expect(messageRow).toBeVisible();
+
+    // One fenced block means exactly one copy button.
+    const copyButtons = messageRow.getByTestId("code-block-copy");
+    await expect(copyButtons).toHaveCount(1);
+    await window.mouse.move(4, 4);
+    await expect(copyButtons).toHaveCSS("opacity", "0");
+
+    await messageRow.locator(".code-block").hover();
+    await expect(copyButtons).toHaveCSS("opacity", "1");
+
+    await copyButtons.click();
+    await expect(copyButtons).toContainText("Copied");
+    await expect
+      .poll(() => window.evaluate(() => navigator.clipboard.readText()))
+      .toBe(codeSnippet);
+
+    // The confirmation is transient and the icon comes back.
+    await expect(copyButtons).not.toContainText("Copied", { timeout: 5_000 });
+    await expect(copyButtons.locator("svg")).toHaveCount(1);
+  } finally {
+    await secondRun.close();
+  }
+});
+
 test("keeps compact GFM tables content-sized and scrolls wide tables locally", async () => {
   test.setTimeout(60_000);
   const userDataDir = await makeUserDataDir();

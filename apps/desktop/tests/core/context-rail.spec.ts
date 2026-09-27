@@ -7,6 +7,7 @@ import {
   launchDesktop,
   makeUserDataDir,
   makeWorkspace,
+  setElectronWindowSize,
   waitForSelectedSessionReady,
   waitForWorkspaceByPath,
 } from "../helpers/electron-app";
@@ -15,7 +16,9 @@ import { appendMessagesToSessionFile, sessionFilePathFromCatalog } from "../help
 const TURN_COUNT = 6;
 const READING_MEASURE_PX = 768;
 const CLASSIC_SCROLLBAR_WIDTH_PX = 15;
-const RAIL_SURFACE_WIDTH_PX = 927;
+const WIDE_WINDOW = { width: 1500, height: 950 };
+const NARROW_WINDOW = { width: 1100, height: 950 };
+const TINY_WINDOW = { width: 720, height: 950 };
 
 async function forceTimelineScrollbarWidth(window: Page, width: number): Promise<void> {
   await window.evaluate((scrollbarWidth) => {
@@ -39,7 +42,7 @@ async function forceTimelineScrollbarWidth(window: Page, width: number): Promise
     .toBe(width);
 }
 
-test("context rail lists prompts and scrolls to a turn; timing markers render", async () => {
+test("context rail is a shell-level right sidebar for prompts", async () => {
   test.setTimeout(120_000);
   const userDataDir = await makeUserDataDir();
   const proofDir = process.env.PI_APP_CONTEXT_RAIL_PROOF_DIR?.trim();
@@ -87,9 +90,7 @@ test("context rail lists prompts and scrolls to a turn; timing markers render", 
   const run = await launchDesktop(userDataDir, { testMode: "background" });
   try {
     const window = await run.firstWindow();
-    await run.electronApp.evaluate(({ BrowserWindow }) => {
-      BrowserWindow.getAllWindows()[0]?.setBounds({ x: 40, y: 40, width: 1500, height: 950 });
-    });
+    await setElectronWindowSize(run, window, WIDE_WINDOW.width, WIDE_WINDOW.height);
     await waitForWorkspaceByPath(window, workspacePath);
     await waitForSelectedSessionReady(window, { workspaceId, sessionId });
     await expect(window.getByTestId("transcript")).toBeVisible({ timeout: 15_000 });
@@ -106,6 +107,13 @@ test("context rail lists prompts and scrolls to a turn; timing markers render", 
     await expect(rail).toBeVisible();
     const items = window.getByTestId("timeline-context-rail-item");
     await expect(items).toHaveCount(TURN_COUNT);
+
+    // The rail is a sibling of the left sidebar at the shell level, not part of
+    // the transcript column inside main.
+    expect(await rail.evaluate((el) => el.closest(".main") === null)).toBe(true);
+    const shellClass = await rail.evaluate((el) => el.parentElement?.className ?? "");
+    expect(shellClass).toContain("shell");
+    expect(shellClass).toContain("shell--with-context-rail");
 
     const pane = window.getByTestId("timeline-pane");
     // Start pinned at the bottom, then jump to the first prompt via the rail.
@@ -125,8 +133,8 @@ test("context rail lists prompts and scrolls to a turn; timing markers render", 
     });
     await expect(firstPromptRow).toBeInViewport();
 
-    // The rail sits in the outer margin: the transcript keeps its full reading
-    // measure with both overlay-style and space-consuming classic scrollbars.
+    // The transcript keeps its full reading measure with both overlay-style and
+    // space-consuming classic scrollbars.
     await forceTimelineScrollbarWidth(window, 0);
     await expect(window.getByTestId("transcript")).toHaveJSProperty(
       "clientWidth",
@@ -151,21 +159,45 @@ test("context rail lists prompts and scrolls to a turn; timing markers render", 
       });
     }
 
-    const surface = window.locator(".timeline-surface");
-    await expect(surface).toHaveJSProperty("clientWidth", RAIL_SURFACE_WIDTH_PX);
-    const conversation = window.locator(".conversation--thread");
-    await conversation.evaluate((el, width) => {
-      (el as HTMLElement).style.width = `${width}px`;
-    }, RAIL_SURFACE_WIDTH_PX - 1);
-    await expect(surface).toHaveJSProperty("clientWidth", RAIL_SURFACE_WIDTH_PX - 1);
-    await expect(rail).toBeHidden();
-    await expect(window.getByTestId("transcript")).toHaveJSProperty(
-      "clientWidth",
-      READING_MEASURE_PX,
-    );
-    await conversation.evaluate((el) => {
-      (el as HTMLElement).style.removeProperty("width");
+    // A narrower window keeps the rail's column: the transcript gives up the
+    // width instead, because an enabled rail never disappears on a threshold.
+    await setElectronWindowSize(run, window, NARROW_WINDOW.width, NARROW_WINDOW.height);
+    await expect(rail).toBeVisible();
+    const narrowLayout = await window.evaluate(() => {
+      const main = document.querySelector<HTMLElement>(".main");
+      const railBox = document.querySelector<HTMLElement>(".timeline-context-rail");
+      return {
+        mainRight: main?.getBoundingClientRect().right ?? 0,
+        railLeft: railBox?.getBoundingClientRect().left ?? 0,
+        railRight: railBox?.getBoundingClientRect().right ?? 0,
+        railWidth: railBox?.getBoundingClientRect().width ?? 0,
+        viewportWidth: globalThis.window.innerWidth,
+      };
     });
+    // The rail closes the shell's last column and the main column ends where it starts.
+    expect(narrowLayout.railWidth).toBeGreaterThan(0);
+    expect(Math.abs(narrowLayout.railRight - narrowLayout.viewportWidth)).toBeLessThanOrEqual(1);
+    expect(Math.abs(narrowLayout.mainRight - narrowLayout.railLeft)).toBeLessThanOrEqual(1);
+
+    // Below the sidebar's drawer breakpoint the sidebar floats over the main
+    // column while the rail still owns a real track of its own.
+    await setElectronWindowSize(run, window, TINY_WINDOW.width, TINY_WINDOW.height);
+    await expect(rail).toBeVisible();
+    const tinyLayout = await window.evaluate(() => {
+      const railBox = document.querySelector<HTMLElement>(".timeline-context-rail");
+      const sidebar = document.querySelector<HTMLElement>(".sidebar");
+      return {
+        railRight: railBox?.getBoundingClientRect().right ?? 0,
+        railWidth: railBox?.getBoundingClientRect().width ?? 0,
+        sidebarPosition: sidebar ? globalThis.getComputedStyle(sidebar).position : "",
+        viewportWidth: globalThis.window.innerWidth,
+      };
+    });
+    expect(tinyLayout.railWidth).toBeGreaterThan(80);
+    expect(Math.abs(tinyLayout.railRight - tinyLayout.viewportWidth)).toBeLessThanOrEqual(1);
+    expect(tinyLayout.sidebarPosition).toBe("absolute");
+
+    await setElectronWindowSize(run, window, WIDE_WINDOW.width, WIDE_WINDOW.height);
     await expect(rail).toBeVisible();
 
     // The topbar toggle hides the rail even on this wide viewport, while the
@@ -184,9 +216,7 @@ test("context rail lists prompts and scrolls to a turn; timing markers render", 
   const rerun = await launchDesktop(userDataDir, { testMode: "background" });
   try {
     const window = await rerun.firstWindow();
-    await rerun.electronApp.evaluate(({ BrowserWindow }) => {
-      BrowserWindow.getAllWindows()[0]?.setBounds({ x: 40, y: 40, width: 1500, height: 950 });
-    });
+    await setElectronWindowSize(rerun, window, WIDE_WINDOW.width, WIDE_WINDOW.height);
     await waitForWorkspaceByPath(window, workspacePath);
     await waitForSelectedSessionReady(window, { workspaceId, sessionId });
     await expect(window.getByTestId("transcript")).toBeVisible({ timeout: 15_000 });

@@ -1,4 +1,4 @@
-import type { DisplayTimelineItem, TranscriptMessage } from "./timeline-types";
+import type { DisplayTimelineItem, TimelineTurnMarker, TranscriptMessage } from "./timeline-types";
 
 const MIN_WORKED_DURATION_MS = 1_000;
 
@@ -61,4 +61,36 @@ export function buildDisplayTimelineItems(
   }
 
   return result;
+}
+
+/**
+ * Reuse the previous marker objects across builds. Markers are derived, so every
+ * build would otherwise hand the timeline new objects and force memoized rows to
+ * re-render on each transcript push.
+ */
+export function stabilizeTurnMarkers(
+  items: readonly DisplayTimelineItem[],
+  cache: Map<string, TimelineTurnMarker>,
+): readonly DisplayTimelineItem[] {
+  const seen = new Set<string>();
+  const stabilized = items.map((item) => {
+    if (item.kind !== "turn-marker") {
+      return item;
+    }
+    seen.add(item.id);
+    const cached = cache.get(item.id);
+    if (cached && cached.durationMs === item.durationMs) {
+      return cached;
+    }
+    cache.set(item.id, item);
+    return item;
+  });
+
+  for (const id of cache.keys()) {
+    if (!seen.has(id)) {
+      cache.delete(id);
+    }
+  }
+
+  return stabilized;
 }

@@ -23,6 +23,42 @@
   position: relative;
 }
 
+/*
+ * Full-width reading: the topbar toggle lifts the thread's reading measure so the
+ * column uses the whole pane. Three caps stack up on a thread — the thread
+ * wrapper (920px), the transcript (768px), and the composer panel's own column —
+ * while settings, skills, extensions, and the new-thread surface reuse
+ * `.conversation` for their own columns, so those are scoped out.
+ */
+.shell--transcript-wide .conversation--thread,
+.shell--transcript-wide .composer:not(.new-thread__composer) .conversation--composer {
+  width: 100%;
+}
+
+/* `100%` rather than `none` so the cap can interpolate while the toggle animates. */
+.shell--transcript-wide .timeline {
+  max-width: 100%;
+}
+
+/*
+ * The reading column changes width when the toggle flips, so let it follow over
+ * the slow motion token instead of snapping. Dragging a shell resizer opts out,
+ * otherwise the column would trail the pointer.
+ */
+.conversation--thread,
+.timeline,
+.composer:not(.new-thread__composer) .conversation--composer {
+  transition:
+    width var(--motion-slow) var(--ease-out),
+    max-width var(--motion-slow) var(--ease-out);
+}
+
+body.shell-resizing .conversation--thread,
+body.shell-resizing .timeline,
+body.shell-resizing .composer:not(.new-thread__composer) .conversation--composer {
+  transition: none;
+}
+
 .timeline__virtual-row {
   left: 0;
   position: absolute;
@@ -36,7 +72,14 @@
   background: transparent;
   position: relative;
   max-height: calc(100vh - 320px);
-  overflow: auto;
+  /* Vertical scrolling belongs to the transcript; wide rows (code blocks, tool
+   * output, tables) own their own horizontal scrollers. Keeping the inline axis
+   * hidden also stops subpixel rounding from growing a stray scrollbar along the
+   * bottom edge. The stable gutter then keeps the column from shifting the moment
+   * the transcript starts scrolling. */
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-gutter: stable;
   overflow-anchor: none;
   /* Programmatic timeline scrolls (opening a thread, jump-to-latest,
    * transcript-update alignment) drive scrollTop directly. Leaving
@@ -47,20 +90,14 @@
   scroll-behavior: auto;
 }
 
-/* Row wrapper holding the scrolling transcript and the right context rail. It
- * takes over the vertical flex growth the pane used to own, so the pane keeps
- * its own bounded height + internal scroll while the rail sits beside it. */
+/* Row wrapper holding the scrolling transcript. It takes over the vertical flex
+ * growth the pane used to own, so the pane keeps its own bounded height and
+ * internal scroll. */
 .timeline-surface {
   display: flex;
   flex: 1 1 auto;
   min-height: 0;
   min-width: 0;
-  gap: 12px;
-  /* Track the reading area's own width so the rail can drop out before it would
-   * squeeze the transcript below its 768px measure, independent of viewport or
-   * sidebar width. */
-  container-type: inline-size;
-  container-name: timeline-surface;
 }
 
 .timeline-pane--thread {
@@ -70,18 +107,22 @@
   max-height: none;
 }
 
+/* Prompt navigation rendered as the shell's right sidebar: a full-height column
+ * that mirrors the left sidebar (own background, divider, internal scroll). */
 .timeline-context-rail {
-  flex: 0 0 auto;
-  width: 132px;
-  align-self: stretch;
   min-height: 0;
+  min-width: 0;
   overflow-y: auto;
-  padding: 4px 0 12px;
+  padding: 16px 12px 12px;
   display: flex;
   flex-direction: column;
   gap: 6px;
   border-left: 1px solid var(--line);
-  padding-left: 16px;
+  background: var(--sidebar);
+}
+
+.enable-transparency .timeline-context-rail {
+  backdrop-filter: var(--glass-blur) var(--glass-saturation);
 }
 
 .timeline-context-rail__title {
@@ -138,14 +179,8 @@
   white-space: nowrap;
 }
 
-/* The rail lives in the outer margin beside the reading column. It only earns
- * its space once the surface can hold the 768px measure, a classic 15px macOS
- * scrollbar, the 12px gap, and the 132px rail (927px total). */
-@container timeline-surface (max-width: 926px) {
-  .timeline-context-rail {
-    display: none;
-  }
-}
+/* The rail's visibility is the user's topbar toggle plus a thread with more than
+ * one prompt; App keeps its shell-level column at every window width. */
 
 .timeline-empty {
   color: var(--muted);
@@ -837,6 +872,37 @@
   min-width: 0;
   overflow-wrap: inherit;
   white-space: inherit;
+}
+
+/* Fenced code blocks carry their own copy button, revealed on hover/focus. */
+.code-block {
+  position: relative;
+  min-width: 0;
+}
+
+.code-block__copy {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  opacity: 0;
+  transition: opacity var(--motion-base) var(--ease-out);
+}
+
+.code-block:hover .code-block__copy,
+.code-block__copy:focus-visible,
+.code-block__copy--copied {
+  opacity: 1;
+}
+
+.code-block__copy--copied {
+  width: auto;
+  padding: 0 8px;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.code-block__copied {
+  color: var(--muted-strong);
 }
 
 .message__content blockquote {

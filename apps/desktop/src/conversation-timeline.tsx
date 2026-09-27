@@ -1,5 +1,7 @@
 import {
+  memo,
   useCallback,
+  useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -9,11 +11,12 @@ import {
   type RefObject,
 } from "react";
 import type { TranscriptMessage } from "./desktop-state";
-import type { DisplayTimelineItem } from "./timeline-types";
-import { buildDisplayTimelineItems } from "./timeline-turns";
+import type { DisplayTimelineItem, TimelineTurnMarker } from "./timeline-types";
+import { buildDisplayTimelineItems, stabilizeTurnMarkers } from "./timeline-turns";
 import { ThreadSearchBar } from "./thread-search";
 import { TimelineItem } from "./timeline-item";
 import { SparkIcon } from "./icons";
+import { useTranslation } from "./i18n";
 
 const OVERSCAN_PX = 720;
 const ROW_GAP_PX = 14;
@@ -46,7 +49,13 @@ interface ConversationTimelineProps {
   readonly onContentHeightChange: (state?: { readonly wasAtBottom: boolean }) => void;
   readonly onViewFileInDiff?: (path: string) => void;
   readonly onForkFromMessage?: (messageIndex: number, preview?: string) => void;
-  readonly promptRailVisible?: boolean;
+  /** Publishes the timeline's imperative actions (prompt-rail jumps). */
+  readonly actionsRef?: MutableRefObject<ConversationTimelineActions | null>;
+}
+
+/** Imperative actions the shell-level prompt rail needs from the timeline. */
+export interface ConversationTimelineActions {
+  scrollToMessage(messageId: string): void;
 }
 
 export function ConversationTimeline({
@@ -64,8 +73,9 @@ export function ConversationTimeline({
   onContentHeightChange,
   onViewFileInDiff,
   onForkFromMessage,
-  promptRailVisible = true,
+  actionsRef,
 }: ConversationTimelineProps) {
+  const { t } = useTranslation();
   const renderedMessageIndexById = useMemo(() => {
     const map = new Map<string, number>();
     let messageIndex = 0;
@@ -79,7 +89,27 @@ export function ConversationTimeline({
     return map;
   }, [transcript]);
 
-  const displayItems = useMemo(() => buildDisplayTimelineItems(transcript), [transcript]);
+  const turnMarkerCacheRef = useRef(new Map<string, TimelineTurnMarker>());
+  const displayItems = useMemo(
+    () => stabilizeTurnMarkers(buildDisplayTimelineItems(transcript), turnMarkerCacheRef.current),
+    [transcript],
+  );
+
+  // The fork callback is rebuilt whenever the selected session object changes,
+  // which happens on every state push. Hold it behind a stable prop so memoized
+  // rows only re-render when their own content changes.
+  const forkFromMessageRef = useRef(onForkFromMessage);
+  forkFromMessageRef.current = onForkFromMessage;
+  const forkFromMessageEnabled = Boolean(onForkFromMessage);
+  const handleForkFromMessage = useMemo(
+    () =>
+      forkFromMessageEnabled
+        ? (messageIndex: number, preview?: string) => {
+            forkFromMessageRef.current?.(messageIndex, preview);
+          }
+        : undefined,
+    [forkFromMessageEnabled],
+  );
 
   // Giant prose blocks and attachment-heavy rows routinely blow past the estimator,
   // so keep those transcripts on the exact DOM path instead of restoring to a fake bottom.
@@ -183,19 +213,6 @@ export function ConversationTimeline({
     [timelinePaneElementRef, timelinePaneRef],
   );
 
-  const userPrompts = useMemo<readonly UserPromptEntry[]>(() => {
-    const prompts: UserPromptEntry[] = [];
-    let turnNumber = 0;
-    for (const item of transcript) {
-      if (item.kind !== "message" || item.role !== "user") {
-        continue;
-      }
-      turnNumber += 1;
-      prompts.push({ id: item.id, turnNumber, preview: buildPromptPreview(item.text) });
-    }
-    return prompts;
-  }, [transcript]);
-
   const scrollToMessage = useCallback(
     (messageId: string) => {
       const pane = timelinePaneRef.current;
@@ -245,6 +262,18 @@ export function ConversationTimeline({
     },
     [displayItems, onTimelineScrollIntent, timelinePaneRef],
   );
+
+  // The prompt rail lives at the shell level now, so the timeline publishes the
+  // jump action instead of rendering the rail itself.
+  useEffect(() => {
+    if (!actionsRef) {
+      return undefined;
+    }
+    actionsRef.current = { scrollToMessage };
+    return () => {
+      actionsRef.current = null;
+    };
+  }, [actionsRef, scrollToMessage]);
 
   useLayoutEffect(() => {
     const pane = timelinePaneRef.current;
@@ -299,7 +328,7 @@ export function ConversationTimeline({
             onToggleToolCall={toggleToolCall}
             onViewFileInDiff={onViewFileInDiff}
             renderedMessageIndexById={renderedMessageIndexById}
-            onForkFromMessage={onForkFromMessage}
+            onForkFromMessage={handleForkFromMessage}
           />
         ) : (
           <div className="timeline" data-testid="transcript">
@@ -308,11 +337,11 @@ export function ConversationTimeline({
                 item={item}
                 key={item.id}
                 onHeightChange={updateMeasuredHeight}
-                expandedToolCallIds={expandedToolCallIds}
+                expanded={item.kind === "tool" && expandedToolCallIds.has(item.callId)}
                 onToggleToolCall={toggleToolCall}
                 onViewFileInDiff={onViewFileInDiff}
                 sourceMessageIndex={renderedMessageIndexById.get(item.id)}
-                onForkFromMessage={onForkFromMessage}
+                onForkFromMessage={handleForkFromMessage}
               />
             ))}
           </div>
@@ -324,64 +353,12 @@ export function ConversationTimeline({
             type="button"
             onClick={onJumpToLatest}
           >
-            New activity below
+            {t("timeline.newActivityBelow")}
           </button>
         ) : null}
       </div>
-      {promptRailVisible && !isTranscriptLoading && userPrompts.length > 1 ? (
-        <TimelineContextRail prompts={userPrompts} onSelect={scrollToMessage} />
-      ) : null}
     </div>
   );
-}
-
-interface UserPromptEntry {
-  readonly id: string;
-  readonly turnNumber: number;
-  readonly preview: string;
-}
-
-function TimelineContextRail({
-  prompts,
-  onSelect,
-}: {
-  readonly prompts: readonly UserPromptEntry[];
-  readonly onSelect: (messageId: string) => void;
-}) {
-  return (
-    <nav
-      className="timeline-context-rail"
-      data-testid="timeline-context-rail"
-      aria-label="Prompts in this thread"
-    >
-      <div className="timeline-context-rail__title">Prompts</div>
-      <ol className="timeline-context-rail__list">
-        {prompts.map((prompt) => (
-          <li key={prompt.id}>
-            <button
-              type="button"
-              className="timeline-context-rail__item"
-              data-testid="timeline-context-rail-item"
-              title={prompt.preview}
-              onClick={() => onSelect(prompt.id)}
-            >
-              <span className="timeline-context-rail__index">{prompt.turnNumber}</span>
-              <span className="timeline-context-rail__text">{prompt.preview}</span>
-            </button>
-          </li>
-        ))}
-      </ol>
-    </nav>
-  );
-}
-
-function buildPromptPreview(text: string): string {
-  const firstLine =
-    text
-      .split("\n")
-      .map((line) => line.trim())
-      .find((line) => line.length > 0) ?? "";
-  return firstLine.length > 80 ? `${firstLine.slice(0, 80)}…` : firstLine || "Prompt";
 }
 
 function cssEscape(value: string): string {
@@ -415,13 +392,14 @@ function TranscriptSkeleton() {
 }
 
 function TranscriptEmptyState() {
+  const { t } = useTranslation();
   return (
     <div className="transcript-empty" data-testid="transcript-empty">
       <span className="transcript-empty__glyph" aria-hidden="true">
         <SparkIcon />
       </span>
-      <p className="transcript-empty__title">Start the conversation</p>
-      <p className="transcript-empty__hint">Send a prompt below to begin this session.</p>
+      <p className="transcript-empty__title">{t("timeline.startConversation")}</p>
+      <p className="transcript-empty__hint">{t("timeline.startConversationHint")}</p>
     </div>
   );
 }
@@ -531,7 +509,7 @@ function VirtualizedTranscriptList({
             className="timeline__virtual-row"
             top={rowOffsets[index] ?? 0}
             onHeightChange={onHeightChange}
-            expandedToolCallIds={expandedToolCallIds}
+            expanded={item.kind === "tool" && expandedToolCallIds.has(item.callId)}
             onToggleToolCall={onToggleToolCall}
             onViewFileInDiff={onViewFileInDiff}
             sourceMessageIndex={renderedMessageIndexById.get(item.id)}
@@ -543,12 +521,17 @@ function VirtualizedTranscriptList({
   );
 }
 
-function MeasuredTimelineItem({
+/**
+ * Memoized on purpose: transcript pushes rebuild the item array, but the
+ * renderer's transcript identity reuse keeps the objects of unchanged items
+ * stable, so only rows whose content, offset, or expansion changed re-render.
+ */
+const MeasuredTimelineItem = memo(function MeasuredTimelineItem({
   item,
   className,
   top,
   onHeightChange,
-  expandedToolCallIds,
+  expanded,
   onToggleToolCall,
   onViewFileInDiff,
   sourceMessageIndex,
@@ -558,7 +541,7 @@ function MeasuredTimelineItem({
   readonly className?: string;
   readonly top?: number;
   readonly onHeightChange: (id: string, height: number) => void;
-  readonly expandedToolCallIds: ReadonlySet<string>;
+  readonly expanded: boolean;
   readonly onToggleToolCall: (callId: string) => void;
   readonly onViewFileInDiff?: (path: string) => void;
   readonly sourceMessageIndex?: number;
@@ -596,7 +579,7 @@ function MeasuredTimelineItem({
     >
       <TimelineItem
         item={item}
-        expandedToolCallIds={expandedToolCallIds}
+        expanded={expanded}
         onToggleToolCall={onToggleToolCall}
         onViewFileInDiff={onViewFileInDiff}
         sourceMessageIndex={sourceMessageIndex}
@@ -604,7 +587,7 @@ function MeasuredTimelineItem({
       />
     </div>
   );
-}
+});
 
 function findStartIndex(
   offsets: readonly number[],
