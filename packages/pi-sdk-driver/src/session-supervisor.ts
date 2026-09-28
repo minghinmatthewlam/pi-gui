@@ -98,6 +98,7 @@ import {
   workspaceToRef,
 } from "./session-supervisor-utils.js";
 import type { SessionTranscriptItem, SessionTranscriptMessage } from "./transcript.js";
+import type { ModelCatalogOverlay } from "./model-catalog-overlay.js";
 import {
   createAgentSessionRuntimeWithNpmFallback,
   type PiCreateAgentSessionOptions,
@@ -111,6 +112,8 @@ export interface PiSdkDriverOptions {
     options?: CreateAgentSessionOptions,
   ) => Promise<AgentSessionRuntime>;
   readonly modelRegistry?: ModelRegistry;
+  /** pi.dev catalog overlay so catalog-only models resolve in sessions too. */
+  readonly modelCatalogOverlay?: ModelCatalogOverlay;
   readonly extensionFactories?: readonly ExtensionFactory[];
   readonly generateThreadTitleOverride?: (
     workspace: WorkspaceRef,
@@ -188,6 +191,7 @@ export class SessionSupervisor {
     options?: CreateAgentSessionOptions,
   ) => Promise<AgentSessionRuntime>;
   private readonly modelRegistry: ModelRegistry | undefined;
+  private readonly modelCatalogOverlay: ModelCatalogOverlay | undefined;
   private readonly records = new Map<string, ManagedSessionRecord>();
   private readonly ensureRecordInFlight = new Map<string, Promise<ManagedSessionRecord>>();
   private readonly leaseIdentity: LeaseIdentity = currentLeaseIdentity();
@@ -213,6 +217,7 @@ export class SessionSupervisor {
           },
         }));
     this.modelRegistry = options.modelRegistry;
+    this.modelCatalogOverlay = options.modelCatalogOverlay;
   }
 
   listWorkspaces(): Promise<WorkspaceCatalogSnapshot> {
@@ -1073,11 +1078,24 @@ export class SessionSupervisor {
     // conversation. Absent/dead/own leases never block (fully advisory).
     await this.assertSessionNotForeignLeased(sessionFile);
 
-    const runtime = await this.createAgentSessionRuntimeImpl({
+    const sessionManager = SessionManager.open(sessionFile);
+    const createOptions: CreateAgentSessionOptions = {
       cwd: workspace.path,
-      sessionManager: SessionManager.open(sessionFile),
+      sessionManager,
       ...(this.modelRegistry ? { modelRegistry: this.modelRegistry } : {}),
-    });
+    };
+    // The runtime restores a transcript's model through its own registry, which
+    // cannot see catalog-only models. Resolve it here so reopening a thread keeps
+    // the model it was written with instead of silently falling back; the
+    // configured-auth guard mirrors the runtime's own restore rule.
+    const restoredConfig = deriveSessionConfig(sessionManager);
+    if (restoredConfig?.provider && restoredConfig.modelId) {
+      const restoredModel = this.findModel(restoredConfig.provider, restoredConfig.modelId);
+      if (restoredModel && this.modelRegistry?.hasConfiguredAuth(restoredModel)) {
+        createOptions.model = restoredModel;
+      }
+    }
+    const runtime = await this.createAgentSessionRuntimeImpl(createOptions);
     const session = runtime.session;
 
     const record =
@@ -1622,8 +1640,15 @@ export class SessionSupervisor {
     await session.followUp(text, images ? [...images] : undefined);
   }
 
+  private findModel(provider: string, modelId: string) {
+    return (
+      this.modelRegistry?.find(provider, modelId) ??
+      this.modelCatalogOverlay?.find(provider, modelId)
+    );
+  }
+
   private resolveModel(provider: string, modelId: string) {
-    const model = this.modelRegistry?.find(provider, modelId);
+    const model = this.findModel(provider, modelId);
     if (!model) {
       throw new Error(`Unknown model ${provider}:${modelId}`);
     }

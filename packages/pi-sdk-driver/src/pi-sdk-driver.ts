@@ -34,6 +34,7 @@ import {
 } from "./session-supervisor.js";
 import { RuntimeSupervisor, type RuntimeSupervisorOptions } from "./runtime-supervisor.js";
 import { createRuntimeDependencies } from "./runtime-deps.js";
+import type { ModelCatalogOverlay } from "./model-catalog-overlay.js";
 import {
   aggregateDiscoveredProjects,
   readWorkspaceHistoryProjects,
@@ -47,6 +48,7 @@ export class PiSdkDriver implements SessionDriver {
   private readonly agentDir: string;
   private readonly authStorage: AuthStorage;
   private readonly modelRegistry: ModelRegistry;
+  private readonly modelCatalogOverlay: ModelCatalogOverlay;
   private readonly generateThreadTitleOverride:
     | ((
         workspace: WorkspaceRef,
@@ -60,9 +62,14 @@ export class PiSdkDriver implements SessionDriver {
     this.agentDir = deps.agentDir;
     this.authStorage = deps.authStorage;
     this.modelRegistry = deps.modelRegistry;
+    this.modelCatalogOverlay = deps.modelCatalogOverlay;
     this.generateThreadTitleOverride = options.generateThreadTitleOverride;
 
-    this.supervisor = new SessionSupervisor({ ...options, modelRegistry: deps.modelRegistry });
+    this.supervisor = new SessionSupervisor({
+      ...options,
+      modelRegistry: deps.modelRegistry,
+      modelCatalogOverlay: deps.modelCatalogOverlay,
+    });
     this.runtimeSupervisor = new RuntimeSupervisor({ ...options, ...deps });
   }
 
@@ -217,6 +224,7 @@ export class PiSdkDriver implements SessionDriver {
                 agentDir: this.agentDir,
                 authStorage: this.authStorage,
                 modelRegistry: this.modelRegistry,
+                modelCatalogOverlay: this.modelCatalogOverlay,
               }),
       );
     }
@@ -224,6 +232,7 @@ export class PiSdkDriver implements SessionDriver {
       agentDir: this.agentDir,
       authStorage: this.authStorage,
       modelRegistry: this.modelRegistry,
+      modelCatalogOverlay: this.modelCatalogOverlay,
     });
   }
 }

@@ -8,6 +8,7 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import type { AuthStorage, ModelRegistry } from "@earendil-works/pi-coding-agent";
 import type { SessionModelSelection, WorkspaceRef } from "@pi-gui/session-driver";
+import type { ModelCatalogOverlay } from "./model-catalog-overlay.js";
 import { messageText as sessionMessageText } from "./session-supervisor-utils.js";
 
 export interface GenerateThreadTitleOptions {
@@ -21,6 +22,8 @@ interface ThreadTitleGeneratorDeps {
   readonly agentDir: string;
   readonly authStorage: AuthStorage;
   readonly modelRegistry: ModelRegistry;
+  /** Catalog overlay so a catalog-only model can title its own thread. */
+  readonly modelCatalogOverlay?: ModelCatalogOverlay;
 }
 
 const MAX_THREAD_TITLE_LENGTH = 36;
@@ -60,7 +63,9 @@ export async function generateThreadTitle(
     tools: [],
   };
   if (options.model) {
-    const selectedModel = deps.modelRegistry.find(options.model.provider, options.model.modelId);
+    const selectedModel =
+      deps.modelRegistry.find(options.model.provider, options.model.modelId) ??
+      deps.modelCatalogOverlay?.find(options.model.provider, options.model.modelId);
     if (!selectedModel) {
       return null;
     }

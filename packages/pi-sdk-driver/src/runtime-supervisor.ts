@@ -38,6 +38,8 @@ import {
   type CustomProviderEntry,
   type CustomProviderInput,
 } from "./custom-provider-store.js";
+import { catalogModelKey, mergeCatalogModels } from "./model-catalog-overlay.js";
+import type { ModelCatalogOverlay } from "./model-catalog-overlay.js";
 
 export {
   BUILT_IN_PROVIDER_IDS,
@@ -79,6 +81,7 @@ export interface RuntimeSupervisorOptions {
   readonly agentDir?: string;
   readonly authStorage?: AuthStorage;
   readonly modelRegistry?: ModelRegistry;
+  readonly modelCatalogOverlay?: ModelCatalogOverlay;
   readonly extensionFactories?: readonly ExtensionFactory[];
   readonly inlineExtensionMetadata?: readonly RuntimeInlineExtensionMetadata[];
   readonly customProviderStore?: CustomProviderStore;
@@ -99,6 +102,7 @@ export class RuntimeSupervisor implements RuntimeResourceDriver {
   private readonly extensionFactories: readonly ExtensionFactory[];
   private readonly inlineExtensionMetadata: readonly RuntimeInlineExtensionMetadata[];
   private readonly customProviderStore: CustomProviderStore;
+  private readonly modelCatalogOverlay: ModelCatalogOverlay;
   private readonly contexts = new Map<string, RuntimeContext>();
 
   constructor(options: RuntimeSupervisorOptions = {}) {
@@ -109,6 +113,7 @@ export class RuntimeSupervisor implements RuntimeResourceDriver {
     this.extensionFactories = options.extensionFactories ?? [];
     this.inlineExtensionMetadata = options.inlineExtensionMetadata ?? [];
     this.customProviderStore = deps.customProviderStore;
+    this.modelCatalogOverlay = deps.modelCatalogOverlay;
   }
 
   async getRuntimeSnapshot(workspace: WorkspaceRef): Promise<RuntimeSnapshot> {
@@ -545,23 +550,39 @@ export class RuntimeSupervisor implements RuntimeResourceDriver {
 
   private async buildModelRecords(): Promise<readonly RuntimeModelRecord[]> {
     this.modelRegistry.refresh();
-    const availableKeys = new Set(
-      (await this.modelRegistry.getAvailable()).map((model) => `${model.provider}:${model.id}`),
-    );
+    const registryModels = this.modelRegistry.getAll();
+    const registryKeys = new Set<string>();
+    for (const model of registryModels) {
+      registryKeys.add(catalogModelKey(model.provider, model.id));
+    }
+    const availableKeys = new Set<string>();
+    for (const model of await this.modelRegistry.getAvailable()) {
+      availableKeys.add(catalogModelKey(model.provider, model.id));
+    }
     const providers = new Map(
       (await this.buildProviderRecords()).map((provider) => [provider.id, provider]),
     );
+    // Models that only exist in the pi.dev catalog cache (for example
+    // `deepseek/deepseek-flash`) are absent from the bundled runtime catalog, so
+    // merge them in; auth is still resolved per provider below.
+    await this.modelCatalogOverlay.refresh();
+    const models = mergeCatalogModels(registryModels, this.modelCatalogOverlay.list(), {
+      providers: new Set(providers.keys()),
+    });
 
-    return this.modelRegistry
-      .getAll()
+    return models
       .map<RuntimeModelRecord>((model) => {
         const provider = providers.get(model.provider);
+        const key = catalogModelKey(model.provider, model.id);
+        // Overlay entries carry no registry auth record, so they are available
+        // exactly when their provider is.
+        const overlayAvailable = !registryKeys.has(key) && Boolean(provider?.hasAuth);
         return {
           providerId: model.provider,
           providerName: provider?.name ?? model.provider,
           modelId: model.id,
           label: model.name,
-          available: availableKeys.has(`${model.provider}:${model.id}`),
+          available: availableKeys.has(key) || overlayAvailable,
           authType: provider?.authType ?? "none",
           reasoning: Boolean(model.reasoning),
           supportsImages: model.input.includes("image"),

@@ -19,6 +19,13 @@ export {
 } from "./pi-project-discovery.js";
 export type { PiSessionListing, PiWorkspaceHistoryEntry } from "./pi-project-discovery.js";
 export {
+  catalogModelKey,
+  mergeCatalogModels,
+  MODEL_CATALOG_STORE_FILE,
+  ModelCatalogOverlay,
+} from "./model-catalog-overlay.js";
+export type { CatalogModel } from "./model-catalog-overlay.js";
+export {
   CUSTOM_PROVIDER_ID_PATTERN,
   isValidHttpBaseUrl,
   OPENAI_COMPLETIONS_API,
