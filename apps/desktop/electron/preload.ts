@@ -157,8 +157,10 @@ contextBridge.exposeInMainWorld("piApp", {
     ) as Promise<DesktopAppState>,
   openWorkspaceInFinder: (workspaceId: string) =>
     ipcRenderer.invoke(desktopIpc.openWorkspaceInFinder, workspaceId) as Promise<void>,
-  listAvailableEditors: () =>
-    ipcRenderer.invoke(desktopIpc.listAvailableEditors) as Promise<readonly EditorDescriptor[]>,
+  listAvailableEditors: (force?: boolean) =>
+    ipcRenderer.invoke(desktopIpc.listAvailableEditors, force === true) as Promise<
+      readonly EditorDescriptor[]
+    >,
   openWorkspaceInEditor: (workspaceId: string, editorId: string) =>
     ipcRenderer.invoke(desktopIpc.openWorkspaceInEditor, workspaceId, editorId) as Promise<void>,
   openPiProjectInEditor: (folderPath: string, editorId: string) =>

@@ -366,8 +366,11 @@ export interface PiDesktopApi {
   reorderWorkspaces(workspaceOrder: readonly string[]): Promise<DesktopAppState>;
   reorderPinnedSessions(pinnedSessionOrder: readonly string[]): Promise<DesktopAppState>;
   openWorkspaceInFinder(workspaceId: string): Promise<void>;
-  /** Editors detected on this machine, in catalog order; empty when none were found. */
-  listAvailableEditors(): Promise<readonly EditorDescriptor[]>;
+  /**
+   * Editors detected on this machine, in catalog order; empty when none were found.
+   * `force` re-probes the machine instead of reusing the cached catalog.
+   */
+  listAvailableEditors(force?: boolean): Promise<readonly EditorDescriptor[]>;
   /** Opens the workspace folder in `editorId` (or the OS file manager for `file-manager`). */
   openWorkspaceInEditor(workspaceId: string, editorId: string): Promise<void>;
   /** Opens a folder pi recorded in its history; the main process re-checks it on disk. */

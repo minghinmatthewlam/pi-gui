@@ -263,6 +263,8 @@ const CHECK_FOR_UPDATES_MENU_ITEM_ID = "app.check-for-updates";
 const QUIT_FLUSH_TIMEOUT_MS = 5_000;
 const MAX_CLIPBOARD_IMAGE_BYTES = 10 * 1024 * 1024;
 const MAX_CLIPBOARD_IMAGE_DIMENSION = 8_192;
+/** Delay before the background editor probe, so startup I/O stays first. */
+const EDITOR_PROBE_WARMUP_DELAY_MS = 2_000;
 
 function getTerminalService(): TerminalService {
   if (!terminalService) {
@@ -1370,6 +1372,17 @@ app
       stopUpdateChecker = initUpdateChecker();
     }
 
+    // Warm the editor catalog in the background so the first context menu opens
+    // without waiting on a disk probe. Deferred so it never competes with session
+    // restore, and unref'd so it cannot hold the process up.
+    setTimeout(() => {
+      void getFolderOpenService()
+        .list()
+        .catch((error: unknown) => {
+          console.error("[main] editor detection failed", error);
+        });
+    }, EDITOR_PROBE_WARMUP_DELAY_MS).unref();
+
     ipcMain.handle(desktopIpc.ping, () =>
       devReloadMarkersEnabled ? `pi desktop ready:${MAIN_DEV_RELOAD_MARKER}` : "pi desktop ready",
     );
@@ -1427,7 +1440,9 @@ app
       }
       await shell.openPath(workspacePath);
     });
-    ipcMain.handle(desktopIpc.listAvailableEditors, () => getFolderOpenService().list());
+    ipcMain.handle(desktopIpc.listAvailableEditors, (_event, force?: boolean) =>
+      getFolderOpenService().list(force === true),
+    );
     ipcMain.handle(
       desktopIpc.openWorkspaceInEditor,
       async (_event, workspaceId: string, editorId: string) => {

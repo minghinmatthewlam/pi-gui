@@ -31,6 +31,10 @@ export interface WorkspaceMenuState {
   readonly setWorkspaceRenameDraft: Dispatch<SetStateAction<string>>;
   /** Editors detected on this machine; `undefined` until the first menu probe finishes. */
   readonly editors: readonly EditorDescriptor[] | undefined;
+  /** Re-probes installed editors, so one installed mid-session shows up. */
+  readonly refreshEditors: () => void;
+  /** True while a probe is in flight, so the menu can say so. */
+  readonly probingEditors: boolean;
   readonly expandedArchivedByWorkspace: Record<string, boolean>;
   readonly isWorkspaceCollapsed: (workspaceId: string) => boolean;
   readonly environmentMenuOpen: boolean;
@@ -75,7 +79,7 @@ export function useWorkspaceMenu(params: UseWorkspaceMenuParams): WorkspaceMenuS
     Record<string, boolean>
   >({});
   const [environmentMenuOpen, setEnvironmentMenuOpen] = useState(false);
-  const { editors, loadEditors } = useDetectedEditors(api);
+  const { editors, loadEditors, refreshEditors, probing } = useDetectedEditors(api);
 
   const workspaceMenuWrapRef = useRef<HTMLSpanElement | null>(null);
   const workspaceMenuPanelRef = useRef<HTMLDivElement | null>(null);
@@ -287,6 +291,8 @@ export function useWorkspaceMenu(params: UseWorkspaceMenuParams): WorkspaceMenuS
     workspaceRenameDraft,
     setWorkspaceRenameDraft,
     editors,
+    refreshEditors,
+    probingEditors: probing,
     expandedArchivedByWorkspace,
     isWorkspaceCollapsed,
     environmentMenuOpen,

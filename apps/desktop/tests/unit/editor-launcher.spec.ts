@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 import {
   buildEditorLaunch,
+  createFolderOpenService,
   detectAvailableEditors,
   type DetectedEditor,
   type EditorProbeDirectoryEntry,
@@ -138,6 +139,101 @@ test("finds Linux packages and JetBrains Toolbox installs", async () => {
       "/home/dev/.local/share/JetBrains/Toolbox/apps/WebStorm/ch-0/243.1/bin/webstorm.sh",
     args: ["/repo"],
   });
+});
+
+test("prefers a real executable over a batch shim on the Windows PATH", async () => {
+  const env = {
+    PATH: "C:\\shims;C:\\tools",
+    PATHEXT: ".COM;.EXE;.BAT;.CMD",
+  };
+  // The shim sits earlier on PATH, but `.cmd` cannot be spawned without a shell.
+  const both = await detectAvailableEditors({
+    platform: "win32",
+    env,
+    homeDir: "C:\\Users\\dev",
+    probeFs: fakeProbeFs({ "C:\\shims": ["zed.cmd"], "C:\\tools": ["zed.exe"] }),
+  });
+  expect(editorById(both, "zed").command).toBe("C:\\tools\\zed.exe");
+
+  // With nothing but a shim available it is still used — launch adapts to it.
+  const shimOnly = await detectAvailableEditors({
+    platform: "win32",
+    env,
+    homeDir: "C:\\Users\\dev",
+    probeFs: fakeProbeFs({ "C:\\shims": ["zed.cmd"] }),
+  });
+  expect(editorById(shimOnly, "zed").command).toBe("C:\\shims\\zed.cmd");
+});
+
+test("runs Windows batch shims through cmd.exe with quoted paths", () => {
+  const launch = buildEditorLaunch(
+    {
+      id: "vscode",
+      label: "VS Code",
+      command: "C:\\Users\\dev\\AppData\\Local\\Programs\\Microsoft VS Code\\bin\\code.cmd",
+    },
+    "D:\\my repo\\pi-gui",
+  );
+
+  // Node refuses to spawn `.cmd`/`.bat` itself (spawn EINVAL), so cmd.exe gets a
+  // pre-quoted command line — `/s` strips the outer pair, keeping spaces intact.
+  expect(launch.windowsVerbatimArguments).toBe(true);
+  expect(launch.command.toLowerCase()).toMatch(/cmd(\.exe)?$/);
+  expect(launch.args).toEqual([
+    "/d",
+    "/s",
+    "/c",
+    '"C:\\Users\\dev\\AppData\\Local\\Programs\\Microsoft VS Code\\bin\\code.cmd" "D:\\my repo\\pi-gui"',
+  ]);
+});
+
+test("caches the probe until a refresh is asked for", async () => {
+  const files = new Set<string>(["/usr/share/code/code"]);
+  const service = createFolderOpenService({
+    openInFileManager: async () => undefined,
+    platform: "linux",
+    env: { PATH: "/usr/bin" },
+    homeDir: "/home/dev",
+    probeFs: {
+      readDirectory: async () => [],
+      isFile: async (candidate) => files.has(candidate),
+    },
+    spawnEditor: async () => undefined,
+  });
+
+  expect((await service.list()).map((entry) => entry.id)).toEqual(["vscode"]);
+
+  // Something new gets installed; the cached catalog does not notice.
+  files.add("/usr/bin/zed");
+  expect((await service.list()).map((entry) => entry.id)).toEqual(["vscode"]);
+
+  // Forcing a probe is what the menu's re-detect entry does.
+  expect((await service.list(true)).map((entry) => entry.id)).toEqual(["vscode", "zed"]);
+});
+
+test("does not cache a failed probe", async () => {
+  let failing = true;
+  const service = createFolderOpenService({
+    openInFileManager: async () => undefined,
+    platform: "linux",
+    env: { PATH: "/usr/bin" },
+    homeDir: "/home/dev",
+    probeFs: {
+      readDirectory: async () => [],
+      isFile: async () => {
+        if (failing) {
+          throw new Error("probe failed");
+        }
+        return false;
+      },
+    },
+    spawnEditor: async () => undefined,
+  });
+
+  await expect(service.list()).rejects.toThrow("probe failed");
+  // A rejection must not stick: the next menu open retries.
+  failing = false;
+  await expect(service.list()).resolves.toEqual([]);
 });
 
 test("reports no editors when nothing is installed", async () => {

@@ -15,7 +15,9 @@ import { FILE_MANAGER_OPEN_ID, type EditorDescriptor } from "../src/ipc";
  * `shell.openPath` in the caller.
  *
  * Results are cached for the process lifetime because editors rarely appear or
- * disappear mid-session; `list(true)` forces a rescan.
+ * disappear mid-session; `list(true)` re-probes on demand (the renderer exposes
+ * that as the "re-detect editors" menu entry, and the main process pre-warms the
+ * cache at startup).
  */
 
 /** One directory entry, trimmed down so detection is unit-testable. */
@@ -43,7 +45,6 @@ export interface FolderOpenService {
   /** Opens `folderPath` in `editorId`, or in the OS file manager for `file-manager`. */
   open(editorId: string, folderPath: string): Promise<void>;
 }
-
 export interface FolderOpenServiceOptions {
   /** Opens the folder with the OS file manager (Electron's `shell.openPath`). */
   readonly openInFileManager: (folderPath: string) => Promise<void>;
@@ -51,7 +52,7 @@ export interface FolderOpenServiceOptions {
   readonly env?: NodeJS.ProcessEnv;
   readonly homeDir?: string;
   readonly probeFs?: EditorProbeFs;
-  readonly spawnEditor?: (command: string, args: readonly string[]) => Promise<void>;
+  readonly spawnEditor?: (launch: EditorLaunchCommand) => Promise<void>;
 }
 
 interface EditorCandidate {
@@ -523,17 +524,36 @@ async function resolveOnPath(
     .filter(Boolean);
   const extensions = context.platform === "win32" ? windowsExecutableExtensions(context.env) : [""];
 
-  for (const directory of directories) {
-    for (const name of names) {
-      for (const extension of extensions) {
-        const candidate = context.path.join(directory, `${name}${extension}`);
-        if (await context.fs.isFile(candidate)) {
-          return candidate;
+  // Windows walks PATH directory by directory, but a `.bat`/`.cmd` shim cannot be
+  // spawned directly (Node throws EINVAL), so real executables win even when a
+  // shim sits earlier on the PATH.
+  const extensionGroups =
+    context.platform === "win32" ? splitWindowsExtensions(extensions) : [extensions];
+
+  for (const extensionGroup of extensionGroups) {
+    for (const directory of directories) {
+      for (const name of names) {
+        for (const extension of extensionGroup) {
+          const candidate = context.path.join(directory, `${name}${extension}`);
+          if (await context.fs.isFile(candidate)) {
+            return candidate;
+          }
         }
       }
     }
   }
   return undefined;
+}
+
+/** Native executables first, then the batch shims that need `cmd.exe` to run. */
+function splitWindowsExtensions(extensions: readonly string[]): readonly (readonly string[])[] {
+  const native = extensions.filter((extension) => !isWindowsBatchExtension(extension));
+  const batch = extensions.filter(isWindowsBatchExtension);
+  return batch.length > 0 ? [native, batch] : [native];
+}
+
+function isWindowsBatchExtension(extension: string): boolean {
+  return extension === ".bat" || extension === ".cmd";
 }
 
 /** The simulated platform decides how paths are joined, not the host running the probe. */
@@ -557,9 +577,28 @@ function windowsExecutableExtensions(env: NodeJS.ProcessEnv): readonly string[] 
 export interface EditorLaunchCommand {
   readonly command: string;
   readonly args: readonly string[];
+  /**
+   * Set when `args` is an already-quoted command line for `cmd.exe`; without it
+   * Node re-quotes (and mangles) the paths that contain spaces.
+   */
+  readonly windowsVerbatimArguments?: boolean;
 }
 
-/** macOS app bundles have to go through `open -a`; every other editor takes the folder. */
+/** `bin\code.cmd` style shims: real files, but not runnable without a shell. */
+function isWindowsBatchScript(command: string): boolean {
+  return isWindowsBatchExtension(path.extname(command).toLowerCase());
+}
+
+/** cmd.exe quoting: wrap every part, and escape embedded quotes by doubling. */
+function quoteWindowsCommandLine(parts: readonly string[]): string {
+  return parts.map((part) => `"${part.replaceAll('"', '""')}"`).join(" ");
+}
+
+/**
+ * macOS app bundles go through `open -a`, Windows batch shims through `cmd.exe`
+ * (Node refuses to spawn `.bat`/`.cmd` itself and fails with EINVAL), and every
+ * real executable simply receives the folder as its argument.
+ */
 export function buildEditorLaunch(
   editor: DetectedEditor,
   folderPath: string,
@@ -567,15 +606,24 @@ export function buildEditorLaunch(
   if (editor.command.endsWith(APP_BUNDLE_SUFFIX)) {
     return { command: "open", args: ["-a", editor.command, folderPath] };
   }
+  if (isWindowsBatchScript(editor.command)) {
+    return {
+      command: process.env.ComSpec?.trim() || "cmd.exe",
+      // `/d` skips AutoRun, `/s` makes cmd strip the outer pair of quotes.
+      args: ["/d", "/s", "/c", `"${quoteWindowsCommandLine([editor.command, folderPath])}"`],
+      windowsVerbatimArguments: true,
+    };
+  }
   return { command: editor.command, args: [folderPath] };
 }
 
-async function spawnDetached(command: string, args: readonly string[]): Promise<void> {
+async function spawnDetached(launch: EditorLaunchCommand): Promise<void> {
   await new Promise<void>((resolve, reject) => {
-    const child = spawn(command, [...args], {
+    const child = spawn(launch.command, [...launch.args], {
       detached: true,
       stdio: "ignore",
       windowsHide: true,
+      ...(launch.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
     });
     child.once("error", (error: Error) => {
       reject(error);
@@ -622,12 +670,17 @@ export function createFolderOpenService(options: FolderOpenServiceOptions): Fold
   const homeDir = options.homeDir ?? os.homedir();
   const probeFs = options.probeFs ?? defaultEditorProbeFs;
   const spawnEditor = options.spawnEditor ?? spawnDetached;
-  const testEditors = parseTestEditors(env[TEST_EDITORS_ENV]);
   const launchLogPath = env[TEST_LAUNCH_LOG_ENV]?.trim() || undefined;
 
+  // Read on every probe, not once: a test can point the stub at a different
+  // catalog and then ask for a refresh, the same way a real machine changes.
+  const stubEditors = (): readonly EditorDescriptor[] | undefined =>
+    parseTestEditors(env[TEST_EDITORS_ENV]);
+
   const detect = async (): Promise<readonly DetectedEditor[]> => {
-    if (testEditors) {
-      return testEditors.map((editor) => ({ ...editor, command: `stub-editor:${editor.id}` }));
+    const stub = stubEditors();
+    if (stub) {
+      return stub.map((editor) => ({ ...editor, command: `stub-editor:${editor.id}` }));
     }
     return detectAvailableEditors({ platform, env, homeDir, probeFs });
   };
@@ -637,7 +690,11 @@ export function createFolderOpenService(options: FolderOpenServiceOptions): Fold
   return {
     list: async (force = false) => {
       if (force || !cached) {
-        cached = detect();
+        cached = detect().catch((error: unknown) => {
+          // Never cache a failure: the next menu open (or refresh) retries.
+          cached = undefined;
+          throw error;
+        });
       }
       // Only the stable id/label cross the IPC boundary; install paths stay in main.
       return (await cached).map(({ id, label }) => ({ id, label }));
@@ -648,7 +705,7 @@ export function createFolderOpenService(options: FolderOpenServiceOptions): Fold
         await appendFile(launchLogPath, `${JSON.stringify({ editorId, folderPath })}\n`, "utf8");
         return;
       }
-      if (testEditors) {
+      if (stubEditors()) {
         // Stub editors only drive the menu; test mode must never touch the OS,
         // so neither the stub nor the file-manager entry launches anything here.
         return;
@@ -664,7 +721,11 @@ export function createFolderOpenService(options: FolderOpenServiceOptions): Fold
         throw new Error(`Unknown editor: ${editorId}`);
       }
       const launch = buildEditorLaunch(editor, folderPath);
-      await spawnEditor(launch.command, launch.args);
+      await spawnEditor(launch).catch((error: unknown) => {
+        // Name the executable that failed: "spawn EINVAL" alone says nothing.
+        const message = error instanceof Error ? error.message : String(error);
+        throw new Error(`Could not launch ${editor.label} (${editor.command}): ${message}`);
+      });
     },
   };
 }

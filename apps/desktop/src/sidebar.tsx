@@ -48,7 +48,7 @@ import { useTranslation } from "./i18n";
 import type { WorkspaceMenuState } from "./hooks/use-workspace-menu";
 import { useThreadMenu, type ThreadMenuState } from "./hooks/use-thread-menu";
 import { usePiHistoryMenu } from "./hooks/use-pi-history-menu";
-import { EditorMenuItems, FileManagerMenuItem } from "./editor-menu-items";
+import { EditorMenuItems, FileManagerMenuItem, RefreshEditorsMenuItem } from "./editor-menu-items";
 import { AnchoredMenu } from "./anchored-menu";
 import {
   comparePinnedThreads,
@@ -578,6 +578,11 @@ export function Sidebar(props: SidebarProps) {
                         platform={piHistoryMenu.platform}
                         onOpen={(editorId) => piHistoryMenu.openInEditor(project, editorId)}
                       />
+                      <div className="workspace-menu__divider" role="separator" />
+                      <RefreshEditorsMenuItem
+                        onRefresh={piHistoryMenu.refreshEditors}
+                        probing={piHistoryMenu.probingEditors}
+                      />
                     </AnchoredMenu>
                   ) : null}
                 </div>
@@ -766,6 +771,10 @@ function WorkspaceGroupContent(
               <EditorMenuItems
                 editors={wsMenu.editors}
                 onOpen={(editorId) => wsMenu.openInEditor(rootWorkspace.id, editorId)}
+              />
+              <RefreshEditorsMenuItem
+                onRefresh={wsMenu.refreshEditors}
+                probing={wsMenu.probingEditors}
               />
               {wsMenu.editors && wsMenu.editors.length > 0 ? (
                 <div className="workspace-menu__divider" role="separator" />
@@ -1327,15 +1336,6 @@ const ThreadSessionRow = forwardRef<HTMLDivElement, ThreadSessionRowProps>(
                       >
                         {t("sidebar.thread.copySessionId")}
                       </button>
-                      <div className="workspace-menu__divider" role="separator" />
-                      <EditorMenuItems
-                        editors={threadMenu.editors}
-                        onOpen={(editorId) => threadMenu.openInEditor(thread, editorId)}
-                      />
-                      <FileManagerMenuItem
-                        platform={threadMenu.platform}
-                        onOpen={(editorId) => threadMenu.openInEditor(thread, editorId)}
-                      />
                     </AnchoredMenu>
                   ) : null}
                 </span>

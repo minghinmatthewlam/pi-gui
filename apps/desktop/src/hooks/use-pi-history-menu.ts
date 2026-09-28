@@ -14,6 +14,10 @@ export interface PiHistoryMenuState {
   readonly editors: readonly EditorDescriptor[] | undefined;
   /** Host platform, used to name the file manager in the last menu entry. */
   readonly platform: NodeJS.Platform;
+  /** Re-probes installed editors, so one installed mid-session shows up. */
+  readonly refreshEditors: () => void;
+  /** True while a probe is in flight, so the menu can say so. */
+  readonly probingEditors: boolean;
   /** Path of the history folder whose menu is open, if any. */
   readonly openProjectPath: string | null;
   /** Row the open menu hangs off; `null` until the first open. */
@@ -27,7 +31,7 @@ export interface PiHistoryMenuState {
 export function usePiHistoryMenu(api: PiDesktopApi): PiHistoryMenuState {
   const [openMenu, setOpenMenu] = useState<OpenProjectMenu | null>(null);
   const panelRef = useRef<HTMLDivElement | null>(null);
-  const { editors, loadEditors } = useDetectedEditors(api);
+  const { editors, loadEditors, refreshEditors, probing } = useDetectedEditors(api);
 
   useEffect(() => {
     if (!openMenu) {
@@ -78,6 +82,8 @@ export function usePiHistoryMenu(api: PiDesktopApi): PiHistoryMenuState {
   return {
     editors,
     platform: api.platform,
+    refreshEditors,
+    probingEditors: probing,
     openProjectPath: openMenu?.path ?? null,
     menuAnchor: openMenu?.anchor ?? null,
     panelRef,
