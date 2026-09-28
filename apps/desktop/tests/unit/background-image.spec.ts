@@ -1,7 +1,10 @@
 import { expect, test } from "@playwright/test";
 import {
   applyBackgroundImageSettingsPatch,
+  BACKGROUND_IMAGE_FRONT_LAYER_CLASS,
+  backgroundImageLayerClassName,
   backgroundImagePositionCss,
+  backgroundImageSettingsEqual,
   backgroundImageSizeCss,
   backgroundImageSourceUrl,
   backgroundImageStyle,
@@ -79,6 +82,42 @@ test("clamps patched values", () => {
   expect(clamped.opacity).toBe(0);
 });
 
+test("keeps the layer behind the shell unless the front layer is switched on", () => {
+  const base = settingsWithFile();
+  // Persisted states written before the switch existed stay behind the shell.
+  expect(normalizeBackgroundImageSettings({ enabled: true }).frontLayer).toBe(false);
+  expect(normalizeBackgroundImageSettings({ enabled: true, frontLayer: "yes" }).frontLayer).toBe(
+    false,
+  );
+  expect(patch(base, { frontLayer: true }).frontLayer).toBe(true);
+  // The switch round-trips through a persisted write and read.
+  expect(normalizeBackgroundImageSettings(patch(base, { frontLayer: true })).frontLayer).toBe(true);
+  expect(backgroundImageLayerClassName(base)).toBe("background-image-layer");
+  expect(backgroundImageLayerClassName({ ...base, frontLayer: true })).toBe(
+    `background-image-layer ${BACKGROUND_IMAGE_FRONT_LAYER_CLASS}`,
+  );
+  // The painted style itself never changes with the stacking switch.
+  expect(backgroundImageStyle({ ...base, frontLayer: true }, IMAGE_URL)).toEqual(
+    backgroundImageStyle(base, IMAGE_URL),
+  );
+});
+
+test("only accepts known blend modes and maps them onto the style", () => {
+  const base = settingsWithFile();
+  // Persisted states from before the option existed, and junk values, stay normal.
+  expect(normalizeBackgroundImageSettings({ enabled: true }).blendMode).toBe("normal");
+  expect(normalizeBackgroundImageSettings({ blendMode: "glow" }).blendMode).toBe("normal");
+  expect(normalizeBackgroundImageSettings({ blendMode: "multiply" }).blendMode).toBe("multiply");
+  const multiplied = patch(base, { blendMode: "multiply" });
+  expect(multiplied.blendMode).toBe("multiply");
+  expect(normalizeBackgroundImageSettings(multiplied).blendMode).toBe("multiply");
+  expect(backgroundImageStyle(base, IMAGE_URL)?.mixBlendMode).toBe("normal");
+  expect(backgroundImageStyle(multiplied, IMAGE_URL)?.mixBlendMode).toBe("multiply");
+  // The option takes part in the change comparison, so a blend-only edit persists.
+  expect(backgroundImageSettingsEqual(base, multiplied)).toBe(false);
+  expect(backgroundImageSettingsEqual(multiplied, { ...multiplied })).toBe(true);
+});
+
 test("keeps the source kind reachable", () => {
   const file = settingsWithFile();
   // A file source with no copied file falls back to the remembered link.
@@ -118,6 +157,7 @@ test("maps position, size, repeat and opacity onto layer css", () => {
     backgroundPosition: "50% 50%",
     backgroundSize: "cover",
     backgroundRepeat: "repeat",
+    mixBlendMode: "normal",
     opacity: 0.25,
   });
   // A source can never break out of the url() string.

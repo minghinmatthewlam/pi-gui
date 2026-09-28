@@ -126,10 +126,11 @@
 }
 
 /*
- * Background image: the shell paints a fixed layer behind every surface (see
- * BackgroundImageLayer). Window fills are dropped, and panels move to their
- * translucent glass variants, so the image reads through the app while text
- * keeps its contrast. Only the user's own opacity setting dims it further.
+ * Background image, behind-the-shell mode (the default): the shell paints a
+ * fixed layer under every surface, window fills are dropped, and panels move to
+ * their translucent glass variants, so the image reads through the app while
+ * text keeps its contrast. Only the user's own opacity setting dims it further.
+ * Front-layer mode leaves this class off on purpose (see below).
  */
 .has-background-image {
   --main: color-mix(in srgb, var(--main-glass) 60%, transparent) !important;
@@ -158,6 +159,18 @@
   z-index: -1;
   pointer-events: none;
   background-color: var(--window);
+}
+
+/*
+ * Front-layer mode: the image is painted over every other surface, including
+ * the menus (50) and tooltips (60) that portal out of `#root` into `body`, so
+ * the z-index has to clear the whole scale. `pointer-events: none` keeps the UI
+ * underneath fully clickable, and the theme fill is dropped so the image alone
+ * veils it at the chosen opacity.
+ */
+.background-image-layer.background-image-layer--front {
+  z-index: 900;
+  background-color: transparent;
 }
 
 * {

@@ -57,19 +57,30 @@ test("starts at high quality and shrinks the image only after the quality floor"
   const attempts = walkLadder({ width: 4000, height: 3000 });
 
   // 4000×3000 does not fit 2880×1620, so the height binds: 0.54 → 2160×1620.
-  expect(attempts[0]).toEqual({ width: 2160, height: 1620, quality: BACKGROUND_IMAGE_QUALITY_START });
+  expect(attempts[0]).toEqual({
+    width: 2160,
+    height: 1620,
+    quality: BACKGROUND_IMAGE_QUALITY_START,
+  });
 
   const qualities = attempts.map((attempt) => attempt.quality);
   expect(qualities.slice(0, 4)).toEqual([90, 85, 80, BACKGROUND_IMAGE_QUALITY_FLOOR]);
-  expect(qualities.slice(4).every((quality) => quality === BACKGROUND_IMAGE_QUALITY_FLOOR)).toBe(true);
+  expect(
+    qualities.slice(4).every((quality) => quality === BACKGROUND_IMAGE_QUALITY_FLOOR),
+  ).toBe(true);
 
   // Quality is spent first: the first four attempts share one size.
-  expect(new Set(attempts.slice(0, 4).map((attempt) => `${attempt.width}x${attempt.height}`)).size).toBe(1);
+  const firstSizes = new Set(
+    attempts.slice(0, 4).map((attempt) => `${attempt.width}x${attempt.height}`),
+  );
+  expect(firstSizes.size).toBe(1);
 
   // Then the dimensions step down by the fixed factor, keeping the aspect ratio.
   const [, , , firstShrink, secondShrink] = attempts;
   expect(firstShrink?.width).toBe(Math.round(2160 * BACKGROUND_IMAGE_DIMENSION_STEP));
-  expect(secondShrink?.width).toBe(Math.round((firstShrink?.width ?? 0) * BACKGROUND_IMAGE_DIMENSION_STEP));
+  expect(secondShrink?.width).toBe(
+    Math.round((firstShrink?.width ?? 0) * BACKGROUND_IMAGE_DIMENSION_STEP),
+  );
   for (const attempt of attempts.slice(4)) {
     expect(Math.abs(attempt.width / attempt.height - 2160 / 1620)).toBeLessThan(0.01);
   }
@@ -81,7 +92,9 @@ test("stops once the long edge would fall under the floor", () => {
   expect(last).toBeDefined();
   expect(Math.max(last!.width, last!.height)).toBeGreaterThanOrEqual(BACKGROUND_IMAGE_MIN_LONG_EDGE);
 
-  const shrunk = Math.round(Math.max(last!.width, last!.height) * BACKGROUND_IMAGE_DIMENSION_STEP);
+  const shrunk = Math.round(
+    Math.max(last!.width, last!.height) * BACKGROUND_IMAGE_DIMENSION_STEP,
+  );
   expect(shrunk).toBeLessThan(BACKGROUND_IMAGE_MIN_LONG_EDGE);
   expect(nextCompressionAttempt(last!, attempts.length - 1)).toBeNull();
 });
@@ -89,7 +102,9 @@ test("stops once the long edge would fall under the floor", () => {
 test("never runs more attempts than the cap allows", () => {
   const attempts = walkLadder({ width: 20_000, height: 12_000 });
   expect(attempts.length).toBeLessThanOrEqual(BACKGROUND_IMAGE_MAX_ATTEMPTS);
-  expect(nextCompressionAttempt(attempts[attempts.length - 1]!, BACKGROUND_IMAGE_MAX_ATTEMPTS)).toBeNull();
+  expect(
+    nextCompressionAttempt(attempts[attempts.length - 1]!, BACKGROUND_IMAGE_MAX_ATTEMPTS),
+  ).toBeNull();
 });
 
 test("formats byte sizes for the dialog copy", () => {

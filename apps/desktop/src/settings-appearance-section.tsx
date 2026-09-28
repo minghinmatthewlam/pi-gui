@@ -3,6 +3,7 @@ import {
   BACKGROUND_IMAGE_SIZE_PERCENT_MAX,
   BACKGROUND_IMAGE_SIZE_PERCENT_MIN,
   normalizeBackgroundImageUrl,
+  type BackgroundImageBlendMode,
   type BackgroundImagePosition,
   type BackgroundImageRepeat,
   type BackgroundImageSettings,
@@ -91,9 +92,31 @@ const REPEAT_LABEL_KEYS: Readonly<Record<BackgroundImageRepeat, string>> = {
   "repeat-y": "appearance.repeatY",
 };
 
+// `mix-blend-mode` keywords; the order here is the order in the dropdown.
+const BLEND_MODE_LABEL_KEYS: Readonly<Record<BackgroundImageBlendMode, string>> = {
+  normal: "appearance.blendNormal",
+  multiply: "appearance.blendMultiply",
+  screen: "appearance.blendScreen",
+  overlay: "appearance.blendOverlay",
+  darken: "appearance.blendDarken",
+  lighten: "appearance.blendLighten",
+  "color-dodge": "appearance.blendColorDodge",
+  "color-burn": "appearance.blendColorBurn",
+  "hard-light": "appearance.blendHardLight",
+  "soft-light": "appearance.blendSoftLight",
+  difference: "appearance.blendDifference",
+  exclusion: "appearance.blendExclusion",
+  hue: "appearance.blendHue",
+  saturation: "appearance.blendSaturation",
+  color: "appearance.blendColor",
+  luminosity: "appearance.blendLuminosity",
+  "plus-lighter": "appearance.blendPlusLighter",
+};
+
 const POSITION_KEYS = Object.keys(POSITION_LABEL_KEYS) as BackgroundImagePosition[];
 const SIZE_KEYS = Object.keys(SIZE_LABEL_KEYS) as BackgroundImageSizeMode[];
 const REPEAT_KEYS = Object.keys(REPEAT_LABEL_KEYS) as BackgroundImageRepeat[];
+const BLEND_MODE_KEYS = Object.keys(BLEND_MODE_LABEL_KEYS) as BackgroundImageBlendMode[];
 
 export function SettingsAppearanceSection({
   themeMode,
@@ -382,12 +405,48 @@ export function SettingsAppearanceSection({
             </SettingsRow>
 
             <SettingsRow
+              title={t("appearance.blendMode")}
+              description={t("appearance.blendModeDescription")}
+            >
+              <select
+                aria-label={t("appearance.blendModeLabel")}
+                className="settings-select"
+                value={backgroundImage.blendMode}
+                onChange={(event) =>
+                  onSetBackgroundImage({
+                    blendMode: event.currentTarget.value as BackgroundImageBlendMode,
+                  })
+                }
+              >
+                {BLEND_MODE_KEYS.map((value) => (
+                  <option key={value} value={value}>
+                    {t(BLEND_MODE_LABEL_KEYS[value])}
+                  </option>
+                ))}
+              </select>
+            </SettingsRow>
+
+            <SettingsRow
               title={t("appearance.opacity")}
               description={t("appearance.opacityDescription")}
             >
               <BackgroundImageOpacityField
                 value={backgroundImage.opacity}
                 onCommit={(opacity) => onSetBackgroundImage({ opacity })}
+              />
+            </SettingsRow>
+
+            <SettingsRow
+              title={t("appearance.frontLayer")}
+              description={t("appearance.frontLayerDescription")}
+            >
+              <input
+                aria-label={t("appearance.frontLayer")}
+                type="checkbox"
+                checked={backgroundImage.frontLayer}
+                onChange={(event) =>
+                  onSetBackgroundImage({ frontLayer: event.currentTarget.checked })
+                }
               />
             </SettingsRow>
           </>

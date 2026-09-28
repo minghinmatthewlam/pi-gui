@@ -163,18 +163,21 @@ export default function App() {
     }
   }, [snapshot?.locale]);
 
-  // The background image is a fixed layer behind every shell surface; the class
-  // switches those surfaces to their translucent fills so the image shows through.
+  // The background image is a fixed layer. Behind the shell (the default) the
+  // class switches every surface to a translucent fill so the image reads
+  // through; in front-layer mode the image covers opaque surfaces instead, and
+  // making them translucent would only wash them toward the raw window color.
   const backgroundImage = snapshot?.backgroundImage ?? defaultBackgroundImageSettings;
   const backgroundImageSource = useBackgroundImageSource(api, backgroundImage);
   const backgroundImageSourceUrl =
     backgroundImageSource.status === "ready" ? backgroundImageSource.url : undefined;
   const backgroundImageActive =
     backgroundImage.enabled && backgroundImageSource.status === "ready";
+  const backgroundImageTranslucent = backgroundImageActive && !backgroundImage.frontLayer;
 
   useEffect(() => {
-    document.documentElement.classList.toggle("has-background-image", backgroundImageActive);
-  }, [backgroundImageActive]);
+    document.documentElement.classList.toggle("has-background-image", backgroundImageTranslucent);
+  }, [backgroundImageTranslucent]);
 
   const {
     activeWorktrees,

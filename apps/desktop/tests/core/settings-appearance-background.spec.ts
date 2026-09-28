@@ -20,6 +20,9 @@ interface PersistedBackgroundImage {
   readonly enabled?: unknown;
   readonly sourceKind?: unknown;
   readonly url?: unknown;
+  readonly opacity?: unknown;
+  readonly blendMode?: unknown;
+  readonly frontLayer?: unknown;
   readonly file?: {
     readonly name?: unknown;
     readonly storedName?: unknown;
@@ -42,7 +45,11 @@ async function layerStyle(window: Page) {
       backgroundPosition: style.backgroundPosition,
       backgroundSize: style.backgroundSize,
       backgroundRepeat: style.backgroundRepeat,
+      mixBlendMode: style.mixBlendMode,
       opacity: style.opacity,
+      zIndex: style.zIndex,
+      backgroundColor: style.backgroundColor,
+      pointerEvents: style.pointerEvents,
     };
   });
 }
@@ -92,6 +99,7 @@ test("paints a web-link background and restores it after a restart", async () =>
     await offsetX.fill("30");
     await offsetX.press("Enter");
     await window.getByLabel("Background image fill").selectOption("repeat");
+    await window.getByLabel("Background image blend mode").selectOption("multiply");
     const opacity = window.getByLabel("Background image opacity");
     await opacity.press("ArrowLeft");
     await opacity.press("ArrowLeft");
@@ -100,6 +108,7 @@ test("paints a web-link background and restores it after a restart", async () =>
     expect(styled.backgroundSize).toBe("40% auto");
     expect(styled.backgroundPosition).toBe("30% 50%");
     expect(styled.backgroundRepeat).toBe("repeat");
+    expect(styled.mixBlendMode).toBe("multiply");
     expect(styled.opacity).toBe("0.4");
 
     await expect
@@ -108,6 +117,9 @@ test("paints a web-link background and restores it after a restart", async () =>
     await expect
       .poll(async () => (await getDesktopState(window)).backgroundImage.opacity)
       .toBe(0.4);
+    await expect
+      .poll(async () => (await readPersistedBackground(userDataDir)).blendMode)
+      .toBe("multiply");
 
     await enable.click();
     await expect.poll(() => hasBackgroundImageClass(window)).toBe(false);
@@ -129,6 +141,7 @@ test("paints a web-link background and restores it after a restart", async () =>
     const styled = await layerStyle(window);
     expect(styled.backgroundImage).toContain(IMAGE_URL);
     expect(styled.backgroundRepeat).toBe("repeat");
+    expect(styled.mixBlendMode).toBe("multiply");
   } finally {
     await harness.close();
   }
@@ -242,6 +255,100 @@ test("copies a local background image into the profile and removes it", async ()
     await window.getByRole("button", { name: "Remove" }).click();
     await expect.poll(() => hasBackgroundImageClass(window)).toBe(false);
     await expect.poll(async () => (await readdir(backgroundDir)).length).toBe(0);
+  } finally {
+    await harness.close();
+  }
+});
+
+test("paints the background above the UI when the front layer is on", async () => {
+  test.setTimeout(120_000);
+  const userDataDir = await makeUserDataDir();
+  const workspacePath = await makeWorkspace("appearance-background-front-layer");
+  let harness = await launchDesktop(userDataDir, {
+    initialWorkspaces: [workspacePath],
+    testMode: "background",
+  });
+
+  try {
+    const window = await harness.firstWindow();
+    await waitForWorkspaceByPath(window, workspacePath);
+    await openAppearanceSettings(window);
+
+    await window.getByLabel("Enable background image").click();
+    await window.getByRole("button", { name: "Web link" }).click();
+    const link = window.getByLabel("Background image web link");
+    await link.fill(IMAGE_URL);
+    await link.press("Enter");
+    await expect.poll(() => hasBackgroundImageClass(window)).toBe(true);
+
+    const frontLayer = window.getByLabel("Place above the UI");
+    await expect(frontLayer).not.toBeChecked();
+    await frontLayer.click();
+
+    // The translucent-surface mode ends: the panels stay opaque and the image
+    // alone veils the UI from above instead of showing through them.
+    await expect.poll(() => hasBackgroundImageClass(window)).toBe(false);
+    const layer = window.getByTestId("background-image-layer");
+    await expect(layer).toHaveClass(/background-image-layer--front/);
+    const front = await layerStyle(window);
+    expect(front.backgroundColor).toBe("rgba(0, 0, 0, 0)");
+    expect(front.pointerEvents).toBe("none");
+    const frontZIndex = Number(front.zIndex);
+    // Above the whole app scale, not just the panels: menus are 50, tooltips 60.
+    expect(frontZIndex).toBeGreaterThan(60);
+
+    // A real context menu stays below the image, and hit-testing still lands on
+    // it because the layer passes pointer events through.
+    await window.getByRole("button", { name: "Back to app" }).click();
+    const workspaceRow = window.locator(".workspace-row").first();
+    await expect(workspaceRow).toBeVisible();
+    await workspaceRow.click({ button: "right" });
+    const menu = window.locator(".workspace-menu");
+    await expect(menu).toBeVisible();
+    const menuZIndex = await menu.evaluate((element) => Number(getComputedStyle(element).zIndex));
+    expect(frontZIndex).toBeGreaterThan(menuZIndex);
+    expect(
+      await menu.evaluate((element) => {
+        const box = element.getBoundingClientRect();
+        const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+        return hit !== null && hit.closest(".workspace-menu") !== null;
+      }),
+    ).toBe(true);
+    await window.keyboard.press("Escape");
+    await expect(menu).toHaveCount(0);
+
+    // Switching it back off restores the behind-the-shell translucency.
+    await window.keyboard.press(desktopShortcut(","));
+    await window.getByRole("button", { name: "Appearance", exact: true }).click();
+    const frontLayerAgain = window.getByLabel("Place above the UI");
+    await expect(frontLayerAgain).toBeChecked();
+    await frontLayerAgain.click();
+    await expect.poll(() => hasBackgroundImageClass(window)).toBe(true);
+    await expect(layer).not.toHaveClass(/background-image-layer--front/);
+    await frontLayerAgain.click();
+    await expect.poll(() => hasBackgroundImageClass(window)).toBe(false);
+
+    await expect
+      .poll(async () => (await readPersistedBackground(userDataDir)).frontLayer)
+      .toBe(true);
+  } finally {
+    await harness.close();
+  }
+
+  // The front layer is part of the persisted appearance state.
+  harness = await launchDesktop(userDataDir, {
+    initialWorkspaces: [workspacePath],
+    testMode: "background",
+  });
+
+  try {
+    const window = await harness.firstWindow();
+    await waitForWorkspaceByPath(window, workspacePath);
+    await expect(window.getByTestId("background-image-layer")).toHaveClass(
+      /background-image-layer--front/,
+    );
+    expect(await hasBackgroundImageClass(window)).toBe(false);
+    expect(Number((await layerStyle(window)).zIndex)).toBeGreaterThan(60);
   } finally {
     await harness.close();
   }

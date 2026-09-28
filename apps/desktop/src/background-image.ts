@@ -30,6 +30,31 @@ export type BackgroundImageSizeMode = (typeof backgroundImageSizeModes)[number];
 export const backgroundImageRepeats = ["no-repeat", "repeat", "repeat-x", "repeat-y"] as const;
 export type BackgroundImageRepeat = (typeof backgroundImageRepeats)[number];
 
+/**
+ * CSS `mix-blend-mode` values for the layer. Chromium supports every keyword
+ * here except `plus-darker`, which is why that one is left out.
+ */
+export const backgroundImageBlendModes = [
+  "normal",
+  "multiply",
+  "screen",
+  "overlay",
+  "darken",
+  "lighten",
+  "color-dodge",
+  "color-burn",
+  "hard-light",
+  "soft-light",
+  "difference",
+  "exclusion",
+  "hue",
+  "saturation",
+  "color",
+  "luminosity",
+  "plus-lighter",
+] as const;
+export type BackgroundImageBlendMode = (typeof backgroundImageBlendModes)[number];
+
 export const BACKGROUND_IMAGE_SIZE_PERCENT_MIN = 5;
 export const BACKGROUND_IMAGE_SIZE_PERCENT_MAX = 400;
 export const MAX_BACKGROUND_IMAGE_BYTES = 10 * 1024 * 1024;
@@ -88,8 +113,17 @@ export interface BackgroundImageSettings {
   /** Rendered width in percent of the window, used when `sizeMode` is "custom". */
   readonly sizePercent: number;
   readonly repeat: BackgroundImageRepeat;
+  /** CSS blend mode used when the layer composites over what is below it. */
+  readonly blendMode: BackgroundImageBlendMode;
   /** Layer opacity, 0–1. */
   readonly opacity: number;
+  /**
+   * Paint the layer above every other surface (menus, tooltips, dialogs)
+   * instead of behind the shell. The layer keeps `pointer-events: none`, so the
+   * UI underneath stays fully usable; only its opacity decides how much of the
+   * image covers it.
+   */
+  readonly frontLayer: boolean;
 }
 
 /**
@@ -148,7 +182,9 @@ export const defaultBackgroundImageSettings: BackgroundImageSettings = {
   sizeMode: "cover",
   sizePercent: 100,
   repeat: "no-repeat",
+  blendMode: "normal",
   opacity: 0.5,
+  frontLayer: false,
 };
 
 export interface BackgroundImageLayerStyle {
@@ -156,6 +192,7 @@ export interface BackgroundImageLayerStyle {
   readonly backgroundPosition: string;
   readonly backgroundSize: string;
   readonly backgroundRepeat: string;
+  readonly mixBlendMode: BackgroundImageBlendMode;
   readonly opacity: number;
 }
 
@@ -278,8 +315,14 @@ export function toBackgroundImageSettingsPatch(value: unknown): Partial<Backgrou
   if (includes(backgroundImageRepeats, record.repeat)) {
     patch.repeat = record.repeat;
   }
+  if (includes(backgroundImageBlendModes, record.blendMode)) {
+    patch.blendMode = record.blendMode;
+  }
   if (typeof record.opacity === "number") {
     patch.opacity = record.opacity;
+  }
+  if (typeof record.frontLayer === "boolean") {
+    patch.frontLayer = record.frontLayer;
   }
 
   return patch;
@@ -323,7 +366,9 @@ export function applyBackgroundImageSettingsPatch(
       ),
     ),
     repeat: patch.repeat ?? current.repeat,
+    blendMode: patch.blendMode ?? current.blendMode,
     opacity: clampNumber(patch.opacity, 0, 1, current.opacity),
+    frontLayer: patch.frontLayer ?? current.frontLayer,
   };
 }
 
@@ -359,7 +404,9 @@ export function backgroundImageSettingsEqual(
     a.sizeMode === b.sizeMode &&
     a.sizePercent === b.sizePercent &&
     a.repeat === b.repeat &&
+    a.blendMode === b.blendMode &&
     a.opacity === b.opacity &&
+    a.frontLayer === b.frontLayer &&
     (a.file?.storedName ?? "") === (b.file?.storedName ?? "") &&
     (a.file?.name ?? "") === (b.file?.name ?? "") &&
     (a.file?.mimeType ?? "") === (b.file?.mimeType ?? "") &&
@@ -433,8 +480,24 @@ export function backgroundImageStyle(
     backgroundPosition: backgroundImagePositionCss(settings),
     backgroundSize: backgroundImageSizeCss(settings),
     backgroundRepeat: settings.repeat,
+    mixBlendMode: settings.blendMode,
     opacity: settings.opacity,
   };
+}
+
+export const BACKGROUND_IMAGE_LAYER_CLASS = "background-image-layer";
+/** Modifier that lifts the layer above every other surface. */
+export const BACKGROUND_IMAGE_FRONT_LAYER_CLASS = "background-image-layer--front";
+
+/**
+ * Class list for the fixed shell layer: the base class always, plus the front
+ * modifier when the image has to be painted over the whole UI. Kept here, next
+ * to the rest of the CSS mapping, so the unit lane can pin it.
+ */
+export function backgroundImageLayerClassName(settings: BackgroundImageSettings): string {
+  return settings.frontLayer
+    ? `${BACKGROUND_IMAGE_LAYER_CLASS} ${BACKGROUND_IMAGE_FRONT_LAYER_CLASS}`
+    : BACKGROUND_IMAGE_LAYER_CLASS;
 }
 
 export function backgroundImageSourceLabel(settings: BackgroundImageSettings): string {

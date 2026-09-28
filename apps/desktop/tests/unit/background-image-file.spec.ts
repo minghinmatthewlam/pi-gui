@@ -10,7 +10,10 @@ import {
 
 async function makeStore(): Promise<{ store: BackgroundImageFileStore; dir: string }> {
   const userDataDir = await mkdtemp(join(tmpdir(), "pi-gui-background-image-"));
-  return { store: new BackgroundImageFileStore(userDataDir), dir: join(userDataDir, "background-image") };
+  return {
+    store: new BackgroundImageFileStore(userDataDir),
+    dir: join(userDataDir, "background-image"),
+  };
 }
 
 async function writePng(filePath: string, bytes: number): Promise<void> {

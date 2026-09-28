@@ -1,5 +1,6 @@
 import { useEffect, useState, type CSSProperties } from "react";
 import {
+  backgroundImageLayerClassName,
   backgroundImageStyle,
   resolveBackgroundImageSourceState,
   type BackgroundImageSettings,
@@ -56,9 +57,10 @@ interface BackgroundImageLayerProps {
 
 /**
  * The fixed layer the whole window reads through. It sits behind every shell
- * surface (negative z-index inside `#root`), so the sidebar, main column, and
- * the secondary surfaces stay on top while their translucent fills let the
- * image through (see `.has-background-image` in base.css).
+ * surface (negative z-index inside `#root`) so the sidebar, main column, and the
+ * secondary surfaces stay on top while their translucent fills let the image
+ * through (see `.has-background-image` in base.css). With `frontLayer` on it
+ * flips above every surface instead, menus included.
  */
 export function BackgroundImageLayer({ settings, source }: BackgroundImageLayerProps) {
   const style = backgroundImageStyle(settings, source);
@@ -68,7 +70,7 @@ export function BackgroundImageLayer({ settings, source }: BackgroundImageLayerP
   return (
     <div
       aria-hidden="true"
-      className="background-image-layer"
+      className={backgroundImageLayerClassName(settings)}
       data-testid="background-image-layer"
       style={style as CSSProperties}
     />
