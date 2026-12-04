@@ -253,6 +253,26 @@ export function ArchiveIcon() {
   );
 }
 
+export function TrashIcon() {
+  return (
+    <Icon>
+      <path
+        d="M3.6 5.4h12.8M8.1 5.4V4.2a.9.9 0 0 1 .9-.9h2a.9.9 0 0 1 .9.9v1.2"
+        stroke="currentColor"
+        strokeLinecap="round"
+        strokeWidth="1.35"
+      />
+      <path
+        d="M5.1 5.4l.7 9.8a1.2 1.2 0 0 0 1.2 1.1h6a1.2 1.2 0 0 0 1.2-1.1l.7-9.8M8.4 8.6v4.6m3.2-4.6v4.6"
+        stroke="currentColor"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        strokeWidth="1.35"
+      />
+    </Icon>
+  );
+}
+
 export function RestoreIcon() {
   return (
     <Icon>

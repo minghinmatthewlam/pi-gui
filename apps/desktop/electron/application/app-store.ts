@@ -3,7 +3,7 @@ import { sessionKey } from "@pi-gui/session-driver";
 import type { ExtensionFlagValues, SessionSchemaInfo } from "@pi-gui/session-driver";
 import type { BrowserWindow } from "electron";
 import { randomUUID } from "node:crypto";
-import { readFile, stat } from "node:fs/promises";
+import { readFile, rm, stat } from "node:fs/promises";
 import { homedir, hostname } from "node:os";
 import { join, resolve, sep } from "node:path";
 import {
@@ -184,6 +184,11 @@ export interface DesktopAppStoreOptions {
   readonly initialWorkspacePaths: readonly string[];
   readonly getWindow?: () => BrowserWindow | null;
   readonly shouldKeepSessionDialogs?: (sessionRef: SessionRef) => boolean;
+  /**
+   * Where a deleted thread's session file goes. main.ts passes Electron's
+   * shell.trashItem; without it (tests) the file is removed outright.
+   */
+  readonly trashItem?: (path: string) => Promise<void>;
   readonly driverOptions?: Pick<
     PiSdkDriverConfig,
     | "builtinExtensions"
@@ -430,6 +435,7 @@ export class DesktopAppStore {
       worktreeManager: this.worktreeManager,
       worktreeRoot: this.worktreeRoot,
       isAppWorktreePath: this.isAppWorktreePath,
+      trashSessionFile: options.trashItem ?? ((path) => rm(path, { force: true })),
       setRuntimeSnapshot: (workspaceId, snapshot) => {
         this.runtimeByWorkspace.set(workspaceId, snapshot);
       },
@@ -1017,6 +1023,10 @@ export class DesktopAppStore {
 
   async unarchiveSession(target: WorkspaceSessionTarget): Promise<DesktopAppState> {
     return this.workspaceOwner.unarchiveSession(target);
+  }
+
+  async deleteSession(target: WorkspaceSessionTarget): Promise<DesktopAppState> {
+    return this.workspaceOwner.deleteSession(target);
   }
 
   async markSessionRead(target: WorkspaceSessionTarget): Promise<DesktopAppState> {

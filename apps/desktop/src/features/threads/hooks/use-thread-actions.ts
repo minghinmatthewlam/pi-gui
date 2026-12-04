@@ -115,6 +115,15 @@ export function useThreadActions({
   };
   const restore = (target: WorkspaceSessionTarget) =>
     mutate((desktopApi) => desktopApi.unarchiveSession(target));
+  // Deleting moves the thread's session file to the Trash, so it asks first.
+  const deleteThread = (subject: ThreadActionSubject) => {
+    const confirmed = window.confirm(
+      `Delete "${subject.session.title}"? Its pi session file will be moved to the Trash.`,
+    );
+    if (!confirmed) return;
+    flushComposerDraft();
+    mutate((desktopApi) => desktopApi.deleteSession(targetFor(subject)));
+  };
   const setPinned = (target: WorkspaceSessionTarget, pinned: boolean) =>
     mutate((desktopApi) => desktopApi.setSessionPinned(target, pinned));
 
@@ -132,6 +141,7 @@ export function useThreadActions({
     setPinned: (subject, pinned) => setPinned(targetFor(subject), pinned),
     archive: (subject) => archive(targetFor(subject)),
     restore: (subject) => restore(targetFor(subject)),
+    delete: deleteThread,
     markRead: (subject) => mutate((desktopApi) => desktopApi.markSessionRead(targetFor(subject))),
     openScheduledTask: (subject) => {
       const binding = nonCompletedBindingForSession(scheduledTasks, subject.session.id);
