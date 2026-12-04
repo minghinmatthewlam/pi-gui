@@ -33,6 +33,7 @@ function handlers(
     setPinned: (_subject, pinned) => calls.push(`pin:${pinned}`),
     archive: record("archive"),
     restore: record("restore"),
+    delete: record("delete"),
     markRead: record("mark-read"),
     openScheduledTask: record("scheduled"),
     copySessionId: record("copy"),
@@ -43,7 +44,7 @@ function titles(actions: readonly { readonly title: string }[]): string[] {
   return actions.map((action) => action.title);
 }
 
-test("an open thread lists rename, pin, archive, scheduled task and copy with shortcut hints", () => {
+test("an open thread lists rename, pin, archive, scheduled task, copy and delete with shortcut hints", () => {
   const actions = buildThreadActions({ workspaceId: "ws", session: session() }, handlers("darwin"));
   expect(titles(actions)).toEqual([
     "Rename thread",
@@ -51,6 +52,7 @@ test("an open thread lists rename, pin, archive, scheduled task and copy with sh
     "Archive thread",
     "Add scheduled task…",
     "Copy session ID",
+    "Delete thread…",
   ]);
   expect(actions.find((action) => action.id === "rename-thread")?.hint).toBe("⇧⌘R");
   expect(actions.find((action) => action.id === "archive-thread")?.hint).toBe("⇧⌘A");
@@ -71,6 +73,7 @@ test("state changes the list: pinned, unseen, scheduled and archived threads", (
     "Mark as read",
     "Edit scheduled task…",
     "Copy session ID",
+    "Delete thread…",
   ]);
   actions.find((action) => action.id === "pin-thread")?.run();
   expect(recorder.calls).toEqual(["pin:false"]);
@@ -84,6 +87,25 @@ test("state changes the list: pinned, unseen, scheduled and archived threads", (
     "Restore thread",
     "Add scheduled task…",
     "Copy session ID",
+    "Delete thread…",
   ]);
   expect(archived.some((action) => action.id === "archive-thread")).toBe(false);
+});
+
+test("delete is offered last for open and archived threads, marked as destructive", () => {
+  for (const archivedAt of [undefined, "x"]) {
+    const recorder = handlers("darwin");
+    const actions = buildThreadActions(
+      { workspaceId: "ws", session: session({ archivedAt }) },
+      recorder,
+    );
+    const last = actions.at(-1);
+    expect(last?.id).toBe("delete-thread");
+    expect(last?.danger).toBe(true);
+    expect(actions.filter((action) => action.danger).map((action) => action.id)).toEqual([
+      "delete-thread",
+    ]);
+    last?.run();
+    expect(recorder.calls).toEqual(["delete"]);
+  }
 });

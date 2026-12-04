@@ -40,6 +40,7 @@ type WorkspaceDriver = Pick<
   | "archiveSession"
   | "archiveSessionIfIdle"
   | "createSession"
+  | "deleteSession"
   | "forkSession"
   | "generateThreadTitle"
   | "removeWorkspace"
@@ -56,6 +57,8 @@ export interface WorkspaceOwnerHost {
   readonly worktreeManager: GitWorktreeManager;
   readonly worktreeRoot: string;
   readonly isAppWorktreePath: (path: string) => Promise<boolean>;
+  /** Moves a deleted thread's session file somewhere the user can recover it (the Trash). */
+  readonly trashSessionFile: (sessionFile: string) => Promise<void>;
   setRuntimeSnapshot(workspaceId: string, snapshot: RuntimeSnapshot): void;
   refreshRuntime(workspace: WorkspaceRef): Promise<RuntimeSnapshot>;
   initialize(): Promise<void>;
@@ -120,6 +123,8 @@ export interface WorkspaceOwner {
     expect: { readonly lastRunOutcome: SessionRunOutcome },
   ): Promise<DesktopAppState>;
   unarchiveSession(target: WorkspaceSessionTarget): Promise<DesktopAppState>;
+  /** Moves the thread's session file to the Trash and removes the thread from every list. */
+  deleteSession(target: WorkspaceSessionTarget): Promise<DesktopAppState>;
   createSession(input: CreateSessionInput): Promise<DesktopAppState>;
   syncCurrentWorkspace(): Promise<DesktopAppState>;
   createWorktree(input: CreateWorktreeInput): Promise<DesktopAppState>;
@@ -143,6 +148,7 @@ export function createWorkspaceOwner(store: WorkspaceOwnerHost): WorkspaceOwner 
     archiveSession: (target) => archiveSession(store, target),
     archiveIdleSession: (sessionRef, expect) => archiveIdleSession(store, sessionRef, expect),
     unarchiveSession: (target) => unarchiveSession(store, target),
+    deleteSession: (target) => deleteSession(store, target),
     createSession: (input) => createSession(store, input),
     syncCurrentWorkspace: () => syncCurrentWorkspace(store),
     createWorktree: (input) => worktree.createWorktree(store, input),
@@ -340,6 +346,28 @@ async function archiveIdleSession(
   store.clearPendingAutoTitle(sessionRef);
   store.unpinSession(sessionRef);
   return store.refreshState();
+}
+
+async function deleteSession(
+  store: WorkspaceOwnerHost,
+  target: WorkspaceSessionTarget,
+): Promise<DesktopAppState> {
+  await store.initialize();
+
+  return store.withErrorHandling(async () => {
+    const sessionRef = toSessionRef(target);
+    if (!store.sessionFromState(sessionRef)) {
+      return store.withError(`Unknown session: ${target.workspaceId}:${target.sessionId}`);
+    }
+    // The driver refuses a running thread before anything changes, so pins and titles
+    // are only dropped once the thread is really gone.
+    await store.driver.deleteSession(sessionRef, store.trashSessionFile);
+    await store.cancelPendingDialogsForSession(sessionRef);
+    store.clearPendingAutoTitle(sessionRef);
+    store.unpinSession(sessionRef);
+    // A deleted thread leaves the list the same way an archived one does.
+    return store.refreshState(selectionAfterArchiving(store.workspaceState(), target));
+  });
 }
 
 function selectionAfterArchiving(

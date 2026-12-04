@@ -9,6 +9,7 @@ import {
   PencilIcon,
   PinIcon,
   RestoreIcon,
+  TrashIcon,
 } from "../../ui/icons";
 
 /**
@@ -21,6 +22,7 @@ export type ThreadActionId =
   | "pin-thread"
   | "archive-thread"
   | "restore-thread"
+  | "delete-thread"
   | "mark-read"
   | "scheduled-task"
   | "copy-session-id";
@@ -30,6 +32,8 @@ export interface ThreadAction {
   readonly title: string;
   readonly icon: ReactNode;
   readonly hint?: string;
+  /** Destructive: menus draw it in the danger style. */
+  readonly danger?: boolean;
   readonly run: () => void;
 }
 
@@ -46,6 +50,7 @@ export interface ThreadActionHandlers {
   readonly setPinned: (subject: ThreadActionSubject, pinned: boolean) => void;
   readonly archive: (subject: ThreadActionSubject) => void;
   readonly restore: (subject: ThreadActionSubject) => void;
+  readonly delete: (subject: ThreadActionSubject) => void;
   readonly markRead: (subject: ThreadActionSubject) => void;
   readonly openScheduledTask: (subject: ThreadActionSubject) => void;
   readonly copySessionId: (subject: ThreadActionSubject) => void;
@@ -120,6 +125,13 @@ export function buildThreadActions(
       icon: <CopyIcon />,
       run: () => handlers.copySessionId(subject),
     },
+    {
+      id: "delete-thread",
+      title: "Delete thread…",
+      icon: <TrashIcon />,
+      danger: true,
+      run: () => handlers.delete(subject),
+    },
   );
   return actions;
 }
@@ -135,7 +147,7 @@ export function ThreadActionsMenu({ actions, className }: ThreadActionsMenuProps
       {actions.map((action) => (
         <button
           key={action.id}
-          className="workspace-menu__item"
+          className={`workspace-menu__item${action.danger ? " workspace-menu__item--danger" : ""}`}
           data-thread-action={action.id}
           type="button"
           onClick={(event) => {

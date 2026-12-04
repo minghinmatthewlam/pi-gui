@@ -1053,6 +1053,55 @@ export class SessionSupervisor {
     await this.updateArchivedState(sessionRef, undefined);
   }
 
+  /**
+   * Deletes a thread for good: refuses while it has work in flight, tears its runtime
+   * down, hands its pi session file to `removeSessionFile` (the desktop app moves it to
+   * the Trash) while holding the file's lease, then drops its catalog entry. It runs as a
+   * workspace mutation, so a sync cannot rediscover the file between those steps. A lease
+   * held by another pi process refuses the delete before the file is touched.
+   */
+  async deleteSession(
+    sessionRef: SessionRef,
+    removeSessionFile: (sessionFile: string) => Promise<void>,
+  ): Promise<void> {
+    await this.runWorkspaceMutation(sessionRef.workspaceId, async () => {
+      const key = sessionKey(sessionRef);
+      const record = this.records.get(key);
+      if (
+        record &&
+        !record.closed &&
+        (isRecordBusy(record) ||
+          record.queuedMessages.length > 0 ||
+          record.queuedStartScheduled ||
+          record.sendsSettling > 0)
+      ) {
+        throw new Error("The thread is running or has queued messages; stop it before deleting.");
+      }
+
+      const sessionFile = await this.resolveSessionFilePath(sessionRef);
+      if (record) {
+        record.closed = true;
+        this.clearExtensionUiState(record);
+        this.cancelPendingHostUiRequests(record);
+        record.unsubscribeAgent?.();
+        record.unsubscribeAgent = undefined;
+        record.listeners.clear();
+        await this.disposeRecordRuntimeSafely(record);
+        this.records.delete(key);
+      }
+
+      if (sessionFile) {
+        const leasePath = await this.claimSessionLease(sessionFile);
+        try {
+          await removeSessionFile(sessionFile);
+        } finally {
+          await this.releaseLeasePath(leasePath);
+        }
+      }
+      await this.catalogs.sessions.deleteSession(sessionRef);
+    });
+  }
+
   async sendUserMessage(sessionRef: SessionRef, input: SessionMessageInput): Promise<void> {
     const record = await this.ensureRecord(sessionRef);
     // Counted until the send marks the session busy, so an idle-only archive cannot

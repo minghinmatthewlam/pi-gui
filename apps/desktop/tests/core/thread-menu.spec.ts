@@ -1,4 +1,4 @@
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { access, mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import {
@@ -8,6 +8,7 @@ import {
   makeUserDataDir,
   makeWorkspace,
   persistedSessionDataPaths,
+  type PiAppWindow,
 } from "../helpers/electron-app";
 import { appendMessagesToSessionFile, sessionFilePathFromCatalog } from "../helpers/session-file";
 
@@ -91,6 +92,7 @@ test("right-click thread menu supports rename, archive/restore, mark read, and c
       "Mark as read",
       "Add scheduled task…",
       "Copy session ID",
+      "Delete thread…",
     ]);
     await captureProof(window, "01-open-menu.png");
 
@@ -234,6 +236,68 @@ test("header and right-click menus match, show shortcuts, and Shift chords renam
     // Archiving moves to the next thread; one press archives only one.
     await expect(window.locator(".chat-header__title")).toHaveText(keptTitle);
     await expect(window.locator(".session-row", { hasText: keptTitle })).toHaveCount(1);
+  } finally {
+    await harness.close();
+  }
+});
+
+test("right-click Delete asks first, then removes the thread and its session file", async () => {
+  test.setTimeout(90_000);
+  const userDataDir = await makeUserDataDir();
+  const workspacePath = await makeWorkspace("thread-delete-workspace");
+  const keptTitle = "Thread that survives";
+  const targetTitle = "Thread to delete";
+
+  const harness = await launchDesktop(userDataDir, {
+    initialWorkspaces: [workspacePath],
+    testMode: "background",
+  });
+  try {
+    const window = await harness.firstWindow();
+    await createNamedThread(window, keptTitle);
+    await createNamedThread(window, targetTitle);
+    const state = await getDesktopState(window);
+    const target = { workspaceId: state.selectedWorkspaceId, sessionId: state.selectedSessionId };
+    const sessionFile = await sessionFilePathFromCatalog(userDataDir, target);
+    await access(sessionFile);
+
+    const row = window.locator(".session-row", { hasText: targetTitle }).first();
+    const deleteItem = () => row.getByRole("menu").getByRole("button", { name: "Delete thread…" });
+
+    // Dismissing the confirmation changes nothing.
+    window.once("dialog", (dialog) => {
+      expect(dialog.type()).toBe("confirm");
+      expect(dialog.message()).toContain(targetTitle);
+      void dialog.dismiss();
+    });
+    await row.click({ button: "right" });
+    await expect(deleteItem()).toHaveClass(/workspace-menu__item--danger/);
+    await captureProof(window, "10-delete-menu.png");
+    await deleteItem().click();
+    await expect(window.locator(".session-row", { hasText: targetTitle })).toHaveCount(1);
+    await access(sessionFile);
+
+    // Accepting removes the row and the session file, and selects the remaining thread.
+    window.once("dialog", (dialog) => void dialog.accept());
+    await row.click({ button: "right" });
+    await deleteItem().click();
+    await expect(window.locator(".session-row", { hasText: targetTitle })).toHaveCount(0);
+    await expect(window.locator(".chat-header__title")).toHaveText(keptTitle);
+    await expect(window.locator(".archived-thread-group__toggle")).toHaveCount(0);
+    await expect
+      .poll(() =>
+        access(sessionFile).then(
+          () => "present",
+          () => "gone",
+        ),
+      )
+      .toBe("gone");
+    await captureProof(window, "11-deleted.png");
+
+    // A rescan of the workspace does not bring it back.
+    await window.evaluate(() => (globalThis.window as PiAppWindow).piApp?.syncCurrentWorkspace());
+    await expect(window.locator(".session-row", { hasText: keptTitle })).toHaveCount(1);
+    await expect(window.locator(".session-row", { hasText: targetTitle })).toHaveCount(0);
   } finally {
     await harness.close();
   }
