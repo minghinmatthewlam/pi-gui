@@ -245,3 +245,16 @@
   z-index: 8;
   min-width: 210px;
 }
+
+@media (max-width: 480px) {
+  .scheduled-create__menu {
+    min-width: 100%;
+    left: 0;
+    right: 0;
+  }
+  .scheduled-task-row__menu {
+    min-width: 100%;
+    left: 0;
+    right: 0;
+  }
+}
