@@ -245,3 +245,13 @@
   z-index: 8;
   min-width: 210px;
 }
+
+/* The header stacks below 980px (see main.css), putting the Create button at the
+ * left edge; its right-anchored menu would then fall off the viewport's left
+ * side. Anchor left there so the menu grows into the free space to the right. */
+@media (max-width: 980px) {
+  .scheduled-create__menu {
+    left: 0;
+    right: auto;
+  }
+}
