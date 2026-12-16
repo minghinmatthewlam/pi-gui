@@ -5,6 +5,7 @@ import {
   launchDesktop,
   makeUserDataDir,
   makeWorkspace,
+  selectSidePanel,
   type DesktopHarness,
 } from "../helpers/electron-app";
 
@@ -179,6 +180,20 @@ test("primary surfaces do not overflow horizontally at narrow width", async () =
     );
     expect(threadsScan.documentScrollWidth).toBeLessThanOrEqual(threadsScan.viewportWidth + 1);
 
+    // New-thread surface, opened from the drawer (which dismisses itself).
+    await window.getByTestId("sidebar-toggle").click();
+    await window.locator(".sidebar").getByRole("button", { name: "New thread" }).first().click();
+    await expect(window.getByTestId("new-thread-composer")).toBeVisible();
+    const newThreadScan = await scanHorizontalOverflow(window);
+    expect(
+      newThreadScan.offenders,
+      `new-thread offenders: ${JSON.stringify(newThreadScan)}`,
+    ).toEqual([]);
+    expect(newThreadScan.documentScrollWidth).toBeLessThanOrEqual(newThreadScan.viewportWidth + 1);
+
+    await window.keyboard.press(desktopShortcut("1"));
+    await expect(window.locator(".chat-header__title")).toContainText("Narrow surface probe");
+
     await window.keyboard.press(desktopShortcut(","));
     await expect(window.getByTestId("settings-surface")).toBeVisible();
     const settingsScan = await scanHorizontalOverflow(window);
@@ -193,6 +208,56 @@ test("primary surfaces do not overflow horizontally at narrow width", async () =
     await nextFrame(window);
     const desktopScan = await scanHorizontalOverflow(window);
     expect(desktopScan.offenders, `desktop offenders: ${JSON.stringify(desktopScan)}`).toEqual([]);
+  } finally {
+    await harness.close();
+  }
+});
+
+test("files workbench keeps a usable editor at narrow width", async () => {
+  test.setTimeout(120_000);
+  const userDataDir = await makeUserDataDir();
+  const workspacePath = await makeWorkspace("narrow-files-workbench");
+  const harness = await launchDesktop(userDataDir, {
+    initialWorkspaces: [workspacePath],
+    testMode: "background",
+  });
+  try {
+    const window = await harness.firstWindow();
+    await createNamedThread(window, "Narrow files probe");
+    await expect(window.getByTestId("transcript")).toBeVisible();
+
+    await setContentSize(harness, 375, 812);
+    await nextFrame(window);
+    await window.getByTestId("sidebar-toggle").click();
+    await expect(window.getByTestId("sidebar-drawer-backdrop")).toHaveCount(0);
+
+    await selectSidePanel(window, "Files");
+    await expect(window.getByTestId("file-workbench")).toBeVisible();
+    const editor = window.getByTestId("file-editor");
+    const explorer = window.getByTestId("file-explorer");
+    await expect(editor).toBeVisible();
+    await expect(explorer).toBeVisible();
+
+    const editorBox = await editor.boundingBox();
+    const explorerBox = await explorer.boundingBox();
+    expect(editorBox, "editor pane renders").not.toBeNull();
+    expect(explorerBox, "explorer pane renders").not.toBeNull();
+    expect(
+      editorBox!.width,
+      `editor keeps a usable width (got ${Math.round(editorBox!.width)}px)`,
+    ).toBeGreaterThanOrEqual(180);
+    expect(
+      explorerBox!.width,
+      `explorer stays readable (got ${Math.round(explorerBox!.width)}px)`,
+    ).toBeGreaterThanOrEqual(140);
+    const viewportWidth = await window.evaluate(() => document.documentElement.clientWidth);
+    expect(
+      explorerBox!.x + explorerBox!.width,
+      `explorer right edge stays inside ${viewportWidth}px viewport`,
+    ).toBeLessThanOrEqual(viewportWidth + 1);
+
+    const scan = await scanHorizontalOverflow(window);
+    expect(scan.offenders, `files workbench offenders: ${JSON.stringify(scan)}`).toEqual([]);
   } finally {
     await harness.close();
   }

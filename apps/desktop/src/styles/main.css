@@ -3321,6 +3321,12 @@
     align-items: stretch;
   }
 
+  /* In the overlay (or narrow docked) panel a fixed 260px explorer starves the
+     editor — 115px at a 375px window. Let the explorer shrink proportionally. */
+  .file-workbench--split {
+    grid-template-columns: minmax(0, 1fr) minmax(160px, 40%);
+  }
+
   .topbar__actions {
     justify-content: flex-start;
   }
