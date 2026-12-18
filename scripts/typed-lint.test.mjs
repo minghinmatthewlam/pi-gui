@@ -170,7 +170,10 @@ test("a new workspace cannot silently receive only syntax lint", async () => {
   );
   assert.match(
     (await workspaceLintFailures(fixture)).join("\n"),
-    /packages\/new-feature: add a typed project/,
+    // The lint script fails with the workspace path as reported by eslint, which
+    // uses the platform separator: `packages/new-feature` on POSIX,
+    // `packages\new-feature` on Windows.
+    /packages[\\/]new-feature: add a typed project/,
   );
   // A concrete typed project registration restores the intended path.
   const registered = lintFixture();
