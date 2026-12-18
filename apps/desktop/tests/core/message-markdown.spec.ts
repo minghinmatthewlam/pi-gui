@@ -195,7 +195,7 @@ test("keeps compact GFM tables content-sized and scrolls wide tables locally", a
   }
 });
 
-const codeSnippet = ['const copied = true;', "console.log(copied);"].join("\n");
+const codeSnippet = ["const copied = true;", "console.log(copied);"].join("\n");
 const copyResponse = ["## Copyable snippet", "", "```ts", ...codeSnippet.split("\n"), "```"].join(
   "\n",
 );
