@@ -2870,6 +2870,12 @@ export class SessionSupervisor {
       case "compaction_end":
         this.refreshUsage(record);
         return [sessionUpdatedEvent(record)];
+      case "session_info_changed":
+        // Extensions such as pi-session-auto-rename call pi.setSessionName(); mirror Pi's
+        // event into the catalog snapshot so the sidebar and thread header update live.
+        record.title = event.name?.trim() || deriveWorkspaceTitle(record.workspace);
+        record.updatedAt = timestamp;
+        return [sessionUpdatedEvent(record)];
       case "entry_appended":
         if (isExtensionCardEntry(event.entry) || isExtensionPinEntry(event.entry)) {
           return [
