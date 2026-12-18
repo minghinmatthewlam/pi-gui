@@ -4,6 +4,11 @@ on:
   push:
     tags:
       - "v[0-9]*"
+  # Manual re-run: pick this workflow, then choose the release TAG in the
+  # "Use workflow from" dropdown. Every job keys off github.ref_name (the tag)
+  # and github.sha (the tag's commit), so a manual run behaves exactly like the
+  # tag push. Running it from a branch fails safely in release-preflight.
+  workflow_dispatch:
 
 permissions:
   contents: read
