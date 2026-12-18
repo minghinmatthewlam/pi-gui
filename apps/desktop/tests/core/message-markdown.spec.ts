@@ -335,7 +335,9 @@ test("numbers code lines and selects whole lines from the gutter", async () => {
     });
 
     const readSelection = async (): Promise<string> =>
-      normalizeSelectedText(await window.evaluate(() => window.getSelection()?.toString() ?? ""));
+      // `document.getSelection()` rather than `window.getSelection()`: inside the
+      // page, `window` would shadow the Playwright Page binding from this scope.
+      normalizeSelectedText(await window.evaluate(() => document.getSelection()?.toString() ?? ""));
 
     // A click on the number selects that whole line, numbers excluded.
     await numbers.nth(1).click();
