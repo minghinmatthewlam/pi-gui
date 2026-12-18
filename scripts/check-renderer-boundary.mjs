@@ -17,8 +17,11 @@ const hostOnlyEntrypoints = new Set([
 ]);
 const isHostOnlyEntrypointFile = (root, file) =>
   /^packages\/extension-ui\/(?:src|dist)\/(?:transport|browser)\.[cm]?[jt]sx?$/.test(
-    path.relative(root, file).split(path.sep).join("/"),
+    displayPath(root, file),
   );
+// Diagnostics always use POSIX separators, so CI logs, test assertions and the
+// failures a Windows developer sees all read the same.
+const displayPath = (root, file) => path.relative(root, file).split(path.sep).join("/");
 const sourceExtensions = [".ts", ".tsx", ".js", ".jsx", ".mts", ".cts", ".mjs", ".cjs"];
 const isInside = (directory, file) => {
   const relative = path.relative(directory, file);
@@ -80,7 +83,7 @@ export function checkRendererBoundary(root) {
     );
     const fail = (node, reason) => {
       const { line } = source.getLineAndCharacterOfPosition(node.getStart(source));
-      failures.push(`${path.relative(root, file)}:${line + 1}: ${reason}`);
+      failures.push(`${displayPath(root, file)}:${line + 1}: ${reason}`);
     };
     const inspect = (expression, repair = "Use the preload API instead.") => {
       if (!expression || !ts.isStringLiteralLike(expression)) {
@@ -133,12 +136,12 @@ export function checkRendererBoundary(root) {
       if (isHostOnlyEntrypointFile(root, target)) {
         fail(
           expression,
-          `Forbidden renderer runtime import of '${path.relative(root, target)}' through '${specifier}'. Use an explicit type-only import.`,
+          `Forbidden renderer runtime import of '${displayPath(root, target)}' through '${specifier}'. Use an explicit type-only import.`,
         );
       } else if (isInside(main, target)) {
         fail(
           expression,
-          `Renderer reaches main/preload implementation '${path.relative(root, target)}'. ${repair}`,
+          `Renderer reaches main/preload implementation '${displayPath(root, target)}'. ${repair}`,
         );
       } else if (isInside(root, target) && !target.includes(`${path.sep}node_modules${path.sep}`)) {
         if (/\.d\.[cm]?ts$/.test(target)) {
