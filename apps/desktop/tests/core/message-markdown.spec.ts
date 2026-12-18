@@ -194,3 +194,170 @@ test("keeps compact GFM tables content-sized and scrolls wide tables locally", a
     await secondRun.close();
   }
 });
+
+const codeSnippet = ['const copied = true;', "console.log(copied);"].join("\n");
+const copyResponse = ["## Copyable snippet", "", "```ts", ...codeSnippet.split("\n"), "```"].join(
+  "\n",
+);
+
+test("copies a fenced code block from its copy button", async () => {
+  test.setTimeout(60_000);
+  const userDataDir = await makeUserDataDir();
+  const workspacePath = await makeWorkspace("message-markdown-copy-workspace");
+  const firstRun = await launchDesktop(userDataDir, {
+    initialWorkspaces: [workspacePath],
+    testMode: "background",
+  });
+
+  let workspaceId = "";
+  let sessionId = "";
+  try {
+    const window = await firstRun.firstWindow();
+    await waitForWorkspaceByPath(window, workspacePath);
+    await createNamedThread(window, "Markdown copy proof thread");
+    const state = await getDesktopState(window);
+    workspaceId = state.selectedWorkspaceId;
+    sessionId = state.selectedSessionId;
+  } finally {
+    await firstRun.close();
+  }
+
+  const sessionFilePath = await sessionFilePathFromCatalog(userDataDir, { workspaceId, sessionId });
+  await appendMessagesToSessionFile(sessionFilePath, [
+    { role: "user", text: "Return a copyable snippet." },
+    { role: "assistant", text: copyResponse },
+  ]);
+
+  const secondRun = await launchDesktop(userDataDir, { testMode: "background" });
+  try {
+    const window = await secondRun.firstWindow();
+    await waitForWorkspaceByPath(window, workspacePath);
+
+    const messageRow = window.locator(".timeline-item--assistant", { hasText: "Copyable snippet" });
+    await expect(messageRow).toBeVisible();
+
+    // One fenced block means exactly one copy button, and copy never includes
+    // the line numbers.
+    const copyButtons = messageRow.getByTestId("code-block-copy");
+    await expect(copyButtons).toHaveCount(1);
+    await window.mouse.move(4, 4);
+    await expect(copyButtons).toHaveCSS("opacity", "0");
+
+    await messageRow.locator(".code-block").hover();
+    await expect(copyButtons).toHaveCSS("opacity", "1");
+
+    await copyButtons.click();
+    await expect(copyButtons).toContainText("Copied");
+    await expect
+      .poll(() => window.evaluate(() => navigator.clipboard.readText()))
+      .toBe(codeSnippet);
+  } finally {
+    await secondRun.close();
+  }
+});
+
+const wrappedCodeLine = `const second = "${"wrapped-".repeat(40)}tail";`;
+const numberedCode = ["const first = 1;", wrappedCodeLine, "const third = 3;"];
+const numberedResponse = ["## Numbered snippet", "", "```ts", ...numberedCode, "```"].join("\n");
+
+/** Comparing selections across soft wraps: whitespace runs are not meaningful. */
+const normalizeSelectedText = (text: string): string => text.replace(/\s+/g, " ").trim();
+
+test("numbers code lines and selects whole lines from the gutter", async () => {
+  test.setTimeout(60_000);
+  const userDataDir = await makeUserDataDir();
+  const workspacePath = await makeWorkspace("message-markdown-line-numbers-workspace");
+  const firstRun = await launchDesktop(userDataDir, {
+    initialWorkspaces: [workspacePath],
+    testMode: "background",
+  });
+
+  let workspaceId = "";
+  let sessionId = "";
+  try {
+    const window = await firstRun.firstWindow();
+    await waitForWorkspaceByPath(window, workspacePath);
+    await createNamedThread(window, "Markdown line numbers proof thread");
+    const state = await getDesktopState(window);
+    workspaceId = state.selectedWorkspaceId;
+    sessionId = state.selectedSessionId;
+  } finally {
+    await firstRun.close();
+  }
+
+  const sessionFilePath = await sessionFilePathFromCatalog(userDataDir, { workspaceId, sessionId });
+  await appendMessagesToSessionFile(sessionFilePath, [
+    { role: "user", text: "Return a numbered snippet." },
+    { role: "assistant", text: numberedResponse },
+  ]);
+
+  const secondRun = await launchDesktop(userDataDir, { testMode: "background" });
+  try {
+    const window = await secondRun.firstWindow();
+    await waitForWorkspaceByPath(window, workspacePath);
+
+    const messageRow = window.locator(".timeline-item--assistant", { hasText: "Numbered snippet" });
+    await expect(messageRow).toBeVisible();
+
+    const numbers = messageRow.locator(".code-line__number");
+    await expect(numbers).toHaveText(["1", "2", "3"]);
+
+    // Wrapping must not add numbers: a wrapped line keeps one number on its first
+    // visual row while the row itself grows past a single line box.
+    const wrapMetrics = await messageRow.evaluate((element) => {
+      const rows = Array.from(element.querySelectorAll<HTMLElement>(".code-line"));
+      const gutters = Array.from(element.querySelectorAll<HTMLElement>(".code-line__number"));
+      if (rows.length !== 3 || gutters.length !== 3) {
+        throw new Error("Expected three numbered code lines");
+      }
+      const wrappedRow = rows[1];
+      const wrappedGutter = gutters[1];
+      if (wrappedRow === undefined || wrappedGutter === undefined) {
+        throw new Error("Expected a wrapped row and its gutter");
+      }
+      const heightAt = (index: number) => rows[index]?.getBoundingClientRect().height ?? 0;
+      const singleLineHeight = heightAt(0);
+      // The gutter box spans the whole row, so measure the digits themselves.
+      const gutterText = document.createRange();
+      gutterText.selectNodeContents(wrappedGutter);
+      const gutterTextRect = gutterText.getBoundingClientRect();
+      return {
+        singleLineRowsEqual: Math.abs(heightAt(0) - heightAt(2)) <= 1,
+        wrappedRowIsTaller: heightAt(1) >= singleLineHeight * 2 - 1,
+        gutterStaysOnFirstVisualRow:
+          gutterTextRect.bottom <= wrappedRow.getBoundingClientRect().top + singleLineHeight + 1,
+      };
+    });
+    expect(wrapMetrics).toEqual({
+      singleLineRowsEqual: true,
+      wrappedRowIsTaller: true,
+      gutterStaysOnFirstVisualRow: true,
+    });
+
+    const readSelection = async (): Promise<string> =>
+      normalizeSelectedText(await window.evaluate(() => window.getSelection()?.toString() ?? ""));
+
+    // A click on the number selects that whole line, numbers excluded.
+    await numbers.nth(1).click();
+    await expect(messageRow.locator(".code-line--selected")).toHaveCount(1);
+    expect(await readSelection()).toBe(normalizeSelectedText(wrappedCodeLine));
+
+    // Dragging from the gutter selects line by line.
+    const firstBox = await numbers.nth(0).boundingBox();
+    const thirdBox = await numbers.nth(2).boundingBox();
+    if (firstBox === null || thirdBox === null) {
+      throw new Error("Expected gutter bounding boxes for the first and last line");
+    }
+    await window.mouse.move(firstBox.x + firstBox.width / 2, firstBox.y + firstBox.height / 2);
+    await window.mouse.down();
+    await window.mouse.move(thirdBox.x + thirdBox.width / 2, thirdBox.y + thirdBox.height / 2, {
+      steps: 8,
+    });
+    await window.mouse.up();
+
+    await expect(messageRow.locator(".code-line--selected")).toHaveCount(3);
+    expect(await readSelection()).toBe(normalizeSelectedText(numberedCode.join(" ")));
+  } finally {
+    await secondRun.close();
+  }
+});

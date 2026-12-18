@@ -264,4 +264,6 @@ export const zhCN: Partial<Messages> = {
   "settings.common.remove": "移除",
   "settings.common.edit": "编辑",
   "settings.common.cancel": "取消",
+  "message.copyCode": "复制代码",
+  "message.codeCopied": "已复制",
 };

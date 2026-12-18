@@ -287,6 +287,8 @@ export const en = {
   "settings.common.remove": "Remove",
   "settings.common.edit": "Edit",
   "settings.common.cancel": "Cancel",
+  "message.copyCode": "Copy code",
+  "message.codeCopied": "Copied",
 } as const;
 
 export type MessageKey = keyof typeof en;

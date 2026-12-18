@@ -854,6 +854,84 @@
   white-space: inherit;
 }
 
+/* Fenced code blocks carry their own copy button, revealed on hover/focus. */
+.code-block {
+  position: relative;
+  min-width: 0;
+}
+
+.code-block__copy {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  opacity: 0;
+  transition: opacity var(--motion-base) var(--ease-out);
+}
+
+.code-block:hover .code-block__copy,
+.code-block__copy:focus-visible,
+.code-block__copy--copied {
+  opacity: 1;
+}
+
+.code-block__copy--copied {
+  width: auto;
+  padding: 0 8px;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.code-block__copied {
+  color: var(--muted-strong);
+}
+
+/* Fenced code line numbering — one flex row per logical source line. That is
+   what keeps wrapping honest: a wrapped line grows taller but keeps a single
+   number on its first visual row, and a gutter selection covers every visual
+   row of the lines in range. */
+.code-line {
+  display: flex;
+  /* The gutter spans the whole row, so the number stays on the first visual row
+     while wrapped rows keep a full-height drag target. */
+  align-items: stretch;
+  /* Keeps blank lines from collapsing to zero height. */
+  min-height: calc(1em * 1.65);
+  min-height: 1lh;
+}
+
+.code-line__number {
+  flex: 0 0 auto;
+  /* One column width for every row, so numbers stay right-aligned as the
+     digit count grows. */
+  width: calc(var(--code-line-gutter-digits, 1) * 1ch + 10px);
+  padding-right: 10px;
+  text-align: right;
+  color: var(--muted-soft);
+  cursor: pointer;
+  /* Numbers are chrome: never selectable, never copied with the code. */
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.code-line__number:hover {
+  color: var(--muted-strong);
+}
+
+.code-line--selected {
+  background: var(--accent-tint-bg);
+}
+
+.code-line--selected .code-line__number {
+  color: var(--accent);
+}
+
+.code-line__text {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: inherit;
+  white-space: inherit;
+}
+
 .message__content blockquote {
   padding-left: 12px;
   border-left: 3px solid var(--line-strong);
