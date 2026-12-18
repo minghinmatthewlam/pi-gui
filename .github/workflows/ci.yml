@@ -5,6 +5,9 @@ on:
     branches:
       - main
   pull_request:
+  # Manual trigger for the build/package jobs (Linux and Windows packages are
+  # built here), usable from any branch or tag via the "Run workflow" button.
+  workflow_dispatch:
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
