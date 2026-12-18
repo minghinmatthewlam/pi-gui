@@ -57,5 +57,11 @@ pnpm-lock.yaml
 main.js
 patches/
 
+# CLAUDE.md is a symlink to AGENTS.md. Git for Windows with core.symlinks=false
+# (the default without Developer Mode) materializes it as a 9-byte stub with no
+# trailing newline, which prettier would rewrite. The link target AGENTS.md is
+# still checked, so skipping the link itself loses nothing.
+/CLAUDE.md
+
 # Checked-in browser builds for the installable extension examples.
 /examples/desktop-extensions/*/dist/
