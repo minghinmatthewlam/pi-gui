@@ -1,0 +1,92 @@
+name: QA build (manual installers)
+
+# Manual, publish-free packaging from ANY branch or tag: press "Run workflow",
+# pick the branch, then download the installer artifact for a real-machine check.
+# Nothing is signed, tagged or published here — that stays with Release.
+on:
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: Which installer to build
+        type: choice
+        options:
+          - windows
+          - linux
+          - both
+        default: windows
+
+permissions:
+  contents: read
+
+concurrency:
+  group: qa-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows-installer:
+    if: ${{ (inputs.platform || 'windows') != 'linux' }}
+    runs-on: windows-latest
+    timeout-minutes: 45
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: pnpm/action-setup@v6
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      # Unsigned on purpose: no CSC secrets are passed, so electron-builder skips
+      # signing and the result is only good for local QA.
+      - name: Package Windows installer
+        run: pnpm --dir apps/desktop run package:win
+
+      - name: Verify packaged runtime dependencies
+        run: pnpm --dir apps/desktop run verify:packaged-runtime-deps:windows
+
+      - name: Upload installer
+        uses: actions/upload-artifact@v7
+        with:
+          name: qa-installer-windows-${{ github.sha }}
+          path: apps/desktop/release/*.exe
+          if-no-files-found: error
+          retention-days: 14
+
+  linux-installer:
+    if: ${{ (inputs.platform || 'windows') != 'windows' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: pnpm/action-setup@v6
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Package Linux installers
+        run: pnpm --dir apps/desktop run package:linux
+
+      - name: Verify packaged runtime dependencies
+        run: pnpm --dir apps/desktop run verify:packaged-runtime-deps:linux
+
+      - name: Upload installers
+        uses: actions/upload-artifact@v7
+        with:
+          name: qa-installer-linux-${{ github.sha }}
+          path: |
+            apps/desktop/release/*.AppImage
+            apps/desktop/release/*.deb
+          if-no-files-found: error
+          retention-days: 14
