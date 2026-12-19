@@ -913,6 +913,12 @@
   -webkit-user-select: none;
 }
 
+/* Generated content keeps the digits out of the DOM text, so a selection or a
+   copy that spans lines never picks them up. */
+.code-line__number::before {
+  content: attr(data-line-number);
+}
+
 .code-line__number:hover {
   color: var(--muted-strong);
 }

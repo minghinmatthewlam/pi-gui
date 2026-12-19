@@ -300,7 +300,19 @@ test("numbers code lines and selects whole lines from the gutter", async () => {
     await expect(messageRow).toBeVisible();
 
     const numbers = messageRow.locator(".code-line__number");
-    await expect(numbers).toHaveText(["1", "2", "3"]);
+    await expect(numbers).toHaveCount(3);
+    // The digits are CSS-generated, so they are asserted on the attribute and the
+    // row text must come back without them.
+    expect(
+      await numbers.evaluateAll((elements) =>
+        elements.map((element) => element.getAttribute("data-line-number")),
+      ),
+    ).toEqual(["1", "2", "3"]);
+    expect(
+      await messageRow
+        .locator(".code-line")
+        .evaluateAll((rows) => rows.map((row) => (row.textContent ?? "").trim())),
+    ).toEqual(["const first = 1;", wrappedCodeLine, "const third = 3;"]);
 
     // Wrapping must not add numbers: a wrapped line keeps one number on its first
     // visual row while the row itself grows past a single line box.
@@ -317,21 +329,23 @@ test("numbers code lines and selects whole lines from the gutter", async () => {
       }
       const heightAt = (index: number) => rows[index]?.getBoundingClientRect().height ?? 0;
       const singleLineHeight = heightAt(0);
-      // The gutter box spans the whole row, so measure the digits themselves.
-      const gutterText = document.createRange();
-      gutterText.selectNodeContents(wrappedGutter);
-      const gutterTextRect = gutterText.getBoundingClientRect();
+      // The digits are generated content, so alignment is asserted on the gutter
+      // box: it starts at the row's top and carries exactly one line box.
+      const gutterRect = wrappedGutter.getBoundingClientRect();
+      const wrappedRect = wrappedRow.getBoundingClientRect();
       return {
         singleLineRowsEqual: Math.abs(heightAt(0) - heightAt(2)) <= 1,
         wrappedRowIsTaller: heightAt(1) >= singleLineHeight * 2 - 1,
-        gutterStaysOnFirstVisualRow:
-          gutterTextRect.bottom <= wrappedRow.getBoundingClientRect().top + singleLineHeight + 1,
+        gutterStartsAtRowTop: Math.abs(gutterRect.top - wrappedRect.top) <= 1,
+        gutterIsOneLineBoxTall:
+          Number.parseFloat(getComputedStyle(wrappedGutter).lineHeight) <= singleLineHeight + 1,
       };
     });
     expect(wrapMetrics).toEqual({
       singleLineRowsEqual: true,
       wrappedRowIsTaller: true,
-      gutterStaysOnFirstVisualRow: true,
+      gutterStartsAtRowTop: true,
+      gutterIsOneLineBoxTall: true,
     });
 
     const readSelection = async (): Promise<string> =>

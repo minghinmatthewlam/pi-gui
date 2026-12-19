@@ -248,14 +248,16 @@ function CodeBlock({ children }: { readonly children?: ReactNode }) {
           {showLineNumbers
             ? lines.map((line, index) => (
                 <div className="code-line" data-code-line-index={index + 1} key={index}>
+                  {/* The digits are painted by CSS (::before content) so they never
+                      enter the DOM text: a Range spanning several lines, Ctrl+C and
+                      innerText must all come back without line numbers. */}
                   <span
                     aria-hidden="true"
                     className="code-line__number"
+                    data-line-number={index + 1}
                     data-testid="code-line-number"
                     onMouseDown={handleLineNumberMouseDown}
-                  >
-                    {index + 1}
-                  </span>
+                  />
                   <span className="code-line__text">{line}</span>
                 </div>
               ))
