@@ -133,22 +133,18 @@ function assertCoreShards(workflow) {
   assert.equal(matrix.if, undefined);
   assert.deepEqual(matrix.strategy.matrix, { shard: [1, 2, 3, 4] });
   assert.equal(matrix.strategy["fail-fast"], false);
-  // PRs run Core on Linux and main pushes on macOS; each runner OS gets exactly one Core step.
+  // Windows-only fork: Core runs on the OS this fork ships, with a single step so
+  // no runner can skip the suite. The macOS/Linux steps stay in ci.yml as comments.
+  assert.equal(matrix["runs-on"], "windows-latest");
+  const windows = matrix.steps.find((step) => step.name === "Desktop Core (Windows)");
+  assert.equal(windows.if, undefined);
   assert.equal(
-    matrix["runs-on"],
-    "${{ github.event_name == 'pull_request' && 'ubuntu-latest' || 'macos-latest' }}",
+    windows.run,
+    "pnpm --filter @pi-gui/desktop run test:e2e:core --shard=${{ matrix.shard }}/4 --reporter=line,json",
   );
-  const mac = matrix.steps.find((step) => step.name === "Desktop Core (macOS)");
-  assert.equal(mac.if, "${{ runner.os == 'macOS' }}");
   assert.equal(
-    mac.run,
-    "pnpm --filter @pi-gui/desktop run test:e2e:ci:mac --shard=${{ matrix.shard }}/4 --reporter=line,json",
-  );
-  const linux = matrix.steps.find((step) => step.name === "Desktop Core (Linux)");
-  assert.equal(linux.if, "${{ runner.os == 'Linux' }}");
-  assert.match(
-    linux.run,
-    /^xvfb-run .* pnpm --filter @pi-gui\/desktop run test:e2e:core --shard=\$\{\{ matrix\.shard \}\}\/4 --reporter=line,json$/,
+    matrix.steps.some((step) => (step.name ?? "").startsWith("Desktop Core (macOS)")),
+    false,
   );
   const upload = matrix.steps.find((step) => isAction(step.uses, "actions/upload-artifact"));
   assert.equal(upload.with.name, "desktop-core-test-results-${{ matrix.shard }}");
@@ -170,16 +166,15 @@ test("all Core shards are required and retain independent reports", () => {
       w.jobs["desktop-core-shards"].strategy.matrix.shard = [1, 2, 3];
     },
     (w) => {
-      w.jobs["desktop-core-shards"].steps.find((s) => s.name === "Desktop Core (macOS)").run =
+      w.jobs["desktop-core-shards"].steps.find((s) => s.name === "Desktop Core (Windows)").run =
         "echo skipped";
     },
     (w) => {
-      w.jobs["desktop-core-shards"].steps.find((s) => s.name === "Desktop Core (Linux)").run =
-        "echo skipped";
-    },
-    (w) => {
-      w.jobs["desktop-core-shards"].steps.find((s) => s.name === "Desktop Core (Linux)").if =
+      w.jobs["desktop-core-shards"].steps.find((s) => s.name === "Desktop Core (Windows)").if =
         "${{ false }}";
+    },
+    (w) => {
+      w.jobs["desktop-core-shards"]["runs-on"] = "macos-latest";
     },
   ]) {
     const invalid = structuredClone(workflow);

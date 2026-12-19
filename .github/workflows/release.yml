@@ -31,179 +31,177 @@ jobs:
       - name: Verify release tag and product versions
         run: node scripts/verify-release-version.mjs --tag "$GITHUB_REF_NAME"
 
-  build-macos:
-    needs: release-preflight
-    runs-on: macos-latest
-
-    steps:
-      - uses: actions/checkout@v7
-
-      - uses: pnpm/action-setup@v6
-
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 22
-          cache: pnpm
-
-      - name: Install
-        run: pnpm install --frozen-lockfile
-
-      - name: Validate macOS signing credentials
-        env:
-          CSC_LINK: ${{ secrets.CSC_LINK }}
-          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
-          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
-          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
-          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
-        run: |
-          for variable in CSC_LINK CSC_KEY_PASSWORD APPLE_API_KEY APPLE_API_KEY_ID APPLE_API_ISSUER; do
-            if [[ -z "${!variable}" ]]; then
-              echo "Missing required macOS release secret: $variable" >&2
-              exit 1
-            fi
-          done
-
-      - name: Write App Store Connect API key
-        env:
-          APPLE_API_KEY_CONTENT: ${{ secrets.APPLE_API_KEY }}
-        run: |
-          umask 077
-          APPLE_API_KEY_PATH="$RUNNER_TEMP/AuthKey.p8"
-          printf '%s' "$APPLE_API_KEY_CONTENT" > "$APPLE_API_KEY_PATH"
-          echo "APPLE_API_KEY=$APPLE_API_KEY_PATH" >> "$GITHUB_ENV"
-
-      - name: Typecheck
-        run: pnpm typecheck
-
-      - name: Verify install copy
-        run: pnpm verify:install-copy
-
-      - name: Build website
-        run: pnpm --filter @pi-gui/website run build
-
-      - name: Build desktop
-        run: pnpm --filter @pi-gui/desktop run build
-
-      - name: Package macOS
-        env:
-          CSC_LINK: ${{ secrets.CSC_LINK }}
-          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
-          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
-          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
-        run: |
-          cd apps/desktop
-          pnpm exec electron-builder --mac \
-            --publish never \
-            "-c.extraMetadata.version=${GITHUB_REF_NAME#v}"
-
-      - name: Verify packaged runtime dependencies
-        run: pnpm --dir apps/desktop run verify:packaged-runtime-deps
-
-      - name: Verify Homebrew tap rewrite
-        run: pnpm test:homebrew-tap
-
-      - name: Smoke test packaged release zip
-        run: pnpm --dir apps/desktop run test:prod:release-zip-smoke:ci
-
-      - name: Notarize and verify final macOS artifacts
-        env:
-          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
-          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
-        run: |
-          bash apps/desktop/scripts/finalize-macos-release.sh \
-            "$PWD/apps/desktop/release" \
-            "${GITHUB_REF_NAME#v}"
-
-      - name: Refresh update metadata from final DMG
-        run: |
-          node apps/desktop/scripts/refresh-macos-update-metadata.mjs \
-            "$PWD/apps/desktop/release" \
-            "${GITHUB_REF_NAME#v}"
-
-      - name: Stage validated macOS artifacts
-        run: |
-          node apps/desktop/scripts/release-artifacts.mjs stage \
-            --platform macos \
-            --version "${GITHUB_REF_NAME#v}" \
-            --commit "$GITHUB_SHA" \
-            --input apps/desktop/release \
-            --output apps/desktop/release-candidate
-
-      - name: Upload immutable macOS candidate
-        uses: actions/upload-artifact@v7
-        with:
-          name: release-macos-${{ github.sha }}
-          path: apps/desktop/release-candidate/
-          if-no-files-found: error
-          retention-days: 7
-          compression-level: 0
-
-  build-linux:
-    needs: release-preflight
-    runs-on: ubuntu-latest
-
-    steps:
-      - uses: actions/checkout@v7
-
-      - uses: pnpm/action-setup@v6
-
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 22
-          cache: pnpm
-
-      - name: Install
-        run: pnpm install --frozen-lockfile
-
-      - name: Typecheck
-        run: pnpm typecheck
-
-      - name: Package Linux AppImage and deb
-        run: |
-          cd apps/desktop
-          pnpm run build
-          node scripts/run-electron-builder.mjs --linux \
-            --publish never \
-            "-c.extraMetadata.version=${GITHUB_REF_NAME#v}"
-
-      - name: Verify packaged runtime dependencies
-        run: pnpm --dir apps/desktop run verify:packaged-runtime-deps:linux
-
-      - name: Verify Linux packages
-        run: |
-          bash apps/desktop/scripts/verify-linux-release.sh \
-            --install \
-            "$PWD/apps/desktop/release" \
-            "${GITHUB_REF_NAME#v}" \
-            "$PWD/apps/desktop/release-proof/linux-build"
-
-      - name: Stage validated Linux artifacts
-        run: |
-          node apps/desktop/scripts/release-artifacts.mjs stage \
-            --platform linux \
-            --version "${GITHUB_REF_NAME#v}" \
-            --commit "$GITHUB_SHA" \
-            --input apps/desktop/release \
-            --output apps/desktop/release-candidate
-
-      - name: Upload immutable Linux candidate
-        uses: actions/upload-artifact@v7
-        with:
-          name: release-linux-${{ github.sha }}
-          path: apps/desktop/release-candidate/
-          if-no-files-found: error
-          retention-days: 7
-          compression-level: 0
-
-      - name: Upload Linux package proof
-        if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@v7
-        with:
-          name: linux-package-proof-${{ github.sha }}
-          path: apps/desktop/release-proof/linux-build/
-          if-no-files-found: warn
-          retention-days: 14
-
+  #   build-macos:
+  #     needs: release-preflight
+  #     runs-on: macos-latest
+  #
+  #     steps:
+  #       - uses: actions/checkout@v7
+  #
+  #       - uses: pnpm/action-setup@v6
+  #
+  #       - uses: actions/setup-node@v7
+  #         with:
+  #           node-version: 22
+  #           cache: pnpm
+  #
+  #       - name: Install
+  #         run: pnpm install --frozen-lockfile
+  #
+  #       - name: Validate macOS signing credentials
+  #         env:
+  #           CSC_LINK: ${{ secrets.CSC_LINK }}
+  #           CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+  #           APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+  #           APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+  #           APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+  #         run: |
+  #           for variable in CSC_LINK CSC_KEY_PASSWORD APPLE_API_KEY APPLE_API_KEY_ID APPLE_API_ISSUER; do
+  #             if [[ -z "${!variable}" ]]; then
+  #               echo "Missing required macOS release secret: $variable" >&2
+  #               exit 1
+  #             fi
+  #           done
+  #
+  #       - name: Write App Store Connect API key
+  #         env:
+  #           APPLE_API_KEY_CONTENT: ${{ secrets.APPLE_API_KEY }}
+  #         run: |
+  #           umask 077
+  #           APPLE_API_KEY_PATH="$RUNNER_TEMP/AuthKey.p8"
+  #           printf '%s' "$APPLE_API_KEY_CONTENT" > "$APPLE_API_KEY_PATH"
+  #           echo "APPLE_API_KEY=$APPLE_API_KEY_PATH" >> "$GITHUB_ENV"
+  #
+  #       - name: Typecheck
+  #         run: pnpm typecheck
+  #
+  #       - name: Verify install copy
+  #         run: pnpm verify:install-copy
+  #
+  #       - name: Build website
+  #         run: pnpm --filter @pi-gui/website run build
+  #
+  #       - name: Build desktop
+  #         run: pnpm --filter @pi-gui/desktop run build
+  #
+  #       - name: Package macOS
+  #         env:
+  #           CSC_LINK: ${{ secrets.CSC_LINK }}
+  #           CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+  #           APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+  #           APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+  #         run: |
+  #           cd apps/desktop
+  #           pnpm exec electron-builder --mac \
+  #             --publish never \
+  #             "-c.extraMetadata.version=${GITHUB_REF_NAME#v}"
+  #
+  #       - name: Verify packaged runtime dependencies
+  #         run: pnpm --dir apps/desktop run verify:packaged-runtime-deps
+  #
+  #       - name: Verify Homebrew tap rewrite
+  #         run: pnpm test:homebrew-tap
+  #
+  #       - name: Smoke test packaged release zip
+  #         run: pnpm --dir apps/desktop run test:prod:release-zip-smoke:ci
+  #
+  #       - name: Notarize and verify final macOS artifacts
+  #         env:
+  #           APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+  #           APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+  #         run: |
+  #           bash apps/desktop/scripts/finalize-macos-release.sh \
+  #             "$PWD/apps/desktop/release" \
+  #             "${GITHUB_REF_NAME#v}"
+  #
+  #       - name: Refresh update metadata from final DMG
+  #         run: |
+  #           node apps/desktop/scripts/refresh-macos-update-metadata.mjs \
+  #             "$PWD/apps/desktop/release" \
+  #             "${GITHUB_REF_NAME#v}"
+  #
+  #       - name: Stage validated macOS artifacts
+  #         run: |
+  #           node apps/desktop/scripts/release-artifacts.mjs stage \
+  #             --platform macos \
+  #             --version "${GITHUB_REF_NAME#v}" \
+  #             --commit "$GITHUB_SHA" \
+  #             --input apps/desktop/release \
+  #             --output apps/desktop/release-candidate
+  #
+  #       - name: Upload immutable macOS candidate
+  #         uses: actions/upload-artifact@v7
+  #         with:
+  #           name: release-macos-${{ github.sha }}
+  #           path: apps/desktop/release-candidate/
+  #           if-no-files-found: error
+  #           retention-days: 7
+  #           compression-level: 0
+  #   build-linux:
+  #     needs: release-preflight
+  #     runs-on: ubuntu-latest
+  #
+  #     steps:
+  #       - uses: actions/checkout@v7
+  #
+  #       - uses: pnpm/action-setup@v6
+  #
+  #       - uses: actions/setup-node@v7
+  #         with:
+  #           node-version: 22
+  #           cache: pnpm
+  #
+  #       - name: Install
+  #         run: pnpm install --frozen-lockfile
+  #
+  #       - name: Typecheck
+  #         run: pnpm typecheck
+  #
+  #       - name: Package Linux AppImage and deb
+  #         run: |
+  #           cd apps/desktop
+  #           pnpm run build
+  #           node scripts/run-electron-builder.mjs --linux \
+  #             --publish never \
+  #             "-c.extraMetadata.version=${GITHUB_REF_NAME#v}"
+  #
+  #       - name: Verify packaged runtime dependencies
+  #         run: pnpm --dir apps/desktop run verify:packaged-runtime-deps:linux
+  #
+  #       - name: Verify Linux packages
+  #         run: |
+  #           bash apps/desktop/scripts/verify-linux-release.sh \
+  #             --install \
+  #             "$PWD/apps/desktop/release" \
+  #             "${GITHUB_REF_NAME#v}" \
+  #             "$PWD/apps/desktop/release-proof/linux-build"
+  #
+  #       - name: Stage validated Linux artifacts
+  #         run: |
+  #           node apps/desktop/scripts/release-artifacts.mjs stage \
+  #             --platform linux \
+  #             --version "${GITHUB_REF_NAME#v}" \
+  #             --commit "$GITHUB_SHA" \
+  #             --input apps/desktop/release \
+  #             --output apps/desktop/release-candidate
+  #
+  #       - name: Upload immutable Linux candidate
+  #         uses: actions/upload-artifact@v7
+  #         with:
+  #           name: release-linux-${{ github.sha }}
+  #           path: apps/desktop/release-candidate/
+  #           if-no-files-found: error
+  #           retention-days: 7
+  #           compression-level: 0
+  #
+  #       - name: Upload Linux package proof
+  #         if: ${{ !cancelled() }}
+  #         uses: actions/upload-artifact@v7
+  #         with:
+  #           name: linux-package-proof-${{ github.sha }}
+  #           path: apps/desktop/release-proof/linux-build/
+  #           if-no-files-found: warn
+  #           retention-days: 14
   build-windows:
     needs: release-preflight
     runs-on: windows-latest
@@ -268,8 +266,7 @@ jobs:
 
   stage-draft:
     needs:
-      - build-macos
-      - build-linux
+      # build-macos / build-linux: disabled for the Windows-only fork (jobs commented below).
       - build-windows
     runs-on: ubuntu-latest
     permissions:
@@ -291,14 +288,14 @@ jobs:
       - name: Download immutable platform candidates
         uses: actions/download-artifact@v8
         with:
-          pattern: release-*-${{ github.sha }}
+          pattern: release-windows-${{ github.sha }}
           path: release-candidate
           merge-multiple: true
 
       - name: Validate combined release candidate
         run: |
           node apps/desktop/scripts/release-artifacts.mjs verify \
-            --platform all \
+            --platform windows \
             --version "${GITHUB_REF_NAME#v}" \
             --commit "$GITHUB_SHA" \
             --input release-candidate
@@ -317,87 +314,85 @@ jobs:
           generate_release_notes: true
           fail_on_unmatched_files: true
 
-  verify-draft-macos:
-    needs: stage-draft
-    runs-on: macos-latest
-    # GitHub requires push access even to read unpublished draft assets.
-    permissions:
-      contents: write
-
-    steps:
-      - uses: actions/checkout@v7
-
-      - uses: pnpm/action-setup@v6
-
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 22
-          cache: pnpm
-
-      - name: Install
-        run: pnpm install --frozen-lockfile
-
-      - name: Download draft release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh release download "$GITHUB_REF_NAME" --dir draft-release
-
-      - name: Verify draft manifests and bytes
-        run: |
-          node apps/desktop/scripts/release-artifacts.mjs verify \
-            --platform all \
-            --version "${GITHUB_REF_NAME#v}" \
-            --commit "$GITHUB_SHA" \
-            --input draft-release
-
-      - name: Verify draft macOS trust
-        run: |
-          bash apps/desktop/scripts/finalize-macos-release.sh \
-            --verify-only \
-            "$PWD/draft-release" \
-            "${GITHUB_REF_NAME#v}"
-
-  verify-draft-linux:
-    needs: stage-draft
-    runs-on: ubuntu-latest
-    # GitHub requires push access even to read unpublished draft assets.
-    permissions:
-      contents: write
-
-    steps:
-      - uses: actions/checkout@v7
-
-      - uses: pnpm/action-setup@v6
-
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 22
-          cache: pnpm
-
-      - name: Install
-        run: pnpm install --frozen-lockfile
-
-      - name: Download draft release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh release download "$GITHUB_REF_NAME" --dir draft-release
-
-      - name: Verify draft manifests and bytes
-        run: |
-          node apps/desktop/scripts/release-artifacts.mjs verify \
-            --platform all \
-            --version "${GITHUB_REF_NAME#v}" \
-            --commit "$GITHUB_SHA" \
-            --input draft-release
-
-      - name: Verify draft Linux packages
-        run: |
-          bash apps/desktop/scripts/verify-linux-release.sh \
-            --install \
-            "$PWD/draft-release" \
-            "${GITHUB_REF_NAME#v}" \
-            "$RUNNER_TEMP/draft-linux-proof"
-
+  #   verify-draft-macos:
+  #     needs: stage-draft
+  #     runs-on: macos-latest
+  #     # GitHub requires push access even to read unpublished draft assets.
+  #     permissions:
+  #       contents: write
+  #
+  #     steps:
+  #       - uses: actions/checkout@v7
+  #
+  #       - uses: pnpm/action-setup@v6
+  #
+  #       - uses: actions/setup-node@v7
+  #         with:
+  #           node-version: 22
+  #           cache: pnpm
+  #
+  #       - name: Install
+  #         run: pnpm install --frozen-lockfile
+  #
+  #       - name: Download draft release
+  #         env:
+  #           GH_TOKEN: ${{ github.token }}
+  #         run: gh release download "$GITHUB_REF_NAME" --dir draft-release
+  #
+  #       - name: Verify draft manifests and bytes
+  #         run: |
+  #           node apps/desktop/scripts/release-artifacts.mjs verify \
+  #             --platform windows \
+  #             --version "${GITHUB_REF_NAME#v}" \
+  #             --commit "$GITHUB_SHA" \
+  #             --input draft-release
+  #
+  #       - name: Verify draft macOS trust
+  #         run: |
+  #           bash apps/desktop/scripts/finalize-macos-release.sh \
+  #             --verify-only \
+  #             "$PWD/draft-release" \
+  #             "${GITHUB_REF_NAME#v}"
+  #   verify-draft-linux:
+  #     needs: stage-draft
+  #     runs-on: ubuntu-latest
+  #     # GitHub requires push access even to read unpublished draft assets.
+  #     permissions:
+  #       contents: write
+  #
+  #     steps:
+  #       - uses: actions/checkout@v7
+  #
+  #       - uses: pnpm/action-setup@v6
+  #
+  #       - uses: actions/setup-node@v7
+  #         with:
+  #           node-version: 22
+  #           cache: pnpm
+  #
+  #       - name: Install
+  #         run: pnpm install --frozen-lockfile
+  #
+  #       - name: Download draft release
+  #         env:
+  #           GH_TOKEN: ${{ github.token }}
+  #         run: gh release download "$GITHUB_REF_NAME" --dir draft-release
+  #
+  #       - name: Verify draft manifests and bytes
+  #         run: |
+  #           node apps/desktop/scripts/release-artifacts.mjs verify \
+  #             --platform windows \
+  #             --version "${GITHUB_REF_NAME#v}" \
+  #             --commit "$GITHUB_SHA" \
+  #             --input draft-release
+  #
+  #       - name: Verify draft Linux packages
+  #         run: |
+  #           bash apps/desktop/scripts/verify-linux-release.sh \
+  #             --install \
+  #             "$PWD/draft-release" \
+  #             "${GITHUB_REF_NAME#v}" \
+  #             "$RUNNER_TEMP/draft-linux-proof"
   verify-draft-windows:
     needs: stage-draft
     runs-on: windows-latest
@@ -428,7 +423,7 @@ jobs:
         shell: bash
         run: |
           node apps/desktop/scripts/release-artifacts.mjs verify \
-            --platform all \
+            --platform windows \
             --version "${GITHUB_REF_NAME#v}" \
             --commit "$GITHUB_SHA" \
             --input draft-release
@@ -443,8 +438,7 @@ jobs:
 
   publish:
     needs:
-      - verify-draft-macos
-      - verify-draft-linux
+      # verify-draft-macos / verify-draft-linux: disabled for the Windows-only fork.
       - verify-draft-windows
     runs-on: ubuntu-latest
     environment: release
@@ -476,7 +470,7 @@ jobs:
           mkdir final-draft-check
           gh release download "$GITHUB_REF_NAME" --dir final-draft-check
           node apps/desktop/scripts/release-artifacts.mjs verify \
-            --platform all \
+            --platform windows \
             --version "${GITHUB_REF_NAME#v}" \
             --commit "$GITHUB_SHA" \
             --input final-draft-check
@@ -493,86 +487,84 @@ jobs:
           mkdir published-release
           gh release download "$GITHUB_REF_NAME" --dir published-release
           node apps/desktop/scripts/release-artifacts.mjs verify \
-            --platform all \
+            --platform windows \
             --version "${GITHUB_REF_NAME#v}" \
             --commit "$GITHUB_SHA" \
             --input published-release
 
-  verify-published-macos:
-    needs: publish
-    runs-on: macos-latest
-
-    steps:
-      - uses: actions/checkout@v7
-
-      - uses: pnpm/action-setup@v6
-
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 22
-          cache: pnpm
-
-      - name: Install
-        run: pnpm install --frozen-lockfile
-
-      - name: Download published release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh release download "$GITHUB_REF_NAME" --dir published-release
-
-      - name: Verify published manifests and bytes
-        run: |
-          node apps/desktop/scripts/release-artifacts.mjs verify \
-            --platform all \
-            --version "${GITHUB_REF_NAME#v}" \
-            --commit "$GITHUB_SHA" \
-            --input published-release
-
-      - name: Verify published macOS trust
-        run: |
-          bash apps/desktop/scripts/finalize-macos-release.sh \
-            --verify-only \
-            "$PWD/published-release" \
-            "${GITHUB_REF_NAME#v}"
-
-  verify-published-linux:
-    needs: publish
-    runs-on: ubuntu-latest
-
-    steps:
-      - uses: actions/checkout@v7
-
-      - uses: pnpm/action-setup@v6
-
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 22
-          cache: pnpm
-
-      - name: Install
-        run: pnpm install --frozen-lockfile
-
-      - name: Download published release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh release download "$GITHUB_REF_NAME" --dir published-release
-
-      - name: Verify published manifests and bytes
-        run: |
-          node apps/desktop/scripts/release-artifacts.mjs verify \
-            --platform all \
-            --version "${GITHUB_REF_NAME#v}" \
-            --commit "$GITHUB_SHA" \
-            --input published-release
-
-      - name: Verify published Linux packages
-        run: |
-          bash apps/desktop/scripts/verify-linux-release.sh \
-            --install \
-            "$PWD/published-release" \
-            "${GITHUB_REF_NAME#v}" \
-            "$RUNNER_TEMP/published-linux-proof"
-
+  #   verify-published-macos:
+  #     needs: publish
+  #     runs-on: macos-latest
+  #
+  #     steps:
+  #       - uses: actions/checkout@v7
+  #
+  #       - uses: pnpm/action-setup@v6
+  #
+  #       - uses: actions/setup-node@v7
+  #         with:
+  #           node-version: 22
+  #           cache: pnpm
+  #
+  #       - name: Install
+  #         run: pnpm install --frozen-lockfile
+  #
+  #       - name: Download published release
+  #         env:
+  #           GH_TOKEN: ${{ github.token }}
+  #         run: gh release download "$GITHUB_REF_NAME" --dir published-release
+  #
+  #       - name: Verify published manifests and bytes
+  #         run: |
+  #           node apps/desktop/scripts/release-artifacts.mjs verify \
+  #             --platform windows \
+  #             --version "${GITHUB_REF_NAME#v}" \
+  #             --commit "$GITHUB_SHA" \
+  #             --input published-release
+  #
+  #       - name: Verify published macOS trust
+  #         run: |
+  #           bash apps/desktop/scripts/finalize-macos-release.sh \
+  #             --verify-only \
+  #             "$PWD/published-release" \
+  #             "${GITHUB_REF_NAME#v}"
+  #   verify-published-linux:
+  #     needs: publish
+  #     runs-on: ubuntu-latest
+  #
+  #     steps:
+  #       - uses: actions/checkout@v7
+  #
+  #       - uses: pnpm/action-setup@v6
+  #
+  #       - uses: actions/setup-node@v7
+  #         with:
+  #           node-version: 22
+  #           cache: pnpm
+  #
+  #       - name: Install
+  #         run: pnpm install --frozen-lockfile
+  #
+  #       - name: Download published release
+  #         env:
+  #           GH_TOKEN: ${{ github.token }}
+  #         run: gh release download "$GITHUB_REF_NAME" --dir published-release
+  #
+  #       - name: Verify published manifests and bytes
+  #         run: |
+  #           node apps/desktop/scripts/release-artifacts.mjs verify \
+  #             --platform windows \
+  #             --version "${GITHUB_REF_NAME#v}" \
+  #             --commit "$GITHUB_SHA" \
+  #             --input published-release
+  #
+  #       - name: Verify published Linux packages
+  #         run: |
+  #           bash apps/desktop/scripts/verify-linux-release.sh \
+  #             --install \
+  #             "$PWD/published-release" \
+  #             "${GITHUB_REF_NAME#v}" \
+  #             "$RUNNER_TEMP/published-linux-proof"
   verify-published-windows:
     needs: publish
     runs-on: windows-latest
@@ -600,7 +592,7 @@ jobs:
         shell: bash
         run: |
           node apps/desktop/scripts/release-artifacts.mjs verify \
-            --platform all \
+            --platform windows \
             --version "${GITHUB_REF_NAME#v}" \
             --commit "$GITHUB_SHA" \
             --input published-release
@@ -613,62 +605,63 @@ jobs:
             -Version "$($env:GITHUB_REF_NAME -replace '^v', '')" `
             -SmokePackages
 
-  sync-homebrew:
-    needs:
-      - verify-published-macos
-      - verify-published-linux
-      - verify-published-windows
-    runs-on: macos-latest
+#   sync-homebrew:
+#     needs:
+#       - verify-published-macos
+#       - verify-published-linux
+#       - verify-published-windows
+#     runs-on: macos-latest
+#
+#     steps:
+#       - uses: actions/checkout@v7
+#
+#       - uses: pnpm/action-setup@v6
+#
+#       - uses: actions/setup-node@v7
+#         with:
+#           node-version: 22
+#           cache: pnpm
+#
+#       - name: Install
+#         run: pnpm install --frozen-lockfile
+#
+#       - name: Validate Homebrew credential
+#         env:
+#           HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+#         run: |
+#           if [[ -z "$HOMEBREW_TAP_TOKEN" ]]; then
+#             echo "Missing required release secret: HOMEBREW_TAP_TOKEN" >&2
+#             exit 1
+#           fi
+#
+#       - name: Download published DMG
+#         env:
+#           GH_TOKEN: ${{ github.token }}
+#         run: |
+#           mkdir release-download
+#           gh release download "$GITHUB_REF_NAME" \
+#             --pattern "pi-gui-${GITHUB_REF_NAME#v}-arm64.dmg" \
+#             --dir release-download
+#
+#       - name: Checkout Homebrew tap
+#         uses: actions/checkout@v7
+#         with:
+#           repository: minghinmatthewlam/homebrew-tap
+#           token: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+#           path: homebrew-tap
+#           fetch-depth: 0
+#
+#       - name: Sync Homebrew tap
+#         env:
+#           GITHUB_TOKEN: ${{ github.token }}
+#         run: |
+#           pnpm release:homebrew-sync \
+#             --tap-dir "$PWD/homebrew-tap" \
+#             --version "${GITHUB_REF_NAME#v}" \
+#             --tag "$GITHUB_REF_NAME" \
+#             --github-repo "$GITHUB_REPOSITORY" \
+#             --asset-name "pi-gui-${GITHUB_REF_NAME#v}-arm64.dmg" \
+#             --dmg-path "$PWD/release-download/pi-gui-${GITHUB_REF_NAME#v}-arm64.dmg" \
+#             --commit \
+#             --push
 
-    steps:
-      - uses: actions/checkout@v7
-
-      - uses: pnpm/action-setup@v6
-
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 22
-          cache: pnpm
-
-      - name: Install
-        run: pnpm install --frozen-lockfile
-
-      - name: Validate Homebrew credential
-        env:
-          HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
-        run: |
-          if [[ -z "$HOMEBREW_TAP_TOKEN" ]]; then
-            echo "Missing required release secret: HOMEBREW_TAP_TOKEN" >&2
-            exit 1
-          fi
-
-      - name: Download published DMG
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          mkdir release-download
-          gh release download "$GITHUB_REF_NAME" \
-            --pattern "pi-gui-${GITHUB_REF_NAME#v}-arm64.dmg" \
-            --dir release-download
-
-      - name: Checkout Homebrew tap
-        uses: actions/checkout@v7
-        with:
-          repository: minghinmatthewlam/homebrew-tap
-          token: ${{ secrets.HOMEBREW_TAP_TOKEN }}
-          path: homebrew-tap
-          fetch-depth: 0
-
-      - name: Sync Homebrew tap
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: |
-          pnpm release:homebrew-sync \
-            --tap-dir "$PWD/homebrew-tap" \
-            --version "${GITHUB_REF_NAME#v}" \
-            --tag "$GITHUB_REF_NAME" \
-            --github-repo "$GITHUB_REPOSITORY" \
-            --asset-name "pi-gui-${GITHUB_REF_NAME#v}-arm64.dmg" \
-            --dmg-path "$PWD/release-download/pi-gui-${GITHUB_REF_NAME#v}-arm64.dmg" \
-            --commit \
-            --push

@@ -4,7 +4,7 @@ export const requiredJobs = [
   "typecheck",
   "website-build",
   "desktop-core",
-  "desktop-package-linux",
+  // "desktop-package-linux" is disabled in ci.yml for the Windows-only fork.
   "desktop-package-windows",
 ];
 

@@ -21,7 +21,7 @@ jobs:
       - typecheck
       - website-build
       - desktop-core
-      - desktop-package-linux
+      # desktop-package-linux: disabled for the Windows-only fork (job commented below).
       - desktop-package-windows
     runs-on: ubuntu-latest
     permissions:
@@ -103,9 +103,9 @@ jobs:
 
   desktop-core-shards:
     name: Desktop Core (${{ matrix.shard }}/4)
-    # PRs run Core on Linux, which doesn't queue behind the account's few macOS slots.
-    # Pushes to main keep macOS coverage.
-    runs-on: ${{ github.event_name == 'pull_request' && 'ubuntu-latest' || 'macos-latest' }}
+    # Windows-only: this fork ships Windows builds, so Core runs on the same OS.
+    # The previous macOS/Linux runner selection and steps are kept as comments below.
+    runs-on: windows-latest
     timeout-minutes: 20
     strategy:
       fail-fast: false
@@ -125,32 +125,36 @@ jobs:
       - name: Install
         run: pnpm install --frozen-lockfile
 
-      - name: Desktop Core (macOS)
-        if: ${{ runner.os == 'macOS' }}
-        env:
-          PLAYWRIGHT_JSON_OUTPUT_NAME: ${{ github.workspace }}/apps/desktop/test-results/core-report.json
-        run: pnpm --filter @pi-gui/desktop run test:e2e:ci:mac --shard=${{ matrix.shard }}/4 --reporter=line,json
+      # macOS/Linux Core steps are disabled for the Windows-only fork; restore by
+      # uncommenting this block and switching runs-on back above.
+      # - name: Desktop Core (macOS)
+      #   if: ${{ runner.os == 'macOS' }}
+      #   env:
+      #     PLAYWRIGHT_JSON_OUTPUT_NAME: ${{ github.workspace }}/apps/desktop/test-results/core-report.json
+      #   run: pnpm --filter @pi-gui/desktop run test:e2e:ci:mac --shard=${{ matrix.shard }}/4 --reporter=line,json
+      #
+      # - name: Install Linux display dependencies
+      #   if: ${{ runner.os == 'Linux' }}
+      #   run: |
+      #     sudo apt-get update
+      #     sudo apt-get install -y --no-install-recommends xvfb openbox libnotify4
+      #     sudo sysctl -w kernel.core_pattern=core
+      #
+      # - name: Desktop Core (Linux)
+      #   if: ${{ runner.os == 'Linux' }}
+      #   env:
+      #     PLAYWRIGHT_JSON_OUTPUT_NAME: ${{ github.workspace }}/apps/desktop/test-results/core-report.json
+      #     PI_APP_TEST_WORKERS: "2"
+      #   run: >-
+      #     xvfb-run --auto-servernum --server-args="-screen 0 1920x1080x24"
+      #     sh -c 'openbox >/dev/null 2>&1 & exec "$@"' sh
+      #     pnpm --filter @pi-gui/desktop run test:e2e:core --shard=${{ matrix.shard }}/4 --reporter=line,json
 
-      - name: Install Linux display dependencies
-        if: ${{ runner.os == 'Linux' }}
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends xvfb openbox libnotify4
-          # The runner pipes crashes to systemd-coredump with an unlimited size, ignoring
-          # ulimit. A test that crashes a renderer then stalls quit while its multi-terabyte
-          # sparse address space is streamed out, so write plain core files, which ulimit -c 0 blocks.
-          sudo sysctl -w kernel.core_pattern=core
-
-      - name: Desktop Core (Linux)
-        if: ${{ runner.os == 'Linux' }}
+      - name: Desktop Core (Windows)
         env:
           PLAYWRIGHT_JSON_OUTPUT_NAME: ${{ github.workspace }}/apps/desktop/test-results/core-report.json
           PI_APP_TEST_WORKERS: "2"
-        # Openbox answers X11 maximize requests, which some window specs depend on.
-        run: >-
-          xvfb-run --auto-servernum --server-args="-screen 0 1920x1080x24"
-          sh -c 'openbox >/dev/null 2>&1 & exec "$@"' sh
-          pnpm --filter @pi-gui/desktop run test:e2e:core --shard=${{ matrix.shard }}/4 --reporter=line,json
+        run: pnpm --filter @pi-gui/desktop run test:e2e:core --shard=${{ matrix.shard }}/4 --reporter=line,json
 
       - name: Summarize Core timing
         if: ${{ !cancelled() }}
@@ -165,68 +169,67 @@ jobs:
           retention-days: 7
           if-no-files-found: error
 
-  desktop-package-linux:
-    runs-on: ubuntu-latest
-
-    steps:
-      - uses: actions/checkout@v7
-
-      - uses: pnpm/action-setup@v6
-
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 22
-          cache: pnpm
-
-      - name: Install
-        run: pnpm install --frozen-lockfile
-
-      - name: Verify Linux package configuration
-        run: pnpm verify:release-config
-
-      - name: Package Linux AppImage and deb
-        run: pnpm --filter @pi-gui/desktop run package:linux
-
-      - name: Verify packaged runtime dependencies
-        run: pnpm --dir apps/desktop run verify:packaged-runtime-deps:linux
-
-      - name: Verify Linux packages
-        run: |
-          version="$(node -p "require('./apps/desktop/package.json').version")"
-          bash apps/desktop/scripts/verify-linux-release.sh \
-            --install \
-            "$PWD/apps/desktop/release" \
-            "$version" \
-            "$PWD/apps/desktop/release-proof/linux"
-
-      - name: Stage validated Linux candidate
-        run: |
-          version="$(node -p "require('./apps/desktop/package.json').version")"
-          node apps/desktop/scripts/release-artifacts.mjs stage \
-            --platform linux \
-            --version "$version" \
-            --commit "$GITHUB_SHA" \
-            --input apps/desktop/release \
-            --output apps/desktop/release-candidate
-
-      - name: Upload immutable Linux CI candidate
-        uses: actions/upload-artifact@v7
-        with:
-          name: ci-release-linux-${{ github.sha }}
-          path: apps/desktop/release-candidate/
-          if-no-files-found: error
-          retention-days: 14
-          compression-level: 0
-
-      - name: Upload Linux package proof
-        if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@v7
-        with:
-          name: ci-linux-package-proof-${{ github.sha }}
-          path: apps/desktop/release-proof/linux/
-          if-no-files-found: warn
-          retention-days: 14
-
+  #   desktop-package-linux:
+  #     runs-on: ubuntu-latest
+  #
+  #     steps:
+  #       - uses: actions/checkout@v7
+  #
+  #       - uses: pnpm/action-setup@v6
+  #
+  #       - uses: actions/setup-node@v7
+  #         with:
+  #           node-version: 22
+  #           cache: pnpm
+  #
+  #       - name: Install
+  #         run: pnpm install --frozen-lockfile
+  #
+  #       - name: Verify Linux package configuration
+  #         run: pnpm verify:release-config
+  #
+  #       - name: Package Linux AppImage and deb
+  #         run: pnpm --filter @pi-gui/desktop run package:linux
+  #
+  #       - name: Verify packaged runtime dependencies
+  #         run: pnpm --dir apps/desktop run verify:packaged-runtime-deps:linux
+  #
+  #       - name: Verify Linux packages
+  #         run: |
+  #           version="$(node -p "require('./apps/desktop/package.json').version")"
+  #           bash apps/desktop/scripts/verify-linux-release.sh \
+  #             --install \
+  #             "$PWD/apps/desktop/release" \
+  #             "$version" \
+  #             "$PWD/apps/desktop/release-proof/linux"
+  #
+  #       - name: Stage validated Linux candidate
+  #         run: |
+  #           version="$(node -p "require('./apps/desktop/package.json').version")"
+  #           node apps/desktop/scripts/release-artifacts.mjs stage \
+  #             --platform linux \
+  #             --version "$version" \
+  #             --commit "$GITHUB_SHA" \
+  #             --input apps/desktop/release \
+  #             --output apps/desktop/release-candidate
+  #
+  #       - name: Upload immutable Linux CI candidate
+  #         uses: actions/upload-artifact@v7
+  #         with:
+  #           name: ci-release-linux-${{ github.sha }}
+  #           path: apps/desktop/release-candidate/
+  #           if-no-files-found: error
+  #           retention-days: 14
+  #           compression-level: 0
+  #
+  #       - name: Upload Linux package proof
+  #         if: ${{ !cancelled() }}
+  #         uses: actions/upload-artifact@v7
+  #         with:
+  #           name: ci-linux-package-proof-${{ github.sha }}
+  #           path: apps/desktop/release-proof/linux/
+  #           if-no-files-found: warn
+  #           retention-days: 14
   desktop-package-windows:
     runs-on: windows-latest
 

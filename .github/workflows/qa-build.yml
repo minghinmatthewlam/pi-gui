@@ -5,15 +5,6 @@ name: QA build (manual installers)
 # Nothing is signed, tagged or published here — that stays with Release.
 on:
   workflow_dispatch:
-    inputs:
-      platform:
-        description: Which installer to build
-        type: choice
-        options:
-          - windows
-          - linux
-          - both
-        default: windows
 
 permissions:
   contents: read
@@ -24,7 +15,6 @@ concurrency:
 
 jobs:
   windows-installer:
-    if: ${{ (inputs.platform || 'windows') != 'linux' }}
     runs-on: windows-latest
     timeout-minutes: 45
 
@@ -57,36 +47,36 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-  linux-installer:
-    if: ${{ (inputs.platform || 'windows') != 'windows' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-
-    steps:
-      - uses: actions/checkout@v7
-
-      - uses: pnpm/action-setup@v6
-
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 22
-          cache: pnpm
-
-      - name: Install
-        run: pnpm install --frozen-lockfile
-
-      - name: Package Linux installers
-        run: pnpm --dir apps/desktop run package:linux
-
-      - name: Verify packaged runtime dependencies
-        run: pnpm --dir apps/desktop run verify:packaged-runtime-deps:linux
-
-      - name: Upload installers
-        uses: actions/upload-artifact@v7
-        with:
-          name: qa-installer-linux-${{ github.sha }}
-          path: |
-            apps/desktop/release/*.AppImage
-            apps/desktop/release/*.deb
-          if-no-files-found: error
-          retention-days: 14
+#   linux-installer:
+#     if: ${{ (inputs.platform || 'windows') != 'windows' }}
+#     runs-on: ubuntu-latest
+#     timeout-minutes: 45
+#
+#     steps:
+#       - uses: actions/checkout@v7
+#
+#       - uses: pnpm/action-setup@v6
+#
+#       - uses: actions/setup-node@v7
+#         with:
+#           node-version: 22
+#           cache: pnpm
+#
+#       - name: Install
+#         run: pnpm install --frozen-lockfile
+#
+#       - name: Package Linux installers
+#         run: pnpm --dir apps/desktop run package:linux
+#
+#       - name: Verify packaged runtime dependencies
+#         run: pnpm --dir apps/desktop run verify:packaged-runtime-deps:linux
+#
+#       - name: Upload installers
+#         uses: actions/upload-artifact@v7
+#         with:
+#           name: qa-installer-linux-${{ github.sha }}
+#           path: |
+#             apps/desktop/release/*.AppImage
+#             apps/desktop/release/*.deb
+#           if-no-files-found: error
+#           retention-days: 14
