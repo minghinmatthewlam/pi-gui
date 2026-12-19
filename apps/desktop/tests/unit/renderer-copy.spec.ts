@@ -15,6 +15,7 @@ const technicalCopy = new Set([
   "http://localhost:11434/v1",
   "http://localhost:8000/v1",
   "https://example.com/mcp",
+  "https://example.com/wallpaper.jpg",
   "-y @modelcontextprotocol/server-filesystem .",
   "--api-key",
   "/v1",

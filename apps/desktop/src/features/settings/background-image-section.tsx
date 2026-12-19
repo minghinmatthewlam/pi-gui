@@ -197,7 +197,7 @@ export function BackgroundImageSection({
                   type="button"
                   onClick={onClearBackgroundImageFile}
                 >
-                  Remove
+                  {t("appearance.removeImage")}
                 </button>
               ) : null}
             </div>
@@ -418,7 +418,7 @@ function BackgroundImageUrlField({
       />
       {invalid ? (
         <span className="settings-warning" role="status">
-          Enter a full http:// or https:// link.
+          {t("appearance.webLinkInvalid")}
         </span>
       ) : null}
     </div>
