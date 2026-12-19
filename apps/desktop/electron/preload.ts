@@ -31,10 +31,16 @@ import {
   type TerminalExitEvent,
   type TerminalPanelSnapshot,
   type TerminalSize,
+  type BackgroundImagePickResult,
+  type PickedBackgroundImage,
 } from "../contracts/ipc";
 import type { ExtensionActionEffect, ExtensionActionRequest } from "../contracts/extension-actions";
 import type { ClipboardImageRead } from "../contracts/composer-attachments";
 import type { DesktopEditorList } from "../contracts/editors";
+import type {
+  BackgroundImageSettings,
+  BackgroundImageSourcePayload,
+} from "../contracts/background-image";
 import type { SaveTaskWorkbenchTemplateInput, TaskWorkbenchTemplate } from "../contracts/workbench";
 import type {
   TurnChangesInput,
@@ -457,6 +463,27 @@ contextBridge.exposeInMainWorld("piApp", {
     ipcRenderer.invoke(desktopIpc.setEnableTransparency, enabled) as Promise<DesktopAppState>,
   setThemePresetId: (presetId: ThemePresetId) =>
     ipcRenderer.invoke(desktopIpc.setThemePresetId, presetId) as Promise<DesktopAppState>,
+  setBackgroundImageSettings: (patch: Partial<BackgroundImageSettings>) =>
+    ipcRenderer.invoke(desktopIpc.setBackgroundImageSettings, patch) as Promise<DesktopAppState>,
+  pickBackgroundImageFile: () =>
+    ipcRenderer.invoke(desktopIpc.pickBackgroundImageFile) as Promise<BackgroundImagePickResult>,
+  readPickedBackgroundImage: (token: string) =>
+    ipcRenderer.invoke(
+      desktopIpc.readPickedBackgroundImage,
+      token,
+    ) as Promise<PickedBackgroundImage | null>,
+  saveCompressedBackgroundImage: (token: string, data: string) =>
+    ipcRenderer.invoke(
+      desktopIpc.saveCompressedBackgroundImage,
+      token,
+      data,
+    ) as Promise<DesktopAppState>,
+  clearBackgroundImageFile: () =>
+    ipcRenderer.invoke(desktopIpc.clearBackgroundImageFile) as Promise<DesktopAppState>,
+  readBackgroundImageSource: () =>
+    ipcRenderer.invoke(
+      desktopIpc.readBackgroundImageSource,
+    ) as Promise<BackgroundImageSourcePayload | null>,
   ensureTerminalPanel: (
     workspaceId: string,
     terminalScopeId: string,

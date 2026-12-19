@@ -13,6 +13,7 @@ import { getEffectiveModelRuntime } from "../features/settings/model-settings";
 import {
   type CustomProviderConfig,
   type DesktopNotificationPermissionStatus,
+  type OversizedBackgroundImage,
 } from "../../contracts/ipc";
 import { CustomizePage } from "../features/extensions/customize-page";
 import { SettingsView, type SettingsSection } from "../features/settings/settings-view";
@@ -24,6 +25,17 @@ import {
 import { SettingsSelect } from "../features/settings/settings-controls";
 import type { McpSettingsActions } from "../features/settings/settings-mcp-section";
 import { useTranslation } from "../i18n";
+import type {
+  BackgroundImageSettings,
+  BackgroundImageSourceStatus,
+} from "../../contracts/background-image";
+import {
+  base64ToBlob,
+  blobToBase64,
+  compressBackgroundImage,
+  currentScreenSize,
+} from "../features/settings/background-image-compression";
+import { BackgroundImageCompressionDialog } from "../features/settings/background-image-compression-dialog";
 import { SecondarySurface } from "./secondary-surface";
 
 interface SecondarySurfacesProps {
@@ -40,6 +52,7 @@ interface SecondarySurfacesProps {
   readonly onSelectSkillsWorkspace: (workspaceId: string) => void;
   readonly extensionsWorkspaceId: string;
   readonly onSelectExtensionsWorkspace: (workspaceId: string) => void;
+  readonly backgroundImageSourceStatus: BackgroundImageSourceStatus;
   readonly onBack: () => void;
   /** Settings and the Skills and extensions page are separate app views. */
   readonly onSelectView: (view: Extract<AppView, "settings" | "skills" | "extensions">) => void;
@@ -60,6 +73,7 @@ export function SecondarySurfaces({
   onSelectSkillsWorkspace,
   extensionsWorkspaceId,
   onSelectExtensionsWorkspace,
+  backgroundImageSourceStatus,
   onBack,
   onSelectView,
   onTrySkill,
@@ -67,6 +81,11 @@ export function SecondarySurfaces({
   const { t } = useTranslation();
   // Rebuilt only when the locale changes, so the nav list keeps a stable identity.
   const navItems = useMemo(() => settingsNavItems(t), [t]);
+  const [backgroundImageError, setBackgroundImageError] = useState<string>();
+  const [oversizedBackgroundImage, setOversizedBackgroundImage] =
+    useState<OversizedBackgroundImage>();
+  const [compressingBackgroundImage, setCompressingBackgroundImage] = useState(false);
+  const [compressionError, setCompressionError] = useState<string>();
   const [notificationPermissionStatus, setNotificationPermissionStatus] =
     useState<DesktopNotificationPermissionStatus>("unknown");
   const [notificationPermissionPending, setNotificationPermissionPending] = useState(false);
@@ -313,6 +332,75 @@ export function SecondarySurfaces({
     });
   };
 
+  const handleSetBackgroundImage = (patch: Partial<BackgroundImageSettings>) => {
+    void updateSnapshot(setSnapshot, () => api.setBackgroundImageSettings(patch)).catch(
+      (error: unknown) => {
+        console.error("[renderer] setBackgroundImageSettings failed", error);
+      },
+    );
+  };
+
+  const handlePickBackgroundImageFile = () => {
+    setBackgroundImageError(undefined);
+    void updateSnapshot(setSnapshot, async () => {
+      const result = await api.pickBackgroundImageFile();
+      if (result.oversized) {
+        setCompressionError(undefined);
+        setOversizedBackgroundImage(result.oversized);
+      }
+      return result.state;
+    }).catch((error: unknown) => {
+      console.error("[renderer] pickBackgroundImageFile failed", error);
+      setBackgroundImageError(backgroundImageErrorMessage(error));
+    });
+  };
+
+  const handleCancelBackgroundImageCompression = () => {
+    setOversizedBackgroundImage(undefined);
+    setCompressionError(undefined);
+  };
+
+  const handleConfirmBackgroundImageCompression = () => {
+    const pending = oversizedBackgroundImage;
+    if (!pending || compressingBackgroundImage) {
+      return;
+    }
+    setCompressingBackgroundImage(true);
+    setCompressionError(undefined);
+    void (async () => {
+      const source = await api.readPickedBackgroundImage(pending.token);
+      if (!source) {
+        throw new Error(t("appearance.compressStale"));
+      }
+      const outcome = await compressBackgroundImage(
+        base64ToBlob(source.data, source.mimeType),
+        currentScreenSize(),
+        pending.limitBytes,
+      );
+      const data = await blobToBase64(outcome.blob);
+      await updateSnapshot(setSnapshot, () =>
+        api.saveCompressedBackgroundImage(pending.token, data),
+      );
+      setOversizedBackgroundImage(undefined);
+    })()
+      .catch((error: unknown) => {
+        console.error("[renderer] background image compression failed", error);
+        setCompressionError(backgroundImageErrorMessage(error) || t("appearance.compressFailed"));
+      })
+      .finally(() => {
+        setCompressingBackgroundImage(false);
+      });
+  };
+
+  const handleClearBackgroundImageFile = () => {
+    setBackgroundImageError(undefined);
+    void updateSnapshot(setSnapshot, () => api.clearBackgroundImageFile()).catch(
+      (error: unknown) => {
+        console.error("[renderer] clearBackgroundImageFile failed", error);
+      },
+    );
+  };
+
   const handleSetThemePresetId = (presetId: DesktopAppState["themePresetId"]) => {
     void updateSnapshot(setSnapshot, () => api.setThemePresetId(presetId)).catch(
       (error: unknown) => {
@@ -462,6 +550,12 @@ export function SecondarySurfaces({
           themeMode={snapshot.themeMode}
           themePresetId={snapshot.themePresetId}
           enableTransparency={snapshot.enableTransparency}
+          backgroundImage={snapshot.backgroundImage}
+          backgroundImageSourceStatus={backgroundImageSourceStatus}
+          backgroundImageError={backgroundImageError}
+          onSetBackgroundImage={handleSetBackgroundImage}
+          onPickBackgroundImageFile={handlePickBackgroundImageFile}
+          onClearBackgroundImageFile={handleClearBackgroundImageFile}
           onLoginProvider={handleLoginProvider}
           onSelectSection={onSelectSettingsSection}
           onLogoutProvider={handleLogoutProvider}
@@ -490,6 +584,25 @@ export function SecondarySurfaces({
           }}
         />
       )}
+      {oversizedBackgroundImage ? (
+        <BackgroundImageCompressionDialog
+          busy={compressingBackgroundImage}
+          error={compressionError}
+          image={oversizedBackgroundImage}
+          onCancel={handleCancelBackgroundImageCompression}
+          onConfirm={handleConfirmBackgroundImageCompression}
+        />
+      ) : null}
     </SecondarySurface>
   );
+}
+
+/**
+ * A rejected IPC handler arrives wrapped as
+ * "Error invoking remote method '…': Error: <message>"; only the message itself
+ * is useful next to the picker button.
+ */
+function backgroundImageErrorMessage(error: unknown): string {
+  const message = error instanceof Error ? error.message : String(error);
+  return message.replace(/^Error invoking remote method '[^']*': (?:Error: )?/, "").trim();
 }

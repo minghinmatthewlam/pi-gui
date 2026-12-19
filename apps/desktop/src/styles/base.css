@@ -279,3 +279,37 @@ select:focus-visible {
     scroll-behavior: auto !important;
   }
 }
+
+/*
+ * The background image layer carries one fixed surface for the whole window.
+ * It sits behind every shell surface (negative z-index inside `#root`), so the
+ * sidebar and the main column stay on top and their translucent fills let the
+ * image through. Front-layer mode flips it above every surface instead —
+ * including the menus that portal out of `#root` — which is why the z-index has
+ * to clear that whole scale. `pointer-events: none` keeps the UI usable.
+ */
+.background-image-layer {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+}
+
+.background-image-layer--front {
+  z-index: 900;
+}
+
+/* Front-layer mode leaves this class off on purpose: the image is already above
+ * the panels, so making them translucent would only wash them toward the raw
+ * window colour. */
+.has-background-image .sidebar {
+  background: color-mix(in srgb, var(--sidebar) 72%, transparent);
+}
+
+.has-background-image .main {
+  background: color-mix(in srgb, var(--main) 60%, transparent);
+}
+
+.has-background-image .secondary-surface {
+  background: color-mix(in srgb, var(--main) 60%, transparent);
+}

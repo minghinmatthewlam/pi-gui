@@ -13,6 +13,8 @@ import type { SessionSchemaInfo } from "@pi-gui/session-driver";
 export type { SessionSchemaInfo } from "@pi-gui/session-driver";
 export type SessionStatus = "idle" | "running" | "failed";
 export type { SessionRole, TimelineToolCall, TranscriptMessage } from "./timeline-types";
+import type { BackgroundImageSettings } from "./background-image";
+import { defaultBackgroundImageSettings } from "./background-image";
 import type { TranscriptMessage } from "./timeline-types";
 import type { ScheduledTaskRecord } from "./scheduled-tasks";
 export type {
@@ -514,6 +516,8 @@ export interface DesktopAppState {
   /** Folder groups the user collapsed in the sidebar, by workspace id. */
   readonly collapsedWorkspaceIds: readonly string[];
   readonly enableTransparency: boolean;
+  /** Shell background image: source selection plus its placement. */
+  readonly backgroundImage: BackgroundImageSettings;
   readonly startupDiagnostics: readonly StartupDiagnostic[];
   readonly revision: number;
   readonly lastError?: string;
@@ -572,6 +576,7 @@ export function createEmptyDesktopAppState(): DesktopAppState {
     threadGrouping: "time",
     collapsedWorkspaceIds: [],
     enableTransparency: false,
+    backgroundImage: defaultBackgroundImageSettings,
     startupDiagnostics: [],
     revision: 0,
   };

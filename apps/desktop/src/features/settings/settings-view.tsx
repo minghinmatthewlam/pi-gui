@@ -4,6 +4,10 @@ import type {
   RuntimeSnapshot,
 } from "@pi-gui/session-driver/runtime-types";
 import type {
+  BackgroundImageSettings,
+  BackgroundImageSourceStatus,
+} from "../../../contracts/background-image";
+import type {
   ModelSettingsScopeMode,
   NotificationPreferences,
   ThemePresetId,
@@ -41,6 +45,13 @@ interface SettingsViewProps {
   readonly themeMode: "system" | "light" | "dark";
   readonly themePresetId: ThemePresetId;
   readonly enableTransparency: boolean;
+  readonly backgroundImage: BackgroundImageSettings;
+  readonly backgroundImageSourceStatus: BackgroundImageSourceStatus;
+  /** Last failure from the native picker, e.g. an unsupported or oversized file. */
+  readonly backgroundImageError?: string;
+  readonly onSetBackgroundImage: (patch: Partial<BackgroundImageSettings>) => void;
+  readonly onPickBackgroundImageFile: () => void;
+  readonly onClearBackgroundImageFile: () => void;
   readonly onSetModelSettingsScopeMode: (mode: ModelSettingsScopeMode) => void;
   readonly onSetDefaultModel: (provider: string, modelId: string) => void;
   readonly onSetThinkingLevel: (
@@ -79,6 +90,12 @@ export function SettingsView({
   themeMode,
   themePresetId,
   enableTransparency,
+  backgroundImage,
+  backgroundImageSourceStatus,
+  backgroundImageError,
+  onSetBackgroundImage,
+  onPickBackgroundImageFile,
+  onClearBackgroundImageFile,
   onSetModelSettingsScopeMode,
   onSetDefaultModel,
   onSetThinkingLevel,
@@ -148,6 +165,12 @@ export function SettingsView({
               onSetThemeMode={onSetThemeMode}
               onSetThemePresetId={onSetThemePresetId}
               enableTransparency={enableTransparency}
+              backgroundImage={backgroundImage}
+              backgroundImageSourceStatus={backgroundImageSourceStatus}
+              backgroundImageError={backgroundImageError}
+              onSetBackgroundImage={onSetBackgroundImage}
+              onPickBackgroundImageFile={onPickBackgroundImageFile}
+              onClearBackgroundImageFile={onClearBackgroundImageFile}
               onSetEnableTransparency={onSetEnableTransparency}
             />
           ) : null}

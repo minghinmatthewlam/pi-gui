@@ -14,6 +14,9 @@ import type {
   SessionTreeSnapshot,
 } from "@pi-gui/session-driver/types";
 import type { ClipboardImageRead } from "./composer-attachments";
+import type { BackgroundImageSettings, BackgroundImageSourcePayload } from "./background-image";
+
+export type { BackgroundImageSettings, BackgroundImageSourcePayload } from "./background-image";
 import type { DesktopEditorList } from "./editors";
 import type { SessionRef } from "@pi-gui/session-driver/types";
 import type { SaveTaskWorkbenchTemplateInput, TaskWorkbenchTemplate } from "./workbench";
@@ -51,6 +54,34 @@ import type {
   CreateScheduledTaskInput,
   UpdateScheduledTaskInput,
 } from "./desktop-state";
+
+/**
+ * A picked background image that is larger than the copy limit, waiting for the
+ * renderer to decide whether to cache a compressed copy. The token is an opaque
+ * handle for the pending pick — the source path never leaves the main process.
+ */
+export interface OversizedBackgroundImage {
+  readonly token: string;
+  readonly name: string;
+  readonly mimeType: string;
+  readonly sizeBytes: number;
+  /** The limit the file exceeded, so the dialog can state it. */
+  readonly limitBytes: number;
+}
+
+/** Bytes of the pending pick, handed to the renderer to re-encode as WebP. */
+export interface PickedBackgroundImage {
+  readonly name: string;
+  readonly mimeType: string;
+  /** Whole file, base64-encoded: a Blob cannot cross the IPC boundary. */
+  readonly data: string;
+}
+
+export interface BackgroundImagePickResult {
+  readonly state: DesktopAppState;
+  /** Set when the file was too large to copy as-is instead of failing the pick. */
+  readonly oversized?: OversizedBackgroundImage;
+}
 
 export type DesktopNotificationPermissionStatus =
   "granted" | "denied" | "default" | "unsupported" | "unknown";
@@ -239,6 +270,12 @@ export const desktopIpc = {
   getResolvedTheme: "pi-gui:get-resolved-theme",
   setThemeMode: "pi-gui:set-theme-mode",
   setThemePresetId: "pi-gui:set-theme-preset-id",
+  setBackgroundImageSettings: "pi-gui:set-background-image-settings",
+  pickBackgroundImageFile: "pi-gui:pick-background-image-file",
+  readPickedBackgroundImage: "pi-gui:read-picked-background-image",
+  saveCompressedBackgroundImage: "pi-gui:save-compressed-background-image",
+  clearBackgroundImageFile: "pi-gui:clear-background-image-file",
+  readBackgroundImageSource: "pi-gui:read-background-image-source",
   themeChanged: "pi-gui:theme-changed",
   windowFocused: "pi-gui:window-focused",
   ping: "app:ping",
@@ -842,6 +879,12 @@ export interface PiDesktopApi {
   setIntegratedTerminalShell(shell: string): Promise<DesktopAppState>;
   setEnableTransparency(enabled: boolean): Promise<DesktopAppState>;
   setThemePresetId(presetId: ThemePresetId): Promise<DesktopAppState>;
+  setBackgroundImageSettings(patch: Partial<BackgroundImageSettings>): Promise<DesktopAppState>;
+  pickBackgroundImageFile(): Promise<BackgroundImagePickResult>;
+  readPickedBackgroundImage(token: string): Promise<PickedBackgroundImage | null>;
+  saveCompressedBackgroundImage(token: string, data: string): Promise<DesktopAppState>;
+  clearBackgroundImageFile(): Promise<DesktopAppState>;
+  readBackgroundImageSource(): Promise<BackgroundImageSourcePayload | null>;
   ensureTerminalPanel(
     workspaceId: string,
     terminalScopeId: string,

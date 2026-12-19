@@ -44,6 +44,7 @@ import { CommandPaletteSurface } from "../features/command-palette/command-palet
 import { deriveModelOnboardingState } from "../features/settings/model-onboarding";
 import type { SettingsSection } from "../features/settings/settings-view";
 import { SecondarySurfaces } from "./secondary-surfaces";
+import { BackgroundImageLayer, useShellBackgroundImage } from "./background-image-layer";
 import { NewThreadView } from "../features/threads/new-thread-view";
 import {
   buildThreadSidebarModel,
@@ -120,6 +121,7 @@ export default function App() {
   } | null>(null);
   const [scheduledEditor, setScheduledEditor] = useState<ScheduledEditorState | null>(null);
   const api = window.piApp;
+  const shellBackground = useShellBackgroundImage(api, snapshot);
 
   useEffect(() => {
     const piApi = window.piApp;
@@ -952,6 +954,7 @@ export default function App() {
   if (secondarySurfaceView) {
     return (
       <>
+        <BackgroundImageLayer settings={shellBackground.settings} source={shellBackground.url} />
         <SecondarySurfaces
           api={api}
           snapshot={snapshot}
@@ -966,6 +969,7 @@ export default function App() {
           onSelectSkillsWorkspace={setSkillsWorkspaceId}
           extensionsWorkspaceId={extensionsWorkspaceId}
           onSelectExtensionsWorkspace={setExtensionsWorkspaceId}
+          backgroundImageSourceStatus={shellBackground.status}
           onBack={() => setActiveView("threads")}
           onSelectView={setActiveView}
           onTrySkill={handleTrySkill}
@@ -979,6 +983,7 @@ export default function App() {
 
   return (
     <div className={shellClassName}>
+      <BackgroundImageLayer settings={shellBackground.settings} source={shellBackground.url} />
       {primarySidebarToggleVisible ? (
         <SidebarToggleButton
           collapsed={snapshot.sidebarCollapsed}

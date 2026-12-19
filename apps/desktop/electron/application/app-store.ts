@@ -92,7 +92,20 @@ import {
   type PersistedUiState,
   writePersistedUiState,
 } from "../persistence/app-store-persistence";
+import {
+  applyBackgroundImageSettingsPatch,
+  backgroundImageSettingsEqual,
+  toBackgroundImageSettingsPatch,
+  withoutBackgroundImageFile,
+  type BackgroundImageFileRef,
+  type BackgroundImageSettings,
+} from "../../contracts/background-image";
+import type { BackgroundImageSourcePayload } from "../../contracts/ipc";
 import { AttachmentStore } from "../persistence/attachment-store";
+import {
+  BackgroundImageFileStore,
+  type BackgroundImageInspection,
+} from "../platform/background-image-file";
 import {
   type PendingRuntimeCommandExecution,
   getLearnedCommandCompatibility,
@@ -261,6 +274,7 @@ export class DesktopAppStore {
   private readonly scheduledTasksFilePath: string;
   private scheduledTasksWritable = false;
   private readonly attachmentStore: AttachmentStore;
+  private readonly backgroundImageFileStore: BackgroundImageFileStore;
   private readonly sessionState = new SessionStateMap();
   private readonly taskWorkbenchTemplatesBySession = new Map<string, TaskWorkbenchTemplate>();
   private readonly runtimeByWorkspace = new Map<string, RuntimeSnapshot>();
@@ -322,6 +336,7 @@ export class DesktopAppStore {
     this.uiStateFilePath = join(options.userDataDir, "ui-state.json");
     this.scheduledTasksFilePath = join(options.userDataDir, "scheduled-tasks.json");
     this.attachmentStore = new AttachmentStore(options.userDataDir);
+    this.backgroundImageFileStore = new BackgroundImageFileStore(options.userDataDir);
     this.initialWorkspacePaths = options.initialWorkspacePaths;
     this.getWindow = options.getWindow ?? (() => null);
     this.shouldKeepSessionDialogs = options.shouldKeepSessionDialogs ?? (() => false);
@@ -1466,6 +1481,111 @@ export class DesktopAppStore {
     return this.emit();
   }
 
+  async setBackgroundImageSettings(
+    patch: Partial<BackgroundImageSettings>,
+  ): Promise<DesktopAppState> {
+    await this.initialize();
+    // The patch crosses IPC, so re-validate it: only fields this setting owns
+    // survive, every value is clamped, and `sourceKind` is reconciled with the
+    // sources that actually exist.
+    const next = applyBackgroundImageSettingsPatch(
+      this.state.backgroundImage,
+      toBackgroundImageSettingsPatch(patch),
+    );
+    if (backgroundImageSettingsEqual(next, this.state.backgroundImage)) {
+      return structuredClone(this.state);
+    }
+    this.state = {
+      ...this.state,
+      backgroundImage: next,
+      lastError: undefined,
+      revision: this.state.revision + 1,
+    };
+    await this.persistUiState();
+    return this.emit();
+  }
+
+  /**
+   * Copy a user-picked image into the profile and select it. The copy is what
+   * the renderer paints, so the background survives the original moving or
+   * being deleted; the previous copy is dropped once the new one is persisted.
+   */
+  async setBackgroundImageFileFromPath(sourcePath: string): Promise<DesktopAppState> {
+    await this.initialize();
+    const file: BackgroundImageFileRef = await this.backgroundImageFileStore.save(sourcePath);
+    return this.applyBackgroundImageFile(file);
+  }
+
+  /**
+   * Apply a copy the renderer produced — the compressed WebP for a pick that was
+   * too large to cache as-is. Same bookkeeping as the picked-file path.
+   */
+  async setBackgroundImageFileFromBytes(
+    name: string,
+    mimeType: string,
+    data: Buffer,
+  ): Promise<DesktopAppState> {
+    await this.initialize();
+    const file = await this.backgroundImageFileStore.saveBytes({ name, mimeType, data });
+    return this.applyBackgroundImageFile(file);
+  }
+
+  /**
+   * Validates a picked background image without copying it, so the picker can
+   * offer a compressed copy instead of failing on an oversized file.
+   */
+  async inspectBackgroundImageFile(sourcePath: string): Promise<BackgroundImageInspection> {
+    await this.initialize();
+    return this.backgroundImageFileStore.inspect(sourcePath);
+  }
+
+  /** Selects a stored copy and drops the previous one. */
+  private async applyBackgroundImageFile(file: BackgroundImageFileRef): Promise<DesktopAppState> {
+    const previous = this.state.backgroundImage.file;
+    this.state = {
+      ...this.state,
+      backgroundImage: applyBackgroundImageSettingsPatch(this.state.backgroundImage, {
+        enabled: true,
+        sourceKind: "file",
+        file,
+      }),
+      lastError: undefined,
+      revision: this.state.revision + 1,
+    };
+    await this.persistUiState();
+    if (previous && previous.storedName !== file.storedName) {
+      await this.backgroundImageFileStore.remove(previous.storedName).catch((error: unknown) => {
+        console.error("[app-store] background image copy cleanup failed", error);
+      });
+    }
+    return this.emit();
+  }
+
+  async clearBackgroundImageFile(): Promise<DesktopAppState> {
+    await this.initialize();
+    const file = this.state.backgroundImage.file;
+    if (!file) {
+      return structuredClone(this.state);
+    }
+    this.state = {
+      ...this.state,
+      backgroundImage: withoutBackgroundImageFile(this.state.backgroundImage),
+      lastError: undefined,
+      revision: this.state.revision + 1,
+    };
+    await this.persistUiState();
+    await this.backgroundImageFileStore.remove(file.storedName).catch((error: unknown) => {
+      console.error("[app-store] background image copy cleanup failed", error);
+    });
+    return this.emit();
+  }
+
+  async readBackgroundImageSource(): Promise<BackgroundImageSourcePayload | null> {
+    await this.initialize();
+    const file = this.state.backgroundImage.file;
+    return file ? this.backgroundImageFileStore.read(file) : null;
+  }
+
   async setThemeMode(themeMode: ThemeMode): Promise<DesktopAppState> {
     await this.initialize();
     if (!isThemeMode(themeMode)) {
@@ -2281,6 +2401,7 @@ export class DesktopAppStore {
       threadGrouping: persisted.threadGrouping ?? "time",
       collapsedWorkspaceIds: persisted.collapsedWorkspaceIds ?? [],
       enableTransparency: persisted.enableTransparency ?? this.state.enableTransparency,
+      backgroundImage: persisted.backgroundImage ?? this.state.backgroundImage,
       ...this.orchestrationChildrenState(persisted.orchestrationChildren ?? []),
     };
 
@@ -4144,6 +4265,7 @@ export class DesktopAppStore {
       collapsedWorkspaceIds:
         this.state.collapsedWorkspaceIds.length > 0 ? this.state.collapsedWorkspaceIds : undefined,
       enableTransparency: this.state.enableTransparency,
+      backgroundImage: this.state.backgroundImage,
       orchestrationChildren: orchestration.toPersistedOrchestrationChildren(
         this.state.orchestrationChildren,
       ),

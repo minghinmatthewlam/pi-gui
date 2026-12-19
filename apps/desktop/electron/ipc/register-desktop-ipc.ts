@@ -1,4 +1,6 @@
-import { ipcMain, shell, type BrowserWindow, type IpcMainInvokeEvent } from "electron";
+import { dialog, ipcMain, shell, type BrowserWindow, type IpcMainInvokeEvent } from "electron";
+import { randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import path from "node:path";
 import type { SessionRef } from "@pi-gui/session-driver";
 import type {
@@ -12,10 +14,15 @@ import {
 } from "../../contracts/composer-attachments";
 import {
   desktopIpc,
+  type BackgroundImagePickResult,
   type ChangedFilesResult,
   type CustomProviderProbeInput,
   type CustomProviderProbeResult,
 } from "../../contracts/ipc";
+import {
+  MAX_BACKGROUND_IMAGE_BYTES,
+  toBackgroundImageSettingsPatch,
+} from "../../contracts/background-image";
 import type { DesktopAppStore } from "../application/app-store";
 import type { NotificationPermissionService } from "../platform/notification-permission";
 import type { EditorService } from "../platform/editors/editor-service";
@@ -79,6 +86,12 @@ type StateOwner = Pick<
   | "setWorkspaceCollapsed"
   | "setThemeMode"
   | "setThemePresetId"
+  | "setBackgroundImageSettings"
+  | "inspectBackgroundImageFile"
+  | "setBackgroundImageFileFromPath"
+  | "setBackgroundImageFileFromBytes"
+  | "clearBackgroundImageFile"
+  | "readBackgroundImageSource"
 >;
 
 type WorkspaceOwner = Pick<
@@ -233,6 +246,20 @@ function senderWindow(windows: WindowOwner, event: IpcMainInvokeEvent): BrowserW
   return windows.windowForSender(event.sender);
 }
 
+/**
+ * The pick waiting for the renderer to accept a compressed copy. Only one pick
+ * can be outstanding at a time, and the source path deliberately never leaves
+ * this process: the renderer gets an opaque token instead.
+ */
+let pendingBackgroundImagePick:
+  | {
+      readonly token: string;
+      readonly path: string;
+      readonly name: string;
+      readonly mimeType: string;
+    }
+  | undefined;
+
 export function registerDesktopIpc({
   windows,
   owners,
@@ -312,6 +339,95 @@ export function registerDesktopIpc({
   ipcMain.handle(desktopIpc.setThemePresetId, (event, rawPresetId: unknown) => {
     const presetId = expectThemePresetId(rawPresetId);
     return run(event, () => owners.state.setThemePresetId(presetId));
+  });
+  ipcMain.handle(desktopIpc.setBackgroundImageSettings, (event, rawPatch: unknown) => {
+    // Re-validated here as well as in the store: this payload crosses a process
+    // boundary, and the shared normalizer is the single place that clamps it.
+    const patch = toBackgroundImageSettingsPatch(rawPatch);
+    return run(event, () => owners.state.setBackgroundImageSettings(patch));
+  });
+  ipcMain.handle(
+    desktopIpc.pickBackgroundImageFile,
+    async (event): Promise<BackgroundImagePickResult> => {
+      const window = senderWindow(windows, event);
+      const picked = await dialog.showOpenDialog(window, {
+        properties: ["openFile"],
+        title: "Choose a background image",
+        filters: [{ name: "Images", extensions: ["png", "jpg", "jpeg", "webp", "gif"] }],
+      });
+      const sourcePath = picked.filePaths[0];
+      if (picked.canceled || !sourcePath) {
+        return { state: await windows.stateForWindow(window) };
+      }
+
+      // A too-large pick is an offer to cache a compressed copy, not an error:
+      // the source stays here until the renderer answers with its WebP bytes.
+      const inspection = await owners.state.inspectBackgroundImageFile(sourcePath);
+      if (inspection.kind === "oversized") {
+        const token = randomUUID();
+        pendingBackgroundImagePick = {
+          token,
+          path: sourcePath,
+          name: inspection.name,
+          mimeType: inspection.mimeType,
+        };
+        return {
+          state: await windows.stateForWindow(window),
+          oversized: {
+            token,
+            name: inspection.name,
+            mimeType: inspection.mimeType,
+            sizeBytes: inspection.sizeBytes,
+            limitBytes: MAX_BACKGROUND_IMAGE_BYTES,
+          },
+        };
+      }
+
+      const state = await windows.runStateAction(window, async () =>
+        owners.state.setBackgroundImageFileFromPath(sourcePath),
+      );
+      return { state };
+    },
+  );
+  ipcMain.handle(desktopIpc.readPickedBackgroundImage, async (event, token: unknown) => {
+    windows.windowForSender(event.sender);
+    const pending = pendingBackgroundImagePick;
+    if (!pending || pending.token !== token) {
+      return null;
+    }
+    const data = await readFile(pending.path).catch(() => undefined);
+    if (!data) {
+      pendingBackgroundImagePick = undefined;
+      return null;
+    }
+    return { name: pending.name, mimeType: pending.mimeType, data: data.toString("base64") };
+  });
+  ipcMain.handle(
+    desktopIpc.saveCompressedBackgroundImage,
+    (event, token: unknown, data: unknown) => {
+      const pending = pendingBackgroundImagePick;
+      if (!pending || pending.token !== token) {
+        throw new Error("That image is no longer waiting to be compressed.");
+      }
+      const encoded = expectNonEmptyString(data, "backgroundImageData");
+      pendingBackgroundImagePick = undefined;
+      // The copy is WebP now, so the displayed name says so too.
+      const name = `${path.parse(pending.name).name}.webp`;
+      return run(event, () =>
+        owners.state.setBackgroundImageFileFromBytes(
+          name,
+          "image/webp",
+          Buffer.from(encoded, "base64"),
+        ),
+      );
+    },
+  );
+  ipcMain.handle(desktopIpc.clearBackgroundImageFile, (event) =>
+    run(event, () => owners.state.clearBackgroundImageFile()),
+  );
+  ipcMain.handle(desktopIpc.readBackgroundImageSource, (event) => {
+    windows.windowForSender(event.sender);
+    return owners.state.readBackgroundImageSource();
   });
   ipcMain.handle(desktopIpc.openExternal, (event, rawUrl: unknown) => {
     windows.windowForSender(event.sender);

@@ -2,6 +2,11 @@ import type { ThemeMode, ThemePresetId } from "../../../contracts/desktop-state"
 import { SettingsSelect, SettingsSwitch, type SettingsSegmentedOption } from "./settings-controls";
 import { SettingsGroup, SettingsRow } from "./settings-utils";
 import type { CSSProperties } from "react";
+import type {
+  BackgroundImageSettings,
+  BackgroundImageSourceStatus,
+} from "../../../contracts/background-image";
+import { BackgroundImageSection } from "./background-image-section";
 import { themePreset, themePresets, themeSwatches, themeTokensFor } from "../../../contracts/theme";
 import { LOCALES, useI18n, type LocalePreference, type MessageKey } from "../../i18n";
 import { useActiveTheme } from "../../ui/active-theme";
@@ -13,6 +18,12 @@ interface SettingsAppearanceSectionProps {
   readonly onSetThemePresetId: (presetId: ThemePresetId) => void;
   readonly enableTransparency: boolean;
   readonly onSetEnableTransparency: (enabled: boolean) => void;
+  readonly backgroundImage: BackgroundImageSettings;
+  readonly backgroundImageSourceStatus: BackgroundImageSourceStatus;
+  readonly backgroundImageError?: string;
+  readonly onSetBackgroundImage: (patch: Partial<BackgroundImageSettings>) => void;
+  readonly onPickBackgroundImageFile: () => void;
+  readonly onClearBackgroundImageFile: () => void;
 }
 
 /** Preset copy lives in the message catalogs, so the picker reads in the chosen language. */
@@ -34,6 +45,12 @@ export function SettingsAppearanceSection({
   onSetThemePresetId,
   enableTransparency,
   onSetEnableTransparency,
+  backgroundImage,
+  backgroundImageSourceStatus,
+  backgroundImageError,
+  onSetBackgroundImage,
+  onPickBackgroundImageFile,
+  onClearBackgroundImageFile,
 }: SettingsAppearanceSectionProps) {
   const { t, preference, setPreference } = useI18n();
   const { variant } = useActiveTheme();
@@ -124,6 +141,15 @@ export function SettingsAppearanceSection({
           />
         </SettingsRow>
       </SettingsGroup>
+
+      <BackgroundImageSection
+        backgroundImage={backgroundImage}
+        backgroundImageError={backgroundImageError}
+        backgroundImageSourceStatus={backgroundImageSourceStatus}
+        onClearBackgroundImageFile={onClearBackgroundImageFile}
+        onPickBackgroundImageFile={onPickBackgroundImageFile}
+        onSetBackgroundImage={onSetBackgroundImage}
+      />
     </>
   );
 }

@@ -1,3 +1,7 @@
+import {
+  normalizeBackgroundImageSettings,
+  type BackgroundImageSettings,
+} from "../../contracts/background-image";
 import type {
   AppView,
   ExtensionCommandCompatibilityRecord,
@@ -53,6 +57,7 @@ export interface PersistedUiState {
   readonly collapsedWorkspaceIds?: readonly string[];
   readonly allowMultiple?: boolean;
   readonly enableTransparency?: boolean;
+  readonly backgroundImage?: BackgroundImageSettings;
   readonly themeMode?: ThemeMode;
   readonly themePresetId?: ThemePresetId;
   readonly orchestrationChildren?: readonly OrchestrationChildThread[];
@@ -131,6 +136,7 @@ export function decodePersistedUiState(parsed: unknown): LegacyPersistedUiState 
       typeof candidate.allowMultiple === "boolean" ? candidate.allowMultiple : undefined,
     enableTransparency:
       typeof candidate.enableTransparency === "boolean" ? candidate.enableTransparency : undefined,
+    backgroundImage: toPersistedBackgroundImage(candidate.backgroundImage),
     themeMode: toThemeMode(candidate.themeMode),
     themePresetId: toThemePresetId(candidate.themePresetId),
     orchestrationChildren: toPersistedOrchestrationChildren(candidate.orchestrationChildren),
@@ -225,6 +231,7 @@ function validateUiState(value: unknown): Record<string, unknown> {
       "collapsedWorkspaceIds",
       "allowMultiple",
       "enableTransparency",
+      "backgroundImage",
       "themeMode",
       "themePresetId",
       "orchestrationChildren",
@@ -278,6 +285,28 @@ function validateUiState(value: unknown): Record<string, unknown> {
     optional(root, key, strings);
   for (const key of ["sidebarCollapsed", "allowMultiple", "enableTransparency"])
     optional(root, key, boolean);
+  if (root.backgroundImage !== undefined) {
+    const settings = objectRecord(root.backgroundImage) ?? fail("backgroundImage");
+    knownKeys(
+      settings,
+      [
+        "enabled",
+        "sourceKind",
+        "url",
+        "file",
+        "position",
+        "positionX",
+        "positionY",
+        "sizeMode",
+        "sizePercent",
+        "repeat",
+        "blendMode",
+        "opacity",
+        "frontLayer",
+      ],
+      "backgroundImage",
+    );
+  }
   optional(root, "activeView", (v) => toAppView(v) !== undefined);
   optional(root, "threadGrouping", isThreadGrouping);
   optional(root, "themeMode", isThemeMode);
@@ -876,6 +905,15 @@ function toPersistedCompatibilityRecord(
     capability: candidate.capability,
     updatedAt: candidate.updatedAt,
   };
+}
+
+/**
+ * A stored background image is re-validated instead of trusted: the ui-state file
+ * is editable by hand, and every field here is clamped or ignored by the shared
+ * normalizer.
+ */
+function toPersistedBackgroundImage(value: unknown): BackgroundImageSettings | undefined {
+  return objectRecord(value) ? normalizeBackgroundImageSettings(value) : undefined;
 }
 
 function toObjectArrayRecord(value: unknown): Record<string, readonly unknown[]> | undefined {

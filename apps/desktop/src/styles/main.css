@@ -3451,3 +3451,80 @@ mark.thread-find-active {
   border: 1px solid var(--border-default);
   color: var(--muted-soft);
 }
+
+/* ---- Background-image settings controls --------------------------------- */
+
+.settings-pill-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.settings-pill {
+  padding: 8px 12px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--line);
+  background: var(--surface-muted);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 560;
+}
+
+.settings-pill--active {
+  border-color: var(--accent-tint-border);
+  background: var(--accent-tint-bg);
+  color: var(--text-strong);
+}
+
+.settings-number-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.settings-number-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted-soft);
+  font-size: 13px;
+  font-weight: 560;
+}
+
+.settings-number-input {
+  width: 92px;
+}
+
+.settings-number-field__suffix {
+  color: var(--muted-soft);
+  font-size: 12px;
+}
+
+.settings-range-field {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.settings-range {
+  width: min(220px, 40vw);
+  accent-color: var(--accent);
+}
+
+.settings-range-field__value {
+  min-width: 42px;
+  color: var(--muted-soft);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.button--secondary {
+  border: 1px solid var(--line-strong);
+  background: var(--surface-muted);
+  color: var(--text-strong);
+}
+
+.button--secondary:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--text-strong) 8%, var(--surface-muted));
+}
