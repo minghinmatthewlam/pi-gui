@@ -57,66 +57,70 @@ function validateCiWorkflow(workflow) {
   );
 
   const linuxJob = workflow.jobs?.["desktop-package-linux"];
-  assert(linuxJob?.["runs-on"] === "ubuntu-latest", "Linux package CI must run on Ubuntu");
-  assert(
-    runText(stepNamed(linuxJob, "Verify Linux package configuration")).includes(
-      "verify:release-config",
-    ),
-    "Linux package CI must validate release configuration before packaging",
-  );
-  assert(
-    runText(stepNamed(linuxJob, "Package Linux AppImage and deb")).includes("run package:linux"),
-    "Linux package CI must build the configured AppImage and deb targets",
-  );
-  assert(
-    runText(stepNamed(linuxJob, "Verify Linux packages")).includes("verify-linux-release.sh") &&
-      runText(stepNamed(linuxJob, "Verify Linux packages")).includes("--install"),
-    "Linux package CI must run native archive and install lifecycle verification",
-  );
+  // Windows-only fork: the Linux package job is commented out in ci.yml, so its
+  // assertions are skipped while the job stays absent. Uncomment the job (and the
+  // ci-required needs entry) to bring them back.
+  if (linuxJob) {
+    assert(linuxJob?.["runs-on"] === "ubuntu-latest", "Linux package CI must run on Ubuntu");
+    assert(
+      runText(stepNamed(linuxJob, "Verify Linux package configuration")).includes(
+        "verify:release-config",
+      ),
+      "Linux package CI must validate release configuration before packaging",
+    );
+    assert(
+      runText(stepNamed(linuxJob, "Package Linux AppImage and deb")).includes("run package:linux"),
+      "Linux package CI must build the configured AppImage and deb targets",
+    );
+    assert(
+      runText(stepNamed(linuxJob, "Verify Linux packages")).includes("verify-linux-release.sh") &&
+        runText(stepNamed(linuxJob, "Verify Linux packages")).includes("--install"),
+      "Linux package CI must run native archive and install lifecycle verification",
+    );
 
-  const packageVerification = stepNamed(linuxJob, "Verify Linux packages");
-  const candidateStage = stepNamed(linuxJob, "Stage validated Linux candidate");
-  assert(
-    runText(candidateStage).includes("release-artifacts.mjs stage"),
-    "Linux package CI must validate actual outputs through the candidate manifest helper",
-  );
+    const packageVerification = stepNamed(linuxJob, "Verify Linux packages");
+    const candidateStage = stepNamed(linuxJob, "Stage validated Linux candidate");
+    assert(
+      runText(candidateStage).includes("release-artifacts.mjs stage"),
+      "Linux package CI must validate actual outputs through the candidate manifest helper",
+    );
 
-  const candidateUpload = stepNamed(linuxJob, "Upload immutable Linux CI candidate");
-  assert(
-    isAction(candidateUpload.uses, "actions/upload-artifact"),
-    "Linux CI candidate must use upload-artifact",
-  );
-  assert(
-    candidateUpload.with?.path === "apps/desktop/release-candidate/",
-    "Linux CI candidate upload must use only the staged file set",
-  );
-  assert(
-    candidateUpload.with?.["if-no-files-found"] === "error",
-    "Linux CI candidate upload must fail if staging produced no files",
-  );
+    const candidateUpload = stepNamed(linuxJob, "Upload immutable Linux CI candidate");
+    assert(
+      isAction(candidateUpload.uses, "actions/upload-artifact"),
+      "Linux CI candidate must use upload-artifact",
+    );
+    assert(
+      candidateUpload.with?.path === "apps/desktop/release-candidate/",
+      "Linux CI candidate upload must use only the staged file set",
+    );
+    assert(
+      candidateUpload.with?.["if-no-files-found"] === "error",
+      "Linux CI candidate upload must fail if staging produced no files",
+    );
+    const proofUpload = stepNamed(linuxJob, "Upload Linux package proof");
+    assert(
+      isAction(proofUpload.uses, "actions/upload-artifact") &&
+        proofUpload.with?.path === "apps/desktop/release-proof/linux/",
+      "Linux CI must retain native package proof logs separately",
+    );
+    assert(
+      Number(candidateUpload.with?.["retention-days"]) >= 14 &&
+        Number(proofUpload.with?.["retention-days"]) >= 14,
+      "Linux CI package proof must be retained for at least 14 days",
+    );
+    assert(
+      linuxJob.steps.indexOf(packageVerification) < linuxJob.steps.indexOf(candidateStage) &&
+        linuxJob.steps.indexOf(candidateStage) < linuxJob.steps.indexOf(candidateUpload),
+      "Linux CI must complete native validation before staging and uploading a candidate",
+    );
+  }
 
   const windowsJob = workflow.jobs?.["desktop-package-windows"];
   assert(windowsJob?.["runs-on"] === "windows-latest", "Windows package CI must run on Windows");
   assert(
     runText(stepNamed(windowsJob, "Package Windows directory")).includes("run package:win:dir"),
     "Windows package CI must use the retrying Windows packager",
-  );
-
-  const proofUpload = stepNamed(linuxJob, "Upload Linux package proof");
-  assert(
-    isAction(proofUpload.uses, "actions/upload-artifact") &&
-      proofUpload.with?.path === "apps/desktop/release-proof/linux/",
-    "Linux CI must retain native package proof logs separately",
-  );
-  assert(
-    Number(candidateUpload.with?.["retention-days"]) >= 14 &&
-      Number(proofUpload.with?.["retention-days"]) >= 14,
-    "Linux CI package proof must be retained for at least 14 days",
-  );
-  assert(
-    linuxJob.steps.indexOf(packageVerification) < linuxJob.steps.indexOf(candidateStage) &&
-      linuxJob.steps.indexOf(candidateStage) < linuxJob.steps.indexOf(candidateUpload),
-    "Linux CI must complete native validation before staging and uploading a candidate",
   );
 }
 
@@ -256,6 +260,7 @@ function validateWorkflow(workflow, finalizerSource, linuxVerifierSource, window
     "Release preflight must require the exact tag across product package versions",
   );
   for (const jobName of ["build-macos", "build-linux", "build-windows"]) {
+    if (!jobs[jobName]) continue; // Windows-only fork: disabled platform.
     assert(
       jobs[jobName]?.needs === "release-preflight",
       `${jobName} must wait for release version preflight`,
@@ -274,89 +279,97 @@ function validateWorkflow(workflow, finalizerSource, linuxVerifierSource, window
   );
   assert(workflow.permissions?.contents === "read", "Release workflow must default to read access");
 
-  validateBuildJob(jobs["build-macos"], "macOS");
-  validateBuildJob(jobs["build-linux"], "Linux");
+  // Windows-only fork: the macOS/Linux build jobs are commented out in release.yml,
+  // so their checks only run when those jobs are enabled again.
+  if (jobs["build-macos"]) validateBuildJob(jobs["build-macos"], "macOS");
+  if (jobs["build-linux"]) validateBuildJob(jobs["build-linux"], "Linux");
   validateBuildJob(jobs["build-windows"], "Windows");
 
-  const macFinalize = stepNamed(jobs["build-macos"], "Notarize and verify final macOS artifacts");
-  const macRefresh = stepNamed(jobs["build-macos"], "Refresh update metadata from final DMG");
-  const macStage = stepNamed(jobs["build-macos"], "Stage validated macOS artifacts");
-  assert(
-    runText(macFinalize).includes("finalize-macos-release.sh"),
-    "macOS build must run final DMG notarization and trust validation",
-  );
-  assert(macFinalize["continue-on-error"] !== true, "Final macOS validation must be fatal");
-  for (const command of [
-    "set -euo pipefail",
-    "notarytool submit",
-    "stapler staple",
-    "stapler validate",
-    "spctl --assess --type open",
-  ]) {
-    assert(finalizerSource.includes(command), `macOS finalizer must contain: ${command}`);
+  if (jobs["build-macos"]) {
+    const macFinalize = stepNamed(jobs["build-macos"], "Notarize and verify final macOS artifacts");
+    const macRefresh = stepNamed(jobs["build-macos"], "Refresh update metadata from final DMG");
+    const macStage = stepNamed(jobs["build-macos"], "Stage validated macOS artifacts");
+    assert(
+      runText(macFinalize).includes("finalize-macos-release.sh"),
+      "macOS build must run final DMG notarization and trust validation",
+    );
+    assert(macFinalize["continue-on-error"] !== true, "Final macOS validation must be fatal");
+    for (const command of [
+      "set -euo pipefail",
+      "notarytool submit",
+      "stapler staple",
+      "stapler validate",
+      "spctl --assess --type open",
+    ]) {
+      assert(finalizerSource.includes(command), `macOS finalizer must contain: ${command}`);
+    }
+    assert(
+      runText(macRefresh).includes("refresh-macos-update-metadata.mjs"),
+      "macOS build must regenerate update metadata from the stapled DMG",
+    );
+    assert(
+      jobs["build-macos"].steps.indexOf(macFinalize) <
+        jobs["build-macos"].steps.indexOf(macRefresh) &&
+        jobs["build-macos"].steps.indexOf(macRefresh) < jobs["build-macos"].steps.indexOf(macStage),
+      "macOS metadata refresh must run after stapling and before artifact staging",
+    );
   }
-  assert(
-    runText(macRefresh).includes("refresh-macos-update-metadata.mjs"),
-    "macOS build must regenerate update metadata from the stapled DMG",
-  );
-  assert(
-    jobs["build-macos"].steps.indexOf(macFinalize) <
-      jobs["build-macos"].steps.indexOf(macRefresh) &&
-      jobs["build-macos"].steps.indexOf(macRefresh) < jobs["build-macos"].steps.indexOf(macStage),
-    "macOS metadata refresh must run after stapling and before artifact staging",
-  );
 
-  const linuxJob = jobs["build-linux"];
-  const linuxPackage = stepNamed(linuxJob, "Package Linux AppImage and deb");
-  assert(
-    runText(linuxPackage).includes("run-electron-builder.mjs") &&
-      runText(linuxPackage).includes("--linux") &&
-      !runText(linuxPackage).includes("--linux AppImage") &&
-      !runText(linuxPackage).includes("--x64"),
-    "Linux release packaging must use the validated target and architecture configuration",
-  );
-  const linuxBuildVerification = stepNamed(linuxJob, "Verify Linux packages");
-  assert(
-    runText(linuxBuildVerification).includes("verify-linux-release.sh") &&
-      runText(linuxBuildVerification).includes("--install"),
-    "Linux build must natively validate both packages and the install lifecycle",
-  );
-  const linuxStage = stepNamed(linuxJob, "Stage validated Linux artifacts");
-  assert(
-    linuxJob.steps.indexOf(linuxBuildVerification) < linuxJob.steps.indexOf(linuxStage),
-    "Linux release validation must complete before candidate staging",
-  );
-  const linuxProofUpload = stepNamed(linuxJob, "Upload Linux package proof");
-  assert(
-    isAction(linuxProofUpload.uses, "actions/upload-artifact") &&
-      linuxProofUpload.with?.path === "apps/desktop/release-proof/linux-build/" &&
-      Number(linuxProofUpload.with?.["retention-days"]) >= 14,
-    "Linux release build must retain native package proof for at least 14 days",
-  );
-  assert(
-    !String(linuxProofUpload.with?.name).startsWith("release-"),
-    "Linux proof artifacts must not match the immutable release candidate download pattern",
-  );
-  for (const marker of [
-    "--appimage-extract",
-    '"$extracted/AppRun"',
-    '"$extracted/pi-gui"',
-    "resources/app.asar",
-    "dpkg-deb --info",
-    "dpkg-deb --contents",
-    "dpkg-deb --control",
-    "dpkg-deb --raw-extract",
-    "ELECTRON_RUN_AS_NODE=1",
-    "native-node-pty-runtime.txt",
-    "chrome-sandbox-owner-mode.txt",
-    "xvfb-run",
-    "apt-get install -y",
-    "apt-get purge -y",
-    "desktop-file-utils",
-    "xauth",
-    "xvfb",
-  ]) {
-    assert(linuxVerifierSource.includes(marker), `Linux package verifier must contain: ${marker}`);
+  if (jobs["build-linux"]) {
+    const linuxPackage = stepNamed(linuxJob, "Package Linux AppImage and deb");
+    assert(
+      runText(linuxPackage).includes("run-electron-builder.mjs") &&
+        runText(linuxPackage).includes("--linux") &&
+        !runText(linuxPackage).includes("--linux AppImage") &&
+        !runText(linuxPackage).includes("--x64"),
+      "Linux release packaging must use the validated target and architecture configuration",
+    );
+    const linuxBuildVerification = stepNamed(linuxJob, "Verify Linux packages");
+    assert(
+      runText(linuxBuildVerification).includes("verify-linux-release.sh") &&
+        runText(linuxBuildVerification).includes("--install"),
+      "Linux build must natively validate both packages and the install lifecycle",
+    );
+    const linuxStage = stepNamed(linuxJob, "Stage validated Linux artifacts");
+    assert(
+      linuxJob.steps.indexOf(linuxBuildVerification) < linuxJob.steps.indexOf(linuxStage),
+      "Linux release validation must complete before candidate staging",
+    );
+    const linuxProofUpload = stepNamed(linuxJob, "Upload Linux package proof");
+    assert(
+      isAction(linuxProofUpload.uses, "actions/upload-artifact") &&
+        linuxProofUpload.with?.path === "apps/desktop/release-proof/linux-build/" &&
+        Number(linuxProofUpload.with?.["retention-days"]) >= 14,
+      "Linux release build must retain native package proof for at least 14 days",
+    );
+    assert(
+      !String(linuxProofUpload.with?.name).startsWith("release-"),
+      "Linux proof artifacts must not match the immutable release candidate download pattern",
+    );
+    for (const marker of [
+      "--appimage-extract",
+      '"$extracted/AppRun"',
+      '"$extracted/pi-gui"',
+      "resources/app.asar",
+      "dpkg-deb --info",
+      "dpkg-deb --contents",
+      "dpkg-deb --control",
+      "dpkg-deb --raw-extract",
+      "ELECTRON_RUN_AS_NODE=1",
+      "native-node-pty-runtime.txt",
+      "chrome-sandbox-owner-mode.txt",
+      "xvfb-run",
+      "apt-get install -y",
+      "apt-get purge -y",
+      "desktop-file-utils",
+      "xauth",
+      "xvfb",
+    ]) {
+      assert(
+        linuxVerifierSource.includes(marker),
+        `Linux package verifier must contain: ${marker}`,
+      );
+    }
   }
 
   const windowsJob = jobs["build-windows"];
@@ -396,9 +409,12 @@ function validateWorkflow(workflow, finalizerSource, linuxVerifierSource, window
   }
 
   const stageDraft = jobs["stage-draft"];
+  // Windows-only fork: staging waits for whichever platform builds are enabled.
+  const enabledBuildJobs = ["build-macos", "build-linux", "build-windows"].filter(
+    (name) => jobs[name] !== undefined,
+  );
   assert(
-    JSON.stringify(stageDraft.needs) ===
-      JSON.stringify(["build-macos", "build-linux", "build-windows"]),
+    JSON.stringify(stageDraft.needs) === JSON.stringify(enabledBuildJobs),
     "Draft staging must wait for every platform candidate",
   );
   assert(
@@ -435,8 +451,14 @@ function validateWorkflow(workflow, finalizerSource, linuxVerifierSource, window
     ["verify-draft-linux", "Verify draft Linux packages"],
     ["verify-draft-windows", "Verify draft Windows packages"],
   ];
+  const enabledPlatformList = enabledBuildJobs
+    .map((name) => name.replace("build-", ""))
+    .map((name) => (name === "macos" ? "macos" : name))
+    .join(",");
+  const platformArgument = enabledBuildJobs.length === 3 ? "all" : enabledPlatformList;
   for (const [jobName, trustStep] of draftVerifiers) {
     const job = jobs[jobName];
+    if (!job) continue; // Windows-only fork: disabled platform.
     assert(job?.needs === "stage-draft", `${jobName} must wait for draft staging`);
     assert(
       job.permissions?.contents === "write",
@@ -447,31 +469,39 @@ function validateWorkflow(workflow, finalizerSource, linuxVerifierSource, window
       `${jobName} must download the draft release`,
     );
     assert(
-      runText(stepNamed(job, "Verify draft manifests and bytes")).includes("--platform all"),
+      runText(stepNamed(job, "Verify draft manifests and bytes")).includes(
+        `--platform ${platformArgument}`,
+      ),
       `${jobName} must verify the complete draft byte set`,
     );
     stepNamed(job, trustStep);
   }
-  assert(
-    runText(stepNamed(jobs["verify-draft-linux"], "Verify draft Linux packages")).includes(
-      "verify-linux-release.sh",
-    ) &&
+  if (jobs["verify-draft-linux"]) {
+    assert(
       runText(stepNamed(jobs["verify-draft-linux"], "Verify draft Linux packages")).includes(
-        "--install",
+        "verify-linux-release.sh",
+      ) &&
+        runText(stepNamed(jobs["verify-draft-linux"], "Verify draft Linux packages")).includes(
+          "--install",
+        ),
+      "Downloaded draft Linux packages must be installed and validated",
+    );
+  }
+  if (jobs["verify-draft-windows"]) {
+    assert(
+      runText(stepNamed(jobs["verify-draft-windows"], "Verify draft Windows packages")).includes(
+        "-SmokePackages",
       ),
-    "Downloaded draft Linux packages must be installed and validated",
-  );
-  assert(
-    runText(stepNamed(jobs["verify-draft-windows"], "Verify draft Windows packages")).includes(
-      "-SmokePackages",
-    ),
-    "Downloaded draft Windows packages must be installed and extracted",
-  );
+      "Downloaded draft Windows packages must be installed and extracted",
+    );
+  }
 
   const publish = jobs.publish;
+  const enabledDraftVerifiers = draftVerifiers
+    .map(([jobName]) => jobName)
+    .filter((jobName) => jobs[jobName] !== undefined);
   assert(
-    JSON.stringify(publish.needs) ===
-      JSON.stringify(["verify-draft-macos", "verify-draft-linux", "verify-draft-windows"]),
+    JSON.stringify(publish.needs) === JSON.stringify(enabledDraftVerifiers),
     "Final publication must wait for all native draft trust checks",
   );
   assert(
@@ -504,7 +534,7 @@ function validateWorkflow(workflow, finalizerSource, linuxVerifierSource, window
     "Final publication must fail closed unless the validated draft still exists",
   );
   assert(
-    runText(publishSteps[revalidateIndex]).includes("--platform all"),
+    runText(publishSteps[revalidateIndex]).includes(`--platform ${platformArgument}`),
     "Final publication must revalidate unchanged draft bytes",
   );
   assert(
@@ -512,7 +542,7 @@ function validateWorkflow(workflow, finalizerSource, linuxVerifierSource, window
     "Only the final gated job may publish the validated draft",
   );
   assert(
-    runText(publishSteps[publishedVerifyIndex]).includes("--platform all"),
+    runText(publishSteps[publishedVerifyIndex]).includes(`--platform ${platformArgument}`),
     "Published release bytes must be redownloaded and verified",
   );
 
@@ -529,7 +559,7 @@ function validateWorkflow(workflow, finalizerSource, linuxVerifierSource, window
     .map(([jobName]) => jobName);
   assert(
     JSON.stringify(writeJobs) ===
-      JSON.stringify(["stage-draft", ...draftVerifiers.map(([jobName]) => jobName), "publish"]),
+      JSON.stringify(["stage-draft", ...enabledDraftVerifiers, "publish"]),
     "Only draft staging, draft verification, and final publication may have release write permission",
   );
 
@@ -540,42 +570,51 @@ function validateWorkflow(workflow, finalizerSource, linuxVerifierSource, window
   ];
   for (const [jobName, trustStep] of publishedVerifiers) {
     const job = jobs[jobName];
+    if (!job) continue; // Windows-only fork: disabled platform.
     assert(job?.needs === "publish", `${jobName} must wait for publication`);
     assert(
       runText(stepNamed(job, "Download published release")).includes("gh release download"),
       `${jobName} must redownload the published release`,
     );
     assert(
-      runText(stepNamed(job, "Verify published manifests and bytes")).includes("--platform all"),
+      runText(stepNamed(job, "Verify published manifests and bytes")).includes(
+        `--platform ${platformArgument}`,
+      ),
       `${jobName} must verify the complete published byte set`,
     );
     stepNamed(job, trustStep);
   }
-  assert(
-    runText(stepNamed(jobs["verify-published-linux"], "Verify published Linux packages")).includes(
-      "verify-linux-release.sh",
-    ) &&
+  if (jobs["verify-published-linux"]) {
+    assert(
       runText(
         stepNamed(jobs["verify-published-linux"], "Verify published Linux packages"),
-      ).includes("--install"),
-    "Published Linux packages must be installed and validated",
-  );
-  assert(
-    runText(
-      stepNamed(jobs["verify-published-windows"], "Verify published Windows packages"),
-    ).includes("-SmokePackages"),
-    "Published Windows packages must be installed and extracted",
-  );
+      ).includes("verify-linux-release.sh") &&
+        runText(
+          stepNamed(jobs["verify-published-linux"], "Verify published Linux packages"),
+        ).includes("--install"),
+      "Published Linux packages must be installed and validated",
+    );
+  }
+  if (jobs["verify-published-windows"]) {
+    assert(
+      runText(
+        stepNamed(jobs["verify-published-windows"], "Verify published Windows packages"),
+      ).includes("-SmokePackages"),
+      "Published Windows packages must be installed and extracted",
+    );
+  }
 
-  assert(
-    JSON.stringify(jobs["sync-homebrew"]?.needs) ===
-      JSON.stringify([
-        "verify-published-macos",
-        "verify-published-linux",
-        "verify-published-windows",
-      ]),
-    "Homebrew sync must wait for every post-publication native verification",
-  );
+  if (jobs["sync-homebrew"]) {
+    assert(
+      JSON.stringify(jobs["sync-homebrew"]?.needs) ===
+        JSON.stringify([
+          "verify-published-macos",
+          "verify-published-linux",
+          "verify-published-windows",
+        ]),
+      "Homebrew sync must wait for every post-publication native verification",
+    );
+  }
 }
 
 const [

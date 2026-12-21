@@ -249,7 +249,13 @@ test("copies a fenced code block from its copy button", async () => {
     await copyButtons.click();
     await expect(copyButtons).toContainText("Copied");
     await expect
-      .poll(() => window.evaluate(() => navigator.clipboard.readText()))
+      // Windows clipboard normalizes line endings to CRLF, so compare after
+      // folding them back.
+      .poll(() =>
+        window.evaluate(() =>
+          navigator.clipboard.readText().then((text) => text.replace(/\r\n/g, "\n")),
+        ),
+      )
       .toBe(codeSnippet);
   } finally {
     await secondRun.close();
