@@ -16,6 +16,81 @@
   background: var(--window);
 }
 
+/*
+ * Prompt rail: the shell's third column (right of the main column), so it lines
+ * up with the left sidebar instead of scrolling with the transcript. `:has` keeps
+ * the column tied to whether the rail actually rendered.
+ */
+.shell:has(.prompt-rail) {
+  grid-template-columns: auto minmax(0, 1fr) var(--prompt-rail-width, 220px);
+}
+
+/* With the sidebar folded away the rail keeps its column, the left one drops. */
+.shell--sidebar-collapsed:has(.prompt-rail) {
+  grid-template-columns: minmax(0, 1fr) var(--prompt-rail-width, 220px);
+}
+
+.prompt-rail {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+  border-left: 1px solid var(--border-default);
+  background: var(--main);
+}
+
+.prompt-rail__title {
+  padding: 12px 14px 6px;
+  color: var(--muted-soft);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: var(--tracking-wide);
+  text-transform: uppercase;
+}
+
+.prompt-rail__list {
+  display: grid;
+  gap: 2px;
+  min-height: 0;
+  margin: 0;
+  padding: 0 8px 12px;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.prompt-rail__item {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.prompt-rail__item:hover {
+  background: var(--overlay-hover);
+}
+
+.prompt-rail__index {
+  color: var(--muted-soft);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.prompt-rail__text {
+  overflow: hidden;
+  color: var(--muted-strong);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .shell--loading {
   grid-template-columns: 1fr;
   place-items: center;

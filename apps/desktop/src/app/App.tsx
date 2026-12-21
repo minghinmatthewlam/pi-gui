@@ -45,6 +45,7 @@ import { deriveModelOnboardingState } from "../features/settings/model-onboardin
 import type { SettingsSection } from "../features/settings/settings-view";
 import { SecondarySurfaces } from "./secondary-surfaces";
 import { BackgroundImageLayer, useShellBackgroundImage } from "./background-image-layer";
+import { PromptRail } from "../features/conversation/prompt-rail";
 import { NewThreadView } from "../features/threads/new-thread-view";
 import {
   buildThreadSidebarModel,
@@ -1423,6 +1424,10 @@ export default function App() {
           </Workbench>
         ) : null}
       </main>
+      <PromptRail
+        transcript={activeTranscript}
+        onSelect={(messageId) => viewport.scrollToRowId(messageId)}
+      />
       <SidebarDrawerBackdrop drawer={sidebarDrawer} />
       {scheduledEditor ? (
         <ScheduledTaskEditor

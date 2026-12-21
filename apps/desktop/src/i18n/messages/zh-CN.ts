@@ -352,4 +352,7 @@ export const zhCN: Partial<Messages> = {
   "appearance.compressStale": "该图片已不再等待压缩，请重新选择。",
   "appearance.webLinkInvalid": "请输入完整的 http:// 或 https:// 链接。",
   "appearance.removeImage": "移除",
+  "timeline.prompts": "提示词",
+  "timeline.promptsInThread": "本线程的提示词",
+  "timeline.promptFallback": "提示词",
 };

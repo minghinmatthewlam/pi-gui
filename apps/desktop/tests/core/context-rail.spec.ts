@@ -12,7 +12,7 @@ import { appendMessagesToSessionFile, sessionFilePathFromCatalog } from "../help
 
 const TURN_COUNT = 6;
 
-test("turn timing markers render without a prompt rail", async () => {
+test("turn timing markers render beside the prompt rail", async () => {
   test.setTimeout(120_000);
   const userDataDir = await makeUserDataDir();
   const workspacePath = await makeWorkspace("context-rail-workspace");
@@ -69,8 +69,20 @@ test("turn timing markers render without a prompt rail", async () => {
         timeout: 10_000,
       },
     );
+    // The prompt rail lists every user turn and is a shell column, not part of
+    // the scrolling transcript.
+    await expect(window.getByTestId("timeline-context-rail")).toHaveCount(1);
+    const railItems = window.getByTestId("timeline-context-rail-item");
+    await expect(railItems).toHaveCount(TURN_COUNT);
+    await expect(railItems.first()).toContainText("PROMPT 0");
+
+    // Clicking a turn scrolls the transcript to it (the row may be unrendered).
+    await railItems.nth(TURN_COUNT - 1).click();
+    await expect(railItems.nth(TURN_COUNT - 1)).toBeVisible();
+
+    // The topbar toggle hides the rail again.
+    await window.getByTestId("prompt-rail-toggle").click();
     await expect(window.getByTestId("timeline-context-rail")).toHaveCount(0);
-    await expect(window.getByRole("button", { name: /prompt navigation/i })).toHaveCount(0);
   } finally {
     await run.close();
   }

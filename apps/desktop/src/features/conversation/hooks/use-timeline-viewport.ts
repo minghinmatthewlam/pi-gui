@@ -424,6 +424,26 @@ export function useTimelineViewport({
     },
     [paneRef, schedule],
   );
+  /**
+   * Scroll so the row carrying `id` sits about a third of the way down the pane.
+   * Resolved from the measured layout, so it also works while the row itself is
+   * outside the rendered window (the prompt rail navigates unrendered turns).
+   */
+  const scrollToRowId = useCallback(
+    (id: string) => {
+      const pane = paneRef.current;
+      const row = model.current.layout.find((entry) => entry.item.id === id);
+      if (!pane || !row) return;
+      const maximum = Math.max(0, pane.scrollHeight - pane.clientHeight);
+      const top = Math.max(0, Math.min(row.top - pane.clientHeight / 3, maximum));
+      const anchor = anchorAt(model.current.layout, top);
+      if (anchor) model.current.state = { kind: "reading", anchor };
+      model.current.pendingNavigation = true;
+      model.current.userIntent = 0;
+      schedule();
+    },
+    [paneRef, schedule],
+  );
   return {
     totalHeight,
     visibleRows: placements,
@@ -434,6 +454,7 @@ export function useTimelineViewport({
     savePosition,
     jumpToLatest,
     navigateToElement,
+    scrollToRowId,
     setSearchMode,
   };
 }
