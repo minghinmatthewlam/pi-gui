@@ -32,6 +32,45 @@ validates the loaded extension source and browser assets before activating the
 backend. Discovery replays the same declaration, and session shutdown unregisters
 it. The helper does not invoke the backend factory.
 
+## Thread context-menu commands
+
+An ordinary Pi extension can contribute an item without a browser view:
+
+```ts
+import { registerThreadMenuItem } from "@pi-gui/extension-ui";
+
+export default function extension(pi) {
+  pi.registerCommand("name-ai", {
+    description: "Name this thread",
+    handler: async (_args, ctx) => {
+      // Generate a name from ctx.sessionManager.getBranch(), for example.
+      pi.setSessionName("A thread name");
+    },
+  });
+  registerThreadMenuItem(pi, {
+    id: "name-thread",
+    title: "Auto-rename thread",
+    command: "name-ai", // the existing extension command, without a leading slash
+  });
+}
+```
+
+Desktop discovers registrations for the right-clicked thread and executes the command
+in that thread's Pi session, without selecting it or sending a user message. The
+thread may be loaded when its menu opens, so ordinary Pi `session_start` handlers run.
+Commands receive Pi's normal command context and can use `pi.setSessionName()`;
+pi-gui reflects the resulting session-name change. Registrations are session-scoped,
+replayed during desktop discovery, removed on disposal or session shutdown, and
+ignored in terminal Pi. The returned `available` and `dispose()` behave like view
+registration. IDs and commands must be 1–64 letters, digits, dots, underscores or
+hyphens; IDs start with a lowercase letter. Titles are limited to 120 characters.
+Commands must be registered Pi extension commands, not arbitrary prompts or shell
+commands. The item appears only while its declaration is registered. An existing
+extension must add the registration itself or supply a companion extension; installing
+this hook alone does not add a menu item to third-party extensions.
+
+## Desktop views
+
 The browser entry exports `mount(root, host)`, returning a cleanup function or a
 promise of one. `DesktopViewContext` is exported from
 `@pi-gui/extension-ui/browser`. Its `services` is a Chord `RemoteServiceSource`, so

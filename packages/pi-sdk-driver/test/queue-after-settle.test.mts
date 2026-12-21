@@ -180,6 +180,27 @@ async function setUp(t: TestContext, extensionFactories: ExtensionFactory[] = []
   };
 }
 
+await test("extension session renames update the driver snapshot", async (t) => {
+  const app = await setUp(t, [
+    (pi) => {
+      pi.on("message_end", (event) => {
+        if (event.message.role === "user") pi.setSessionName("Renamed by extension");
+      });
+    },
+  ]);
+
+  await app.driver.sendUserMessage(app.ref, { text: "Ask the extension to name this thread" });
+  await app.waitForRuns(1);
+
+  assert.equal(app.lastSnapshot()?.title, "Renamed by extension");
+  assert.ok(
+    app.events.some(
+      (event) => event.type === "sessionUpdated" && event.snapshot.title === "Renamed by extension",
+    ),
+    "the extension rename must be published as a session update",
+  );
+});
+
 await test("a message queued after pi settled, before the app heard, starts the next turn", async (t) => {
   const app = await setUp(t);
   app.holdCompletion();

@@ -35,6 +35,7 @@ import {
   DESKTOP_EXTENSION_SCHEME,
 } from "./extensions/extension-view-owner";
 import { performExtensionViewHostAction } from "./extensions/extension-view-actions";
+import { ThreadMenuOwner } from "./extensions/thread-menu-owner";
 import { extensionFrameDocument } from "./extensions/extension-frame-document";
 import { ReviewOwner } from "./workbench/review-owner";
 import { registerDesktopIpc } from "./ipc/register-desktop-ipc";
@@ -1009,6 +1010,7 @@ app
         console.error("[extension-view]", target.sessionId, source, message),
     });
     extensionViewOwner = extensionViews;
+    const threadMenus = new ThreadMenuOwner();
     protocol.handle(DESKTOP_EXTENSION_SCHEME, (request) =>
       extensionViews.assetResponse(request.url),
     );
@@ -1020,9 +1022,14 @@ app
       // including one waiting behind another run's capture in the same checkout.
       turnCaptureTimeoutMs: TURN_CAPTURE_BACKSTOP_MS,
       desktopExtensions: {
-        onChanged: (runtime) => extensionViews.replaceRuntime(runtime),
-        onInvalidated: ({ target, generation }) =>
-          extensionViews.invalidateRuntime(target, generation),
+        onChanged: (runtime) => {
+          threadMenus.replaceRuntime(runtime);
+          return extensionViews.replaceRuntime(runtime);
+        },
+        onInvalidated: ({ target, generation }) => {
+          threadMenus.invalidateRuntime(target, generation);
+          return extensionViews.invalidateRuntime(target, generation);
+        },
       },
       openUrl: openMcpSignInUrl,
       builtinExtensions: [
@@ -1156,6 +1163,7 @@ app
         state: store,
         workbench: store,
         extensionViews,
+        threadMenus,
         review: new ReviewOwner({
           checkpoints,
           userDataDir: app.getPath("userData"),

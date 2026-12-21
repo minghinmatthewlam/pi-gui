@@ -6,18 +6,19 @@ import {
   CheckIcon,
   ClockIcon,
   CopyIcon,
+  ExtensionIcon,
   PencilIcon,
   PinIcon,
   RestoreIcon,
 } from "../../ui/icons";
 
 /**
- * The one list of things a thread can do. The thread header menu, the sidebar
- * row's right-click menu and the command palette all render this list, so they
- * cannot drift apart.
+ * Built-in thread actions shared by the header, sidebar and command palette.
+ * Extension contributions are added to the open thread menu separately.
  */
 export type ThreadActionId =
   | "rename-thread"
+  | `extension:${string}`
   | "pin-thread"
   | "archive-thread"
   | "restore-thread"
@@ -49,6 +50,18 @@ export interface ThreadActionHandlers {
   readonly markRead: (subject: ThreadActionSubject) => void;
   readonly openScheduledTask: (subject: ThreadActionSubject) => void;
   readonly copySessionId: (subject: ThreadActionSubject) => void;
+}
+
+export function extensionThreadActions(
+  items: readonly { readonly id: string; readonly title: string }[],
+  run: (id: string) => void,
+): readonly ThreadAction[] {
+  return items.map(({ id, title }) => ({
+    id: `extension:${id}`,
+    title,
+    icon: <ExtensionIcon />,
+    run: () => run(id),
+  }));
 }
 
 export function renameThreadShortcut(platform: NodeJS.Platform): string {

@@ -25,6 +25,7 @@ import type { WindowOwner } from "../windows/window-owner";
 import type { PendingComposerDraftFlusher } from "../windows/pending-draft-flush";
 import { WorkbenchRequests, type WorkbenchOwner } from "./workbench-requests";
 import type { DesktopExtensionViewOwner } from "../extensions/extension-view-owner";
+import type { ThreadMenuOwner } from "../extensions/thread-menu-owner";
 import { registerExtensionViewRequests } from "./extension-view-requests";
 import { registerReviewRequests, type ReviewRequestsOwner } from "./review-requests";
 import { mainFrameHandler } from "./main-frame-ipc";
@@ -118,6 +119,7 @@ type ConversationOwner = Pick<
   | "submitComposer"
   | "composerSubmitNeedsSenderView"
   | "runExtensionCommand"
+  | "ensureSessionReady"
   | "reportExtensionActionFailure"
   | "getSessionTree"
   | "navigateSessionTree"
@@ -173,6 +175,7 @@ export interface DesktopIpcOwners {
   readonly workbench: WorkbenchOwner;
   readonly review: ReviewRequestsOwner;
   readonly extensionViews: DesktopExtensionViewOwner;
+  readonly threadMenus: ThreadMenuOwner;
   readonly workspace: WorkspaceOwner;
   readonly conversation: ConversationOwner;
   readonly orchestration: OrchestrationOwner;
@@ -403,6 +406,32 @@ export function registerDesktopIpc({
     const title = expectString(rawTitle, "title");
     return run(event, () => owners.conversation.renameSession(target, title));
   });
+  handleMainFrame(desktopIpc.listThreadMenuItems, expectSessionTarget, async (target) => {
+    await owners.conversation.ensureSessionReady(target);
+    return owners.threadMenus.listItems(target);
+  });
+  handleMainFrame(
+    desktopIpc.runThreadMenuItem,
+    (raw) => {
+      const input = expectRecord(raw, "thread menu action");
+      return {
+        target: expectSessionTarget(input.target),
+        id: expectNonEmptyString(input.id, "id"),
+      };
+    },
+    ({ target, id }, { event }) =>
+      immediate(event, async () => {
+        try {
+          await owners.conversation.ensureSessionReady(target);
+          const command = owners.threadMenus.resolveCommand(target, id);
+          if (!command) throw new Error("This extension action is no longer available.");
+          return await owners.conversation.runExtensionCommand(target, `/${command}`);
+        } catch (error) {
+          const detail = error instanceof Error ? error.message : String(error);
+          return owners.conversation.withError(`Couldn't run the thread action: ${detail}`);
+        }
+      }),
+  );
   ipcMain.handle(desktopIpc.archiveSession, (event, rawTarget: unknown) => {
     const target = expectSessionTarget(rawTarget);
     return run(event, () => owners.conversation.archiveSession(target));

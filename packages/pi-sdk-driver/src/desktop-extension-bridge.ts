@@ -8,6 +8,12 @@ import {
   DESKTOP_VIEW_DISCOVER,
   DESKTOP_VIEW_REGISTER,
   DESKTOP_VIEW_UNREGISTER,
+  THREAD_MENU_DISCOVER,
+  THREAD_MENU_REGISTER,
+  THREAD_MENU_UNREGISTER,
+  isThreadMenuDeclaration,
+  type ThreadMenuDeclaration,
+  type ThreadMenuRegistrationEvent,
   type DesktopViewDeclaration,
   type DesktopViewRegistrationEvent,
 } from "@pi-gui/extension-ui";
@@ -22,6 +28,7 @@ export interface PiDesktopExtensionRuntime {
   readonly generation: string;
   readonly extensions: readonly { readonly resolvedPath: string }[];
   readonly declarations: readonly DesktopViewDeclaration[];
+  readonly threadMenuItems: readonly ThreadMenuDeclaration[];
 }
 
 export interface PiDesktopExtensionObserver {
@@ -43,6 +50,7 @@ export function createDesktopExtensionBridge(options: {
 } {
   const eventBus = createEventBus();
   const declarations = new Set<DesktopViewDeclaration>();
+  const threadMenuItems = new Set<ThreadMenuDeclaration>();
   let loadedExtensions: readonly { readonly resolvedPath: string }[] = [];
   let active: { readonly target: SessionRef; readonly generation: string } | undefined;
   let discovering = false;
@@ -64,6 +72,7 @@ export function createDesktopExtensionBridge(options: {
       ...epoch,
       extensions: loadedExtensions.map((extension) => ({ ...extension })),
       declarations: [...declarations],
+      threadMenuItems: [...threadMenuItems],
     };
     notify(() => options.observer.onChanged(snapshot));
   };
@@ -79,6 +88,17 @@ export function createDesktopExtensionBridge(options: {
     publish();
   });
 
+  eventBus.on(THREAD_MENU_REGISTER, (value) => {
+    if (!isThreadMenuRegistration(value) || threadMenuItems.size >= 64) return;
+    threadMenuItems.add(value.declaration);
+    value.accept?.();
+    publish();
+  });
+  eventBus.on(THREAD_MENU_UNREGISTER, (value) => {
+    if (!threadMenuItems.delete(value as ThreadMenuDeclaration)) return;
+    publish();
+  });
+
   const lifecycle: ExtensionFactory = (pi) => {
     pi.on("session_start", (_event, context) => {
       active = {
@@ -90,9 +110,11 @@ export function createDesktopExtensionBridge(options: {
       };
       // Only live Pi extension instances answer; registration does not execute their factory again.
       declarations.clear();
+      threadMenuItems.clear();
       discovering = true;
       try {
         eventBus.emit(DESKTOP_VIEW_DISCOVER, {});
+        eventBus.emit(THREAD_MENU_DISCOVER, {});
       } finally {
         discovering = false;
       }
@@ -102,6 +124,7 @@ export function createDesktopExtensionBridge(options: {
       const epoch = active;
       active = undefined;
       declarations.clear();
+      threadMenuItems.clear();
       if (!epoch) return;
       notify(() => options.observer.onInvalidated(epoch));
     });
@@ -124,6 +147,14 @@ export function createDesktopExtensionBridge(options: {
       };
     },
   };
+}
+
+function isThreadMenuRegistration(value: unknown): value is ThreadMenuRegistrationEvent {
+  if (typeof value !== "object" || value === null || !("declaration" in value)) return false;
+  return (
+    isThreadMenuDeclaration(value.declaration) &&
+    (!("accept" in value) || value.accept === undefined || typeof value.accept === "function")
+  );
 }
 
 function isRegistration(value: unknown): value is DesktopViewRegistrationEvent {

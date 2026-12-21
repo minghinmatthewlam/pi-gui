@@ -1659,7 +1659,10 @@ const ThreadSessionRow = forwardRef<HTMLDivElement, ThreadSessionRowProps>(
             if (!threadMenu || overlay) return;
             event.preventDefault();
             event.stopPropagation();
-            threadMenu.openSidebarMenu(thread.session.id);
+            threadMenu.openSidebarMenu({
+              workspaceId: thread.workspaceId,
+              sessionId: thread.session.id,
+            });
           }}
         >
           {children.length > 0 && !overlay ? (

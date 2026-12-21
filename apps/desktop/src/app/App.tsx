@@ -567,7 +567,7 @@ export default function App() {
     setSnapshot,
     updateSnapshot,
     scheduledTasks: snapshot?.scheduledTasks ?? [],
-    sidebarCollapsed: snapshot?.sidebarCollapsed ?? false,
+    snapshot,
     openScheduledEditor: setScheduledEditor,
     flushComposerDraft,
   });
