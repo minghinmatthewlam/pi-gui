@@ -13,6 +13,7 @@ import {
   desktopIpc,
   drawWindowControlsArgument,
   type PiDesktopApi,
+  type ThreadMenuItem,
   type CustomProviderConfig,
   type CustomProviderProbeInput,
   type CustomProviderProbeResult,
@@ -268,6 +269,12 @@ contextBridge.exposeInMainWorld("piApp", {
     ipcRenderer.invoke(desktopIpc.selectSession, target) as Promise<DesktopAppState>,
   renameSession: (target: WorkspaceSessionTarget, title: string) =>
     ipcRenderer.invoke(desktopIpc.renameSession, target, title) as Promise<DesktopAppState>,
+  listThreadMenuItems: (target: WorkspaceSessionTarget) =>
+    ipcRenderer.invoke(desktopIpc.listThreadMenuItems, target) as Promise<
+      readonly ThreadMenuItem[]
+    >,
+  runThreadMenuItem: (target: WorkspaceSessionTarget, id: string) =>
+    ipcRenderer.invoke(desktopIpc.runThreadMenuItem, { target, id }) as Promise<DesktopAppState>,
   archiveSession: (target: WorkspaceSessionTarget) =>
     ipcRenderer.invoke(desktopIpc.archiveSession, target) as Promise<DesktopAppState>,
   unarchiveSession: (target: WorkspaceSessionTarget) =>

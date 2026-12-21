@@ -145,6 +145,8 @@ export const desktopIpc = {
   syncCurrentWorkspace: "pi-gui:sync-current-workspace",
   selectSession: "pi-gui:select-session",
   renameSession: "pi-gui:rename-session",
+  listThreadMenuItems: "pi-gui:list-thread-menu-items",
+  runThreadMenuItem: "pi-gui:run-thread-menu-item",
   archiveSession: "pi-gui:archive-session",
   unarchiveSession: "pi-gui:unarchive-session",
   markSessionRead: "pi-gui:mark-session-read",
@@ -720,6 +722,11 @@ export function isCloseFocusedSurfaceShortcut(input: {
  */
 export const drawWindowControlsArgument = "--pi-draw-window-controls";
 
+export interface ThreadMenuItem {
+  readonly id: string;
+  readonly title: string;
+}
+
 export interface PiDesktopApi {
   platform: NodeJS.Platform;
   /** True when the window has no native title bar and the app draws its own. */
@@ -756,6 +763,8 @@ export interface PiDesktopApi {
   syncCurrentWorkspace(): Promise<DesktopAppState>;
   selectSession(target: WorkspaceSessionTarget): Promise<DesktopAppState>;
   renameSession(target: WorkspaceSessionTarget, title: string): Promise<DesktopAppState>;
+  listThreadMenuItems(target: WorkspaceSessionTarget): Promise<readonly ThreadMenuItem[]>;
+  runThreadMenuItem(target: WorkspaceSessionTarget, id: string): Promise<DesktopAppState>;
   archiveSession(target: WorkspaceSessionTarget): Promise<DesktopAppState>;
   unarchiveSession(target: WorkspaceSessionTarget): Promise<DesktopAppState>;
   markSessionRead(target: WorkspaceSessionTarget): Promise<DesktopAppState>;

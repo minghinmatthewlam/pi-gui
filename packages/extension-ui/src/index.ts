@@ -3,6 +3,74 @@ import type { Facet } from "@earendil-works/chord";
 export const DESKTOP_VIEW_REGISTER = "pi-gui:desktop-view:register";
 export const DESKTOP_VIEW_DISCOVER = "pi-gui:desktop-view:discover";
 export const DESKTOP_VIEW_UNREGISTER = "pi-gui:desktop-view:unregister";
+export const THREAD_MENU_REGISTER = "pi-gui:thread-menu:register";
+export const THREAD_MENU_DISCOVER = "pi-gui:thread-menu:discover";
+export const THREAD_MENU_UNREGISTER = "pi-gui:thread-menu:unregister";
+
+/** A thread menu action backed by an existing Pi extension command (without the slash). */
+export interface ThreadMenuDeclaration {
+  readonly id: string;
+  readonly title: string;
+  readonly command: string;
+}
+
+export interface ThreadMenuRegistrationEvent {
+  readonly declaration: ThreadMenuDeclaration;
+  readonly accept?: () => void;
+}
+
+export function isThreadMenuDeclaration(value: unknown): value is ThreadMenuDeclaration {
+  if (typeof value !== "object" || value === null) return false;
+  const item = value as Record<string, unknown>;
+  return (
+    typeof item.id === "string" &&
+    /^[a-z][a-z0-9._-]{0,63}$/.test(item.id) &&
+    typeof item.title === "string" &&
+    item.title.trim().length > 0 &&
+    item.title.length <= 120 &&
+    typeof item.command === "string" &&
+    /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/.test(item.command)
+  );
+}
+
+export type ThreadMenuRegistration = DesktopViewRegistration;
+
+/** Register a menu command on desktop; harmless in terminal Pi. */
+export function registerThreadMenuItem(
+  pi: DesktopExtensionAPI,
+  declaration: ThreadMenuDeclaration,
+): ThreadMenuRegistration {
+  if (!isThreadMenuDeclaration(declaration)) throw new TypeError("Invalid thread menu declaration");
+  // Copy the values so extension mutations cannot change an already presented action.
+  const item = Object.freeze({ ...declaration });
+  let available = false;
+  let disposed = false;
+  const publish = () => {
+    if (!disposed)
+      pi.events.emit(THREAD_MENU_REGISTER, {
+        declaration: item,
+        accept: () => {
+          if (!disposed) available = true;
+        },
+      } satisfies ThreadMenuRegistrationEvent);
+  };
+  const stopDiscovery = pi.events.on(THREAD_MENU_DISCOVER, publish);
+  const registration: DesktopViewRegistration = {
+    get available() {
+      return available;
+    },
+    dispose() {
+      if (disposed) return;
+      disposed = true;
+      available = false;
+      stopDiscovery();
+      pi.events.emit(THREAD_MENU_UNREGISTER, item);
+    },
+  };
+  pi.on("session_shutdown", () => registration.dispose());
+  publish();
+  return registration;
+}
 
 /** Trusted, in-process declaration. Never serialize a backend factory to a browser. */
 export interface DesktopViewDeclaration {

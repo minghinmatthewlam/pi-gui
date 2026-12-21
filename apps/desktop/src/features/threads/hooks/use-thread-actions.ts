@@ -7,7 +7,7 @@ import {
   type SetStateAction,
 } from "react";
 import type { DesktopAppState, WorkspaceSessionTarget } from "../../../../contracts/desktop-state";
-import type { PiDesktopApi } from "../../../../contracts/ipc";
+import type { PiDesktopApi, ThreadMenuItem } from "../../../../contracts/ipc";
 import {
   nonCompletedBindingForSession,
   type ScheduledTaskRecord,
@@ -15,6 +15,7 @@ import {
 import type { ScheduledEditorState } from "../../scheduled-tasks/scheduled-task-editor";
 import {
   buildThreadActions,
+  extensionThreadActions,
   type ThreadAction,
   type ThreadActionHandlers,
   type ThreadActionSubject,
@@ -22,13 +23,13 @@ import {
 
 interface UseThreadActionsParams {
   readonly api: PiDesktopApi | undefined;
+  readonly snapshot: DesktopAppState | null;
   readonly setSnapshot: Dispatch<SetStateAction<DesktopAppState | null>>;
   readonly updateSnapshot: (
     setSnapshot: Dispatch<SetStateAction<DesktopAppState | null>>,
     action: () => Promise<DesktopAppState>,
   ) => Promise<DesktopAppState>;
   readonly scheduledTasks: readonly ScheduledTaskRecord[];
-  readonly sidebarCollapsed: boolean;
   readonly openScheduledEditor: (editor: ScheduledEditorState) => void;
   /** Sends the open thread's debounced draft now, before an action can deselect that thread. */
   readonly flushComposerDraft: () => void;
@@ -36,7 +37,8 @@ interface UseThreadActionsParams {
 
 /** Where a thread menu is open: a sidebar row's right-click menu, or the thread header. */
 type OpenThreadMenu =
-  { readonly surface: "sidebar"; readonly sessionId: string } | { readonly surface: "header" };
+  | { readonly surface: "sidebar"; readonly workspaceId: string; readonly sessionId: string }
+  | { readonly surface: "header" };
 
 export interface ThreadMenuState {
   readonly platform: NodeJS.Platform;
@@ -46,13 +48,13 @@ export interface ThreadMenuState {
   readonly setRenameDraft: Dispatch<SetStateAction<string>>;
   readonly menuWrapRef: RefObject<HTMLDivElement | null>;
   readonly renamePanelRef: RefObject<HTMLFormElement | null>;
-  readonly openSidebarMenu: (sessionId: string) => void;
+  readonly openSidebarMenu: (target: WorkspaceSessionTarget) => void;
   readonly toggleHeaderMenu: () => void;
   readonly submitRename: (subject: ThreadActionSubject) => void;
   readonly cancelRename: () => void;
   /**
-   * The shared action list every thread menu, shortcut and the command palette
-   * use. Running an action closes any open thread menu first.
+   * Built-in actions are shared with shortcuts and the command palette. An open
+   * menu also includes its target's extension actions. Running one closes the menu.
    */
   readonly actionsFor: (subject: ThreadActionSubject) => readonly ThreadAction[];
   readonly archive: (target: WorkspaceSessionTarget) => void;
@@ -62,10 +64,10 @@ export interface ThreadMenuState {
 
 export function useThreadActions({
   api,
+  snapshot,
   setSnapshot,
   updateSnapshot,
   scheduledTasks,
-  sidebarCollapsed,
   openScheduledEditor,
   flushComposerDraft,
 }: UseThreadActionsParams): ThreadMenuState {
@@ -74,6 +76,32 @@ export function useThreadActions({
   const [renameDraft, setRenameDraft] = useState("");
   const menuWrapRef = useRef<HTMLDivElement | null>(null);
   const renamePanelRef = useRef<HTMLFormElement | null>(null);
+  const runningExtensionActions = useRef(new Set<string>());
+  const [extensionItems, setExtensionItems] = useState<{
+    readonly workspaceId: string;
+    readonly sessionId: string;
+    readonly items: readonly ThreadMenuItem[];
+  } | null>(null);
+  const menuWorkspaceId =
+    openMenu?.surface === "sidebar" ? openMenu.workspaceId : snapshot?.selectedWorkspaceId;
+  const menuSessionId =
+    openMenu?.surface === "sidebar" ? openMenu.sessionId : snapshot?.selectedSessionId;
+
+  useEffect(() => {
+    setExtensionItems(null);
+    if (!api || !openMenu || !menuWorkspaceId || !menuSessionId) return;
+    let cancelled = false;
+    void api
+      .listThreadMenuItems({ workspaceId: menuWorkspaceId, sessionId: menuSessionId })
+      .then((items) => {
+        if (!cancelled)
+          setExtensionItems({ workspaceId: menuWorkspaceId, sessionId: menuSessionId, items });
+      })
+      .catch((error: unknown) => console.error("[renderer] thread menu discovery failed", error));
+    return () => {
+      cancelled = true;
+    };
+  }, [api, openMenu, menuWorkspaceId, menuSessionId]);
 
   useEffect(() => {
     const handlePointerDown = (event: MouseEvent) => {
@@ -125,7 +153,7 @@ export function useThreadActions({
       Boolean(nonCompletedBindingForSession(scheduledTasks, subject.session.id)),
     startRename: (subject) => {
       // The rename field lives in the sidebar row, so show the sidebar first.
-      if (sidebarCollapsed) mutate((desktopApi) => desktopApi.setSidebarCollapsed(false));
+      if (snapshot?.sidebarCollapsed) mutate((desktopApi) => desktopApi.setSidebarCollapsed(false));
       setRenameSessionId(subject.session.id);
       setRenameDraft(subject.session.title);
     },
@@ -165,9 +193,9 @@ export function useThreadActions({
     setRenameDraft,
     menuWrapRef,
     renamePanelRef,
-    openSidebarMenu: (sessionId) => {
+    openSidebarMenu: (target) => {
       setRenameSessionId(null);
-      setOpenMenu({ surface: "sidebar", sessionId });
+      setOpenMenu({ surface: "sidebar", ...target });
     },
     toggleHeaderMenu: () => {
       setRenameSessionId(null);
@@ -184,14 +212,33 @@ export function useThreadActions({
       setRenameSessionId(null);
       setRenameDraft("");
     },
-    actionsFor: (subject) =>
-      buildThreadActions(subject, handlers).map((action) => ({
+    actionsFor: (subject) => {
+      const target = targetFor(subject);
+      const items =
+        openMenu &&
+        target.workspaceId === menuWorkspaceId &&
+        target.sessionId === menuSessionId &&
+        extensionItems?.workspaceId === target.workspaceId &&
+        extensionItems.sessionId === target.sessionId
+          ? extensionItems.items
+          : [];
+      const contributed = extensionThreadActions(items, (id) => {
+        if (!api) return;
+        const key = JSON.stringify([target.workspaceId, target.sessionId, id]);
+        if (runningExtensionActions.current.has(key)) return;
+        runningExtensionActions.current.add(key);
+        void updateSnapshot(setSnapshot, () => api.runThreadMenuItem(target, id))
+          .catch((error: unknown) => console.error("[renderer] thread action failed", error))
+          .finally(() => runningExtensionActions.current.delete(key));
+      });
+      return [...buildThreadActions(subject, handlers), ...contributed].map((action) => ({
         ...action,
         run: () => {
           setOpenMenu(null);
           action.run();
         },
-      })),
+      }));
+    },
     archive,
     restore,
     setPinned,
