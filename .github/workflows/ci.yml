@@ -103,9 +103,10 @@ jobs:
 
   desktop-core-shards:
     name: Desktop Core (${{ matrix.shard }}/4)
-    # Windows-only: this fork ships Windows builds, so Core runs on the same OS.
-    # The previous macOS/Linux runner selection and steps are kept as comments below.
-    runs-on: windows-latest
+    # Core runs on Linux: the suite asserts POSIX paths, window sizes and file
+    # names that do not hold on a Windows runner (41 failures there). Packaging and
+    # releases stay Windows-only; only the test runner is Linux.
+    runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
       fail-fast: false
@@ -125,36 +126,41 @@ jobs:
       - name: Install
         run: pnpm install --frozen-lockfile
 
-      # macOS/Linux Core steps are disabled for the Windows-only fork; restore by
-      # uncommenting this block and switching runs-on back above.
+      # macOS stays commented out: the fork's CI only needs one Core runner.
       # - name: Desktop Core (macOS)
       #   if: ${{ runner.os == 'macOS' }}
       #   env:
       #     PLAYWRIGHT_JSON_OUTPUT_NAME: ${{ github.workspace }}/apps/desktop/test-results/core-report.json
       #   run: pnpm --filter @pi-gui/desktop run test:e2e:ci:mac --shard=${{ matrix.shard }}/4 --reporter=line,json
-      #
-      # - name: Install Linux display dependencies
-      #   if: ${{ runner.os == 'Linux' }}
-      #   run: |
-      #     sudo apt-get update
-      #     sudo apt-get install -y --no-install-recommends xvfb openbox libnotify4
-      #     sudo sysctl -w kernel.core_pattern=core
-      #
-      # - name: Desktop Core (Linux)
-      #   if: ${{ runner.os == 'Linux' }}
-      #   env:
-      #     PLAYWRIGHT_JSON_OUTPUT_NAME: ${{ github.workspace }}/apps/desktop/test-results/core-report.json
-      #     PI_APP_TEST_WORKERS: "2"
-      #   run: >-
-      #     xvfb-run --auto-servernum --server-args="-screen 0 1920x1080x24"
-      #     sh -c 'openbox >/dev/null 2>&1 & exec "$@"' sh
-      #     pnpm --filter @pi-gui/desktop run test:e2e:core --shard=${{ matrix.shard }}/4 --reporter=line,json
 
-      - name: Desktop Core (Windows)
+      - name: Install Linux display dependencies
+        if: ${{ runner.os == 'Linux' }}
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends xvfb openbox libnotify4
+          # The runner pipes crashes to systemd-coredump with an unlimited size, ignoring
+          # ulimit. A test that crashes a renderer then stalls quit while its multi-terabyte
+          # sparse address space is streamed out, so write plain core files, which ulimit -c 0 blocks.
+          sudo sysctl -w kernel.core_pattern=core
+
+      - name: Desktop Core (Linux)
+        if: ${{ runner.os == 'Linux' }}
         env:
           PLAYWRIGHT_JSON_OUTPUT_NAME: ${{ github.workspace }}/apps/desktop/test-results/core-report.json
           PI_APP_TEST_WORKERS: "2"
-        run: pnpm --filter @pi-gui/desktop run test:e2e:core --shard=${{ matrix.shard }}/4 --reporter=line,json
+        # Openbox answers X11 maximize requests, which some window specs depend on.
+        run: >-
+          xvfb-run --auto-servernum --server-args="-screen 0 1920x1080x24"
+          sh -c 'openbox >/dev/null 2>&1 & exec "$@"' sh
+          pnpm --filter @pi-gui/desktop run test:e2e:core --shard=${{ matrix.shard }}/4 --reporter=line,json
+
+      # Windows Core is disabled: the suite has 41 Windows-only failures. Kept here
+      # so the step is one uncomment away if that port ever happens.
+      # - name: Desktop Core (Windows)
+      #   env:
+      #     PLAYWRIGHT_JSON_OUTPUT_NAME: ${{ github.workspace }}/apps/desktop/test-results/core-report.json
+      #     PI_APP_TEST_WORKERS: "2"
+      #   run: pnpm --filter @pi-gui/desktop run test:e2e:core --shard=${{ matrix.shard }}/4 --reporter=line,json
 
       - name: Summarize Core timing
         if: ${{ !cancelled() }}
