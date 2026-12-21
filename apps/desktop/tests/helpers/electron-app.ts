@@ -339,10 +339,10 @@ function createDesktopHarness(electronApp: ElectronApplication): DesktopHarness 
       if (exited) return;
       closed.catch(() => undefined);
       const appProcess = electronApp.process();
-      const exitState =
-        appProcess.exitCode === null && appProcess.signalCode === null
-          ? "is still running"
-          : `exited (${appProcess.exitCode ?? appProcess.signalCode})`;
+      const appStillRunning = appProcess.exitCode === null && appProcess.signalCode === null;
+      const exitState = appStillRunning
+        ? "is still running"
+        : `exited (${appProcess.exitCode ?? appProcess.signalCode})`;
       const leftovers = await processGroupListing(appProcess.pid);
       // Playwright launches the app as a process group leader, so this also ends the
       // processes it started that still hold its output pipes.
@@ -354,6 +354,23 @@ function createDesktopHarness(electronApp: ElectronApplication): DesktopHarness 
         }
       } else {
         appProcess.kill("SIGKILL");
+      }
+      const onlyHelperProcesses =
+        leftovers.trim().length > 0 &&
+        leftovers
+          .split("\n")
+          .filter((line) => line.trim().length > 0)
+          .every((line) => line.includes("--type="));
+      if (!appStillRunning && onlyHelperProcesses) {
+        // The app itself exited; what is left is a Chromium helper (a zygote that
+        // hung after forcefullyCrashRenderer(), for instance) still holding the
+        // output pipes, which is all that keeps Playwright's close() pending. The
+        // group is killed above, so treat the close as done instead of failing the
+        // spec on a helper process the app already outlived.
+        console.warn(
+          `[electron-app] app ${exitState} but helper processes lingered; killed the group:\n${leftovers}`,
+        );
+        return;
       }
       throw new Error(
         [
