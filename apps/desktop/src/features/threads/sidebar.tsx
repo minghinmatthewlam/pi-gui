@@ -88,7 +88,7 @@ interface SidebarProps {
   readonly visibleWorkspaces: readonly WorkspaceRecord[];
   readonly threadSidebarModel: ThreadSidebarModel;
   readonly threadGrouping: ThreadGrouping;
-  readonly collapsedWorkspaceIds: readonly string[];
+  readonly collapsedWorkspaces: Readonly<Record<string, boolean>>;
   readonly linkedWorktreeByWorkspaceId: ReadonlyMap<string, WorktreeRecord>;
   readonly wsMenu: WorkspaceMenuState;
   readonly threadMenu: ThreadMenuState;
@@ -147,7 +147,7 @@ export function Sidebar(props: SidebarProps) {
     visibleWorkspaces,
     threadSidebarModel,
     threadGrouping,
-    collapsedWorkspaceIds,
+    collapsedWorkspaces,
     linkedWorktreeByWorkspaceId,
     wsMenu,
     threadMenu,
@@ -183,7 +183,8 @@ export function Sidebar(props: SidebarProps) {
       return next;
     });
   const commandHeld = useThreadShortcutHintsVisible(api.platform);
-  const collapsedFolderIds = new Set(collapsedWorkspaceIds);
+  // Absent means folded: a group starts shut and only an explicit expand opens it.
+  const isFolderCollapsed = (workspaceId: string) => collapsedWorkspaces[workspaceId] ?? true;
   const setFolderCollapsed = (workspaceId: string, collapsed: boolean) => {
     void updateSnapshot(setSnapshot, () => api.setWorkspaceCollapsed(workspaceId, collapsed)).catch(
       (error: unknown) => {
@@ -196,7 +197,7 @@ export function Sidebar(props: SidebarProps) {
     model: threadSidebarModel,
     expandedHistory,
     archivedOpen,
-    collapsedWorkspaceIds,
+    collapsedWorkspaces,
     collapsedThreadKeys: collapsedThreads,
   });
   threadShortcutOrderRef.current = shortcutOrder;
@@ -243,7 +244,7 @@ export function Sidebar(props: SidebarProps) {
     // A folded folder hides the rename field; open it so the input is reachable.
     // Time grouping shows no folder threads, so leave the folded set alone there.
     for (const group of threadGrouping === "workspace" ? threadSidebarModel.workspaceGroups : []) {
-      if (holds(group.threads) && collapsedFolderIds.has(group.workspace.id)) {
+      if (holds(group.threads) && isFolderCollapsed(group.workspace.id)) {
         setFolderCollapsed(group.workspace.id, false);
       }
     }
@@ -596,11 +597,11 @@ export function Sidebar(props: SidebarProps) {
                       onToggleHistory={() =>
                         toggleHistoryExpanded(workspaceHistoryExpansionKey(group.workspace.id))
                       }
-                      collapsed={collapsedFolderIds.has(group.workspace.id)}
+                      collapsed={isFolderCollapsed(group.workspace.id)}
                       onToggleCollapsed={() =>
                         setFolderCollapsed(
                           group.workspace.id,
-                          !collapsedFolderIds.has(group.workspace.id),
+                          !isFolderCollapsed(group.workspace.id),
                         )
                       }
                       canDrag={canDrag}
@@ -632,11 +633,11 @@ export function Sidebar(props: SidebarProps) {
                       onToggleHistory={() =>
                         toggleHistoryExpanded(workspaceHistoryExpansionKey(group.workspace.id))
                       }
-                      collapsed={collapsedFolderIds.has(group.workspace.id)}
+                      collapsed={isFolderCollapsed(group.workspace.id)}
                       onToggleCollapsed={() =>
                         setFolderCollapsed(
                           group.workspace.id,
-                          !collapsedFolderIds.has(group.workspace.id),
+                          !isFolderCollapsed(group.workspace.id),
                         )
                       }
                       canDrag={false}

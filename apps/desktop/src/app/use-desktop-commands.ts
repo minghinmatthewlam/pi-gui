@@ -205,7 +205,7 @@ export function useDesktopCommands(input: DesktopCommandsInput) {
         ? visibleThreadShortcutOrder({
             grouping: snapshot?.threadGrouping ?? "time",
             model: threadSidebarModel,
-            collapsedWorkspaceIds: snapshot?.collapsedWorkspaceIds ?? [],
+            collapsedWorkspaces: snapshot?.collapsedWorkspaces ?? {},
           })
         : []);
     const thread = threads[index];

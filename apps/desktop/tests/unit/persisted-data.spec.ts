@@ -84,18 +84,21 @@ test("extension flag defaults and per-thread flags round-trip through ui-state",
   expect(decoded.extensionFlagsBySession).toEqual({ "ws:sess": { plan: true } });
 });
 
-test("reads ui-state without folded folders and writes the collapsed ids", async () => {
+test("reads ui-state without folded folders and writes the fold map", async () => {
   const path = join(await mkdtemp(join(tmpdir(), "ui-state-collapsed-")), "ui-state.json");
   await writeFile(path, JSON.stringify({ version: 15, composerDraft: "kept" }));
-  expect((await readPersistedUiState(path)).collapsedWorkspaceIds).toBeUndefined();
-  await writePersistedUiState(path, { composerDraft: "kept", collapsedWorkspaceIds: ["alpha"] });
+  expect((await readPersistedUiState(path)).collapsedWorkspaces).toBeUndefined();
+  await writePersistedUiState(path, {
+    composerDraft: "kept",
+    collapsedWorkspaces: { alpha: false },
+  });
   const written = JSON.parse(await readFile(path, "utf8")) as {
     version: number;
-    collapsedWorkspaceIds: readonly string[];
+    collapsedWorkspaces: Readonly<Record<string, boolean>>;
   };
   expect(written.version).toBe(19);
-  expect(written.collapsedWorkspaceIds).toEqual(["alpha"]);
-  expect((await readPersistedUiState(path)).collapsedWorkspaceIds).toEqual(["alpha"]);
+  expect(written.collapsedWorkspaces).toEqual({ alpha: false });
+  expect((await readPersistedUiState(path)).collapsedWorkspaces).toEqual({ alpha: false });
 });
 
 test("backup recovery retains damaged bytes and the good backup", async () => {

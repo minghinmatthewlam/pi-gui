@@ -294,8 +294,11 @@ export interface VisibleThreadShortcutOptions {
   readonly model: ThreadSidebarModel;
   readonly expandedHistory?: ReadonlySet<string>;
   readonly archivedOpen?: boolean;
-  /** Folder groups folded shut in the sidebar; their rows are not on screen. */
-  readonly collapsedWorkspaceIds?: readonly string[];
+  /**
+   * Folder fold state by workspace id: absent means folded, `false` is an
+   * explicit expand. Folded groups keep their rows off screen.
+   */
+  readonly collapsedWorkspaces?: Readonly<Record<string, boolean>>;
   readonly collapsedThreadKeys?: ReadonlySet<string>;
 }
 
@@ -303,11 +306,11 @@ export function visibleThreadShortcutOrder(
   options: VisibleThreadShortcutOptions,
 ): readonly ThreadListEntry[] {
   const expandedHistory = options.expandedHistory ?? EMPTY_EXPANDED_HISTORY;
-  const collapsedWorkspaceIds = new Set(options.collapsedWorkspaceIds ?? []);
+  const isCollapsed = (workspaceId: string) => options.collapsedWorkspaces?.[workspaceId] ?? true;
   const unpinned =
     options.grouping === "workspace"
       ? options.model.workspaceGroups
-          .filter((group) => !collapsedWorkspaceIds.has(group.workspace.id))
+          .filter((group) => !isCollapsed(group.workspace.id))
           .flatMap(
             (group) =>
               threadHistoryPreview(

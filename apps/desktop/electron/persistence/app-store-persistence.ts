@@ -54,7 +54,7 @@ export interface PersistedUiState {
   readonly appGlobalModelSettings?: ModelSettingsSnapshot;
   readonly sidebarCollapsed?: boolean;
   readonly threadGrouping?: ThreadGrouping;
-  readonly collapsedWorkspaceIds?: readonly string[];
+  readonly collapsedWorkspaces?: Readonly<Record<string, boolean>>;
   readonly allowMultiple?: boolean;
   readonly enableTransparency?: boolean;
   readonly backgroundImage?: BackgroundImageSettings;
@@ -137,7 +137,7 @@ export function decodePersistedUiState(parsed: unknown): LegacyPersistedUiState 
     threadGrouping: isThreadGrouping(candidate.threadGrouping)
       ? candidate.threadGrouping
       : undefined,
-    collapsedWorkspaceIds: decodeCollapsedWorkspaceIds(candidate),
+    collapsedWorkspaces: decodeCollapsedWorkspaces(candidate),
     allowMultiple:
       typeof candidate.allowMultiple === "boolean" ? candidate.allowMultiple : undefined,
     enableTransparency:
@@ -177,24 +177,31 @@ export async function writePersistedUiState(
 }
 
 /**
- * `collapsedWorkspaceIds` is the current shape: a list of collapsed group ids.
- * The fork persisted an object map keyed by group id instead, and an upgrade has
- * to honour it or every folded group pops back open.
+ * Fold state is a map of workspace id to an explicit override; an absent id is
+ * collapsed. Three shapes have to survive an upgrade:
+ *  - the current map (`collapsedWorkspaces: { id: false }`),
+ *  - the fork's map (`true` = explicitly folded),
+ *  - the array this codebase wrote before (`collapsedWorkspaceIds: [id]`).
  */
-function decodeCollapsedWorkspaceIds(candidate: Record<string, unknown>): string[] | undefined {
+function decodeCollapsedWorkspaces(
+  candidate: Record<string, unknown>,
+): Record<string, boolean> | undefined {
+  const mapped = objectRecord(candidate.collapsedWorkspaces);
+  if (mapped) {
+    const entries = Object.entries(mapped)
+      .filter(([groupId, collapsed]) => groupId.length > 0 && typeof collapsed === "boolean")
+      .map(([groupId, collapsed]) => [groupId, collapsed as boolean] as const);
+    if (entries.length > 0 || Object.keys(mapped).length === 0) {
+      return Object.fromEntries(entries);
+    }
+  }
   const ids = toStringArray(candidate.collapsedWorkspaceIds);
-  if (ids !== undefined && ids.length > 0) {
-    return ids;
+  if (ids === undefined || ids.length === 0) {
+    return undefined;
   }
-  const legacy = objectRecord(candidate.collapsedWorkspaces);
-  if (!legacy) {
-    return ids;
-  }
-  const migrated = Object.entries(legacy)
-    .filter(([, collapsed]) => collapsed === true)
-    .map(([groupId]) => groupId)
-    .filter((groupId) => groupId.length > 0);
-  return migrated.length > 0 ? migrated : ids;
+  return Object.fromEntries(
+    ids.filter((groupId) => groupId.length > 0).map((groupId) => [groupId, true]),
+  );
 }
 
 /** Layouts are per-task conveniences: one bad layout must not block the rest of saved UI state. */
@@ -313,9 +320,18 @@ function validateUiState(value: unknown): Record<string, unknown> {
     "pinnedSessionOrder",
     "workspaceOrder",
     "disabledBuiltinExtensions",
+    // Legacy shape this codebase wrote before the fold map.
     "collapsedWorkspaceIds",
   ])
     optional(root, key, strings);
+  if (root.collapsedWorkspaces !== undefined) {
+    const folds = objectRecord(root.collapsedWorkspaces) ?? fail("collapsedWorkspaces");
+    for (const [groupId, collapsed] of Object.entries(folds)) {
+      if (!groupId || typeof collapsed !== "boolean") {
+        fail(`collapsedWorkspaces.${groupId}`);
+      }
+    }
+  }
   for (const key of ["sidebarCollapsed", "allowMultiple", "enableTransparency"])
     optional(root, key, boolean);
   if (root.backgroundImage !== undefined) {

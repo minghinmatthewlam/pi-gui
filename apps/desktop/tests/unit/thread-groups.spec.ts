@@ -333,14 +333,17 @@ test("numbers workspace rows after pins, skipping collapsed overflow", () => {
   );
 
   expect(
-    visibleThreadShortcutOrder({ grouping: "workspace", model }).map(
-      (thread) => thread.session.title,
-    ),
+    visibleThreadShortcutOrder({
+      grouping: "workspace",
+      model,
+      collapsedWorkspaces: { alpha: false, beta: false },
+    }).map((thread) => thread.session.title),
   ).toEqual(["Pinned", "Alpha 0", "Alpha 1", "Alpha 2", "Alpha 3", "Alpha 4", "Beta thread"]);
   expect(
     visibleThreadShortcutOrder({
       grouping: "workspace",
       model,
+      collapsedWorkspaces: { alpha: false, beta: false },
       expandedHistory: new Set([workspaceHistoryExpansionKey("alpha")]),
     }).map((thread) => thread.session.title),
   ).toEqual([
@@ -373,7 +376,7 @@ test("numbers workspace rows only for folders that are open", () => {
     visibleThreadShortcutOrder({
       grouping: "workspace",
       model,
-      collapsedWorkspaceIds: ["alpha"],
+      collapsedWorkspaces: { alpha: true, beta: false },
     }).map((thread) => thread.session.title),
   ).toEqual(["Beta thread"]);
   // Time buckets have no folders to fold, so every row stays numbered.
@@ -381,7 +384,7 @@ test("numbers workspace rows only for folders that are open", () => {
     visibleThreadShortcutOrder({
       grouping: "time",
       model,
-      collapsedWorkspaceIds: ["alpha"],
+      collapsedWorkspaces: { alpha: true, beta: false },
     }).map((thread) => thread.session.title),
   ).toEqual(["Alpha thread", "Beta thread"]);
 });

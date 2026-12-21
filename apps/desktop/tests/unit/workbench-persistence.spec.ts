@@ -316,14 +316,19 @@ test("a profile written by the pre-merge fork still restores instead of aborting
     localePreference: "zh-CN",
   });
   expect(restored.composerDraft).toBe("must survive");
-  expect(restored.collapsedWorkspaceIds).toEqual(["/repo-a"]);
+  expect(restored.collapsedWorkspaces).toEqual({ "/repo-a": true, "/repo-b": false });
 });
 
-test("the current fold list wins over a stale legacy map", () => {
+test("the fold map wins over the legacy collapsed-id list", () => {
   const restored = decodePersistedUiState({
     version: 19,
     collapsedWorkspaceIds: ["/repo-c"],
-    collapsedWorkspaces: { "/repo-a": true },
+    collapsedWorkspaces: { "/repo-a": false },
   });
-  expect(restored.collapsedWorkspaceIds).toEqual(["/repo-c"]);
+  expect(restored.collapsedWorkspaces).toEqual({ "/repo-a": false });
+});
+
+test("a legacy collapsed-id list still folds those groups", () => {
+  const restored = decodePersistedUiState({ version: 18, collapsedWorkspaceIds: ["/repo-c"] });
+  expect(restored.collapsedWorkspaces).toEqual({ "/repo-c": true });
 });

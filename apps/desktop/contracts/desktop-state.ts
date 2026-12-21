@@ -513,8 +513,12 @@ export interface DesktopAppState {
   readonly themePresetId: ThemePresetId;
   readonly sidebarCollapsed: boolean;
   readonly threadGrouping: ThreadGrouping;
-  /** Folder groups the user collapsed in the sidebar, by workspace id. */
-  readonly collapsedWorkspaceIds: readonly string[];
+  /**
+   * Folder groups the user collapsed, by workspace id. An id that is absent is
+   * treated as collapsed, so a new folder starts folded; `false` records an
+   * explicit expand.
+   */
+  readonly collapsedWorkspaces: Readonly<Record<string, boolean>>;
   readonly enableTransparency: boolean;
   /** Shell background image: source selection plus its placement. */
   readonly backgroundImage: BackgroundImageSettings;
@@ -574,7 +578,7 @@ export function createEmptyDesktopAppState(): DesktopAppState {
     themePresetId: "default",
     sidebarCollapsed: false,
     threadGrouping: "time",
-    collapsedWorkspaceIds: [],
+    collapsedWorkspaces: {},
     enableTransparency: false,
     backgroundImage: defaultBackgroundImageSettings,
     startupDiagnostics: [],

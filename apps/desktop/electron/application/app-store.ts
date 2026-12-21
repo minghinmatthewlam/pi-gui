@@ -1417,15 +1417,17 @@ export class DesktopAppStore {
 
   async setWorkspaceCollapsed(workspaceId: string, collapsed: boolean): Promise<DesktopAppState> {
     await this.initialize();
-    const collapsedWorkspaceIds = new Set(this.state.collapsedWorkspaceIds);
-    if (collapsedWorkspaceIds.has(workspaceId) === collapsed) {
+    const collapsedWorkspaces = { ...this.state.collapsedWorkspaces };
+    if ((collapsedWorkspaces[workspaceId] ?? true) === collapsed) {
       return structuredClone(this.state);
     }
-    if (collapsed) collapsedWorkspaceIds.add(workspaceId);
-    else collapsedWorkspaceIds.delete(workspaceId);
+    // A group is collapsed unless the map says otherwise, so dropping the entry is
+    // enough to fold it again.
+    if (collapsed) delete collapsedWorkspaces[workspaceId];
+    else collapsedWorkspaces[workspaceId] = false;
     this.state = {
       ...this.state,
-      collapsedWorkspaceIds: [...collapsedWorkspaceIds],
+      collapsedWorkspaces,
       lastError: undefined,
       revision: this.state.revision + 1,
     };
@@ -2399,7 +2401,7 @@ export class DesktopAppStore {
       themePresetId: persisted.themePresetId ?? this.state.themePresetId,
       sidebarCollapsed: persisted.sidebarCollapsed ?? this.state.sidebarCollapsed,
       threadGrouping: persisted.threadGrouping ?? "time",
-      collapsedWorkspaceIds: persisted.collapsedWorkspaceIds ?? [],
+      collapsedWorkspaces: persisted.collapsedWorkspaces ?? {},
       enableTransparency: persisted.enableTransparency ?? this.state.enableTransparency,
       backgroundImage: persisted.backgroundImage ?? this.state.backgroundImage,
       ...this.orchestrationChildrenState(persisted.orchestrationChildren ?? []),
@@ -2704,8 +2706,8 @@ export class DesktopAppStore {
         pinnedAtBySession: mapToRecord(this.sessionState.pinnedAtBySession),
         pinnedSessionOrder,
         workspaceOrder: this.state.workspaceOrder,
-        collapsedWorkspaceIds: this.state.collapsedWorkspaceIds.filter((id) =>
-          liveWorkspaceIds.has(id),
+        collapsedWorkspaces: Object.fromEntries(
+          Object.entries(this.state.collapsedWorkspaces).filter(([id]) => liveWorkspaceIds.has(id)),
         ),
         modelSettingsScopeMode: this.state.modelSettingsScopeMode,
         globalModelSettings,
@@ -4262,8 +4264,10 @@ export class DesktopAppStore {
       themePresetId: this.state.themePresetId,
       sidebarCollapsed: this.state.sidebarCollapsed || undefined,
       threadGrouping: this.state.threadGrouping,
-      collapsedWorkspaceIds:
-        this.state.collapsedWorkspaceIds.length > 0 ? this.state.collapsedWorkspaceIds : undefined,
+      collapsedWorkspaces:
+        Object.keys(this.state.collapsedWorkspaces).length > 0
+          ? this.state.collapsedWorkspaces
+          : undefined,
       enableTransparency: this.state.enableTransparency,
       backgroundImage: this.state.backgroundImage,
       orchestrationChildren: orchestration.toPersistedOrchestrationChildren(
