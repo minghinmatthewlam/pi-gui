@@ -304,3 +304,26 @@ test("a malformed layout map is dropped without blocking saved UI state", () => 
   expect(restored.composerDraft).toBe("must survive");
   expect(restored.taskWorkbenchTemplatesBySession).toEqual({});
 });
+
+test("a profile written by the pre-merge fork still restores instead of aborting", () => {
+  // The fork persisted a fold map and a locale preference that this codebase does
+  // not use; an unknown field used to fail validation, which aborted startup and
+  // blocked persistence for the whole profile.
+  const restored = decodePersistedUiState({
+    version: 18,
+    composerDraft: "must survive",
+    collapsedWorkspaces: { "/repo-a": true, "/repo-b": false },
+    localePreference: "zh-CN",
+  });
+  expect(restored.composerDraft).toBe("must survive");
+  expect(restored.collapsedWorkspaceIds).toEqual(["/repo-a"]);
+});
+
+test("the current fold list wins over a stale legacy map", () => {
+  const restored = decodePersistedUiState({
+    version: 19,
+    collapsedWorkspaceIds: ["/repo-c"],
+    collapsedWorkspaces: { "/repo-a": true },
+  });
+  expect(restored.collapsedWorkspaceIds).toEqual(["/repo-c"]);
+});

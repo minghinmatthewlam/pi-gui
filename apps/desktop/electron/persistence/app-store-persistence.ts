@@ -92,6 +92,12 @@ export async function readPersistedUiState(
 
 export function decodePersistedUiState(parsed: unknown): LegacyPersistedUiState {
   const candidate = validateUiState(parsed);
+  if (candidate.localePreference !== undefined) {
+    // The fork kept the locale in ui-state; the renderer owns it now
+    // (localStorage `pi-gui:locale`), so the legacy value is dropped instead of
+    // failing the whole file.
+    console.warn("[app-store] dropped legacy ui-state localePreference");
+  }
 
   return {
     version: toPersistedVersion(candidate.version),
@@ -131,7 +137,7 @@ export function decodePersistedUiState(parsed: unknown): LegacyPersistedUiState 
     threadGrouping: isThreadGrouping(candidate.threadGrouping)
       ? candidate.threadGrouping
       : undefined,
-    collapsedWorkspaceIds: toStringArray(candidate.collapsedWorkspaceIds),
+    collapsedWorkspaceIds: decodeCollapsedWorkspaceIds(candidate),
     allowMultiple:
       typeof candidate.allowMultiple === "boolean" ? candidate.allowMultiple : undefined,
     enableTransparency:
@@ -168,6 +174,27 @@ export async function writePersistedUiState(
       );
     },
   });
+}
+
+/**
+ * `collapsedWorkspaceIds` is the current shape: a list of collapsed group ids.
+ * The fork persisted an object map keyed by group id instead, and an upgrade has
+ * to honour it or every folded group pops back open.
+ */
+function decodeCollapsedWorkspaceIds(candidate: Record<string, unknown>): string[] | undefined {
+  const ids = toStringArray(candidate.collapsedWorkspaceIds);
+  if (ids !== undefined && ids.length > 0) {
+    return ids;
+  }
+  const legacy = objectRecord(candidate.collapsedWorkspaces);
+  if (!legacy) {
+    return ids;
+  }
+  const migrated = Object.entries(legacy)
+    .filter(([, collapsed]) => collapsed === true)
+    .map(([groupId]) => groupId)
+    .filter((groupId) => groupId.length > 0);
+  return migrated.length > 0 ? migrated : ids;
 }
 
 /** Layouts are per-task conveniences: one bad layout must not block the rest of saved UI state. */
@@ -237,6 +264,12 @@ function validateUiState(value: unknown): Record<string, unknown> {
       "orchestrationChildren",
       "composerAttachmentsBySession",
       "transcripts",
+      // Legacy fork fields: reading a profile written by the pre-merge fork must
+      // not abort startup (an unknown field used to block persistence entirely).
+      // collapsedWorkspaces is migrated by decodeCollapsedWorkspaceIds below and
+      // localePreference has no successor here (the renderer owns the locale).
+      "collapsedWorkspaces",
+      "localePreference",
     ],
     "ui-state",
   );
