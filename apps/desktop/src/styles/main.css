@@ -3454,28 +3454,6 @@ mark.thread-find-active {
 
 /* ---- Background-image settings controls --------------------------------- */
 
-.settings-pill-row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-.settings-pill {
-  padding: 8px 12px;
-  border-radius: var(--radius-pill);
-  border: 1px solid var(--line);
-  background: var(--surface-muted);
-  color: var(--text);
-  font-size: 13px;
-  font-weight: 560;
-}
-
-.settings-pill--active {
-  border-color: var(--accent-tint-border);
-  background: var(--accent-tint-bg);
-  color: var(--text-strong);
-}
-
 .settings-number-row {
   display: flex;
   align-items: center;

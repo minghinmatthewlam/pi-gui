@@ -12,6 +12,7 @@ import {
 } from "../../../contracts/background-image";
 import { useTranslation, type MessageKey } from "../../i18n";
 import { SettingsGroup, SettingsRow } from "./settings-utils";
+import { SettingsSegmented, SettingsSelect, SettingsSwitch } from "./settings-controls";
 
 interface BackgroundImageSectionProps {
   readonly backgroundImage: BackgroundImageSettings;
@@ -23,28 +24,21 @@ interface BackgroundImageSectionProps {
   readonly onClearBackgroundImageFile: () => void;
 }
 
-/** Pill toggle used for the source and the placement enums. */
-const settingsPill = (active: boolean): string =>
-  `settings-pill${active ? " settings-pill--active" : ""}`;
 const SOURCE_OPTIONS: {
   kind: BackgroundImageSettings["sourceKind"];
   labelKey: MessageKey;
-  descriptionKey: MessageKey;
 }[] = [
   {
     kind: "none",
     labelKey: "appearance.sourceNone",
-    descriptionKey: "appearance.sourceNoneDescription",
   },
   {
     kind: "url",
     labelKey: "appearance.sourceUrl",
-    descriptionKey: "appearance.sourceUrlDescription",
   },
   {
     kind: "file",
     labelKey: "appearance.sourceFile",
-    descriptionKey: "appearance.sourceFileDescription",
   },
 ];
 
@@ -114,6 +108,15 @@ export function BackgroundImageSection({
   const { t } = useTranslation();
   const hasFile = Boolean(backgroundImage.file);
   const localImageName = backgroundImage.file?.name;
+  const handleSourceKindChange = (kind: BackgroundImageSettings["sourceKind"]) => {
+    // Choosing "file" while nothing is stored yet is a request to pick one.
+    if (kind === "file" && !hasFile) {
+      onPickBackgroundImageFile();
+      return;
+    }
+    onSetBackgroundImage({ sourceKind: kind });
+  };
+
   const showPlacement =
     backgroundImage.sourceKind === "url"
       ? Boolean(normalizeBackgroundImageUrl(backgroundImage.url))
@@ -129,11 +132,10 @@ export function BackgroundImageSection({
           title={t("appearance.enableBackground")}
           description={t("appearance.enableBackgroundDescription")}
         >
-          <input
-            aria-label={t("appearance.enableBackground")}
-            type="checkbox"
+          <SettingsSwitch
             checked={backgroundImage.enabled}
-            onChange={(event) => onSetBackgroundImage({ enabled: event.currentTarget.checked })}
+            label={t("appearance.enableBackground")}
+            onChange={(enabled) => onSetBackgroundImage({ enabled })}
           />
         </SettingsRow>
 
@@ -141,25 +143,15 @@ export function BackgroundImageSection({
           title={t("appearance.imageSource")}
           description={t("appearance.imageSourceDescription")}
         >
-          <div className="settings-pill-row">
-            {SOURCE_OPTIONS.map((option) => (
-              <button
-                aria-pressed={backgroundImage.sourceKind === option.kind}
-                className={settingsPill(backgroundImage.sourceKind === option.kind)}
-                key={option.kind}
-                type="button"
-                onClick={() => {
-                  if (option.kind === "file" && !hasFile) {
-                    onPickBackgroundImageFile();
-                    return;
-                  }
-                  onSetBackgroundImage({ sourceKind: option.kind });
-                }}
-              >
-                {t(option.labelKey)}
-              </button>
-            ))}
-          </div>
+          <SettingsSegmented
+            label={t("appearance.imageSource")}
+            options={SOURCE_OPTIONS.map((option) => ({
+              value: option.kind,
+              label: t(option.labelKey),
+            }))}
+            value={backgroundImage.sourceKind}
+            onChange={handleSourceKindChange}
+          />
         </SettingsRow>
 
         {backgroundImage.sourceKind === "url" ? (
@@ -219,22 +211,15 @@ export function BackgroundImageSection({
               description={t("appearance.positionDescription")}
             >
               <div className="settings-field">
-                <select
-                  aria-label={t("appearance.positionLabel")}
-                  className="settings-select"
+                <SettingsSelect
+                  label={t("appearance.positionLabel")}
+                  options={POSITION_KEYS.map((value) => ({
+                    value,
+                    label: t(POSITION_LABEL_KEYS[value]),
+                  }))}
                   value={backgroundImage.position}
-                  onChange={(event) =>
-                    onSetBackgroundImage({
-                      position: event.currentTarget.value as BackgroundImagePosition,
-                    })
-                  }
-                >
-                  {POSITION_KEYS.map((value) => (
-                    <option key={value} value={value}>
-                      {t(POSITION_LABEL_KEYS[value])}
-                    </option>
-                  ))}
-                </select>
+                  onChange={(position) => onSetBackgroundImage({ position })}
+                />
                 {backgroundImage.position === "custom" ? (
                   <div className="settings-number-row">
                     <BackgroundImageNumberField
@@ -263,22 +248,15 @@ export function BackgroundImageSection({
               description={t("appearance.imageSizeDescription")}
             >
               <div className="settings-field">
-                <select
-                  aria-label={t("appearance.imageSizeLabel")}
-                  className="settings-select"
+                <SettingsSelect
+                  label={t("appearance.imageSizeLabel")}
+                  options={SIZE_KEYS.map((value) => ({
+                    value,
+                    label: t(SIZE_LABEL_KEYS[value]),
+                  }))}
                   value={backgroundImage.sizeMode}
-                  onChange={(event) =>
-                    onSetBackgroundImage({
-                      sizeMode: event.currentTarget.value as BackgroundImageSizeMode,
-                    })
-                  }
-                >
-                  {SIZE_KEYS.map((value) => (
-                    <option key={value} value={value}>
-                      {t(SIZE_LABEL_KEYS[value])}
-                    </option>
-                  ))}
-                </select>
+                  onChange={(sizeMode) => onSetBackgroundImage({ sizeMode })}
+                />
                 {backgroundImage.sizeMode === "custom" ? (
                   <BackgroundImageNumberField
                     label={t("appearance.customWidth")}
@@ -294,44 +272,30 @@ export function BackgroundImageSection({
             </SettingsRow>
 
             <SettingsRow title={t("appearance.fill")} description={t("appearance.fillDescription")}>
-              <select
-                aria-label={t("appearance.fillLabel")}
-                className="settings-select"
+              <SettingsSelect
+                label={t("appearance.fillLabel")}
+                options={REPEAT_KEYS.map((value) => ({
+                  value,
+                  label: t(REPEAT_LABEL_KEYS[value]),
+                }))}
                 value={backgroundImage.repeat}
-                onChange={(event) =>
-                  onSetBackgroundImage({
-                    repeat: event.currentTarget.value as BackgroundImageRepeat,
-                  })
-                }
-              >
-                {REPEAT_KEYS.map((value) => (
-                  <option key={value} value={value}>
-                    {t(REPEAT_LABEL_KEYS[value])}
-                  </option>
-                ))}
-              </select>
+                onChange={(repeat) => onSetBackgroundImage({ repeat })}
+              />
             </SettingsRow>
 
             <SettingsRow
               title={t("appearance.blendMode")}
               description={t("appearance.blendModeDescription")}
             >
-              <select
-                aria-label={t("appearance.blendModeLabel")}
-                className="settings-select"
+              <SettingsSelect
+                label={t("appearance.blendModeLabel")}
+                options={BLEND_MODE_KEYS.map((value) => ({
+                  value,
+                  label: t(BLEND_MODE_LABEL_KEYS[value]),
+                }))}
                 value={backgroundImage.blendMode}
-                onChange={(event) =>
-                  onSetBackgroundImage({
-                    blendMode: event.currentTarget.value as BackgroundImageBlendMode,
-                  })
-                }
-              >
-                {BLEND_MODE_KEYS.map((value) => (
-                  <option key={value} value={value}>
-                    {t(BLEND_MODE_LABEL_KEYS[value])}
-                  </option>
-                ))}
-              </select>
+                onChange={(blendMode) => onSetBackgroundImage({ blendMode })}
+              />
             </SettingsRow>
 
             <SettingsRow
@@ -348,13 +312,10 @@ export function BackgroundImageSection({
               title={t("appearance.frontLayer")}
               description={t("appearance.frontLayerDescription")}
             >
-              <input
-                aria-label={t("appearance.frontLayer")}
-                type="checkbox"
+              <SettingsSwitch
                 checked={backgroundImage.frontLayer}
-                onChange={(event) =>
-                  onSetBackgroundImage({ frontLayer: event.currentTarget.checked })
-                }
+                label={t("appearance.frontLayer")}
+                onChange={(frontLayer) => onSetBackgroundImage({ frontLayer })}
               />
             </SettingsRow>
           </>
