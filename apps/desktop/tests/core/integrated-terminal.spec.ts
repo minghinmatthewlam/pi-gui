@@ -134,6 +134,45 @@ test("persists the integrated terminal shell setting", async () => {
   }
 });
 
+test("moves by words with Alt+ArrowLeft and Alt+ArrowRight in the terminal", async () => {
+  const userDataDir = await makeUserDataDir();
+  const workspacePath = await makeWorkspace("terminal-word-navigation");
+  const harness = await launchDesktop(userDataDir, {
+    initialWorkspaces: [workspacePath],
+  });
+
+  try {
+    const window = await harness.firstWindow();
+    await waitForWorkspaceByPath(window, workspacePath);
+    await createNamedThread(window, "Terminal word navigation thread");
+    await selectSidePanel(window, "Terminal");
+
+    const terminal = window.getByTestId("integrated-terminal");
+    await expect(terminal).toBeVisible();
+    await terminal.locator(".xterm").click();
+    await expect(terminal.locator(".xterm-rows")).toContainText("terminal-word-navigation", {
+      timeout: 15_000,
+    });
+
+    // The quotes make the command line differ from its output, so these assertions
+    // verify what the shell executed rather than just matching the echoed input.
+    await window.keyboard.type("echo 'PI_WORD_LEFT' alpha beta");
+    await window.keyboard.press("Alt+ArrowLeft");
+    await window.keyboard.type("gamma ");
+    await window.keyboard.press("Enter");
+    await expect(terminal.locator(".xterm-rows")).toContainText("PI_WORD_LEFT alpha gamma beta");
+
+    await window.keyboard.type("echo 'PI_WORD_RIGHT' alpha beta");
+    await window.keyboard.press("Alt+ArrowLeft");
+    await window.keyboard.press("Alt+ArrowRight");
+    await window.keyboard.type(" gamma");
+    await window.keyboard.press("Enter");
+    await expect(terminal.locator(".xterm-rows")).toContainText("PI_WORD_RIGHT alpha beta gamma");
+  } finally {
+    await harness.close();
+  }
+});
+
 test("pastes clipboard text into the integrated terminal once", async () => {
   const userDataDir = await makeUserDataDir();
   const workspacePath = await makeWorkspace("terminal-paste-once");

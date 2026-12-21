@@ -259,6 +259,13 @@ export function TerminalPanel({ workspace, sessionId, onHide }: TerminalPanelPro
         });
         return false;
       }
+      const wordSequence = terminalWordSequenceForEvent(event);
+      if (wordSequence) {
+        void api.writeTerminal(activeSession.id, wordSequence).catch((error: unknown) => {
+          setError(error instanceof Error ? error.message : String(error));
+        });
+        return false;
+      }
       if (api.platform !== "darwin" && event.ctrlKey && !event.metaKey && !event.altKey) {
         // Hand these chords back to the browser instead of letting xterm turn them into
         // control characters: paste (Ctrl+V on Windows, Ctrl+Shift+V on Linux, where
@@ -416,6 +423,15 @@ function updateSession(
       session.id === terminalId ? update(session) : session,
     ),
   };
+}
+
+function terminalWordSequenceForEvent(event: KeyboardEvent): string | undefined {
+  // Use the common shell word-motion sequences for unmodified Alt/Option arrows.
+  if (event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
+    if (event.key === "ArrowLeft") return "\u001bb";
+    if (event.key === "ArrowRight") return "\u001bf";
+  }
+  return undefined;
 }
 
 function macTerminalSequenceForEvent(event: KeyboardEvent): string | undefined {
