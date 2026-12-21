@@ -58,6 +58,7 @@ import {
   type PiDesktopApi,
 } from "../../../contracts/ipc";
 import { formatRelativeTime } from "../../lib/string-utils";
+import { PiHistorySection } from "./pi-history-section";
 import { PaneResizeHandle, type PaneWidthBounds } from "../../ui/pane-resize-handle";
 import { usePersistedPaneWidth } from "../../ui/use-persisted-pane-width";
 import { sessionLastInteractedAt } from "../../../contracts/thread-recency";
@@ -732,6 +733,14 @@ export function Sidebar(props: SidebarProps) {
           </DndContext>
         )}
       </div>
+      <PiHistorySection
+        api={api}
+        onOpenProject={(path) => {
+          void api.addWorkspacePath(path).catch((error: unknown) => {
+            console.error("[renderer] addWorkspacePath failed", error);
+          });
+        }}
+      />
     </aside>
   );
 }
