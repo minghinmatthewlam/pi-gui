@@ -1,7 +1,8 @@
 import type { MouseEvent as ReactMouseEvent, ReactNode } from "react";
 import type { AppView, WorkspaceRecord, WorktreeRecord } from "../../contracts/desktop-state";
 import { getSidePanelToggleShortcutLabel, type PiDesktopApi } from "../../contracts/ipc";
-import { SidePanelIcon } from "../ui/icons";
+import { FullWidthIcon, SidePanelIcon } from "../ui/icons";
+import { useTranscriptWidth } from "../features/conversation/use-transcript-width";
 
 interface TopbarProps {
   readonly activeView: AppView;
@@ -38,6 +39,11 @@ export function Topbar({
       console.error("[renderer] toggleWindowMaximize failed", error);
     });
   };
+  const { wide: transcriptWide, toggle: toggleTranscriptWidth } = useTranscriptWidth();
+  const transcriptWidthLabel = transcriptWide
+    ? "Fit transcript to the reading width"
+    : "Stretch transcript to the full width";
+
   const checkoutLabel =
     selectedWorkspace?.kind === "worktree"
       ? (selectedWorktree?.name ?? selectedWorkspace.branchName ?? selectedWorkspace.name)
@@ -74,6 +80,21 @@ export function Topbar({
       <div className="topbar__actions">
         {children}
         {editorControl}
+        <div className="shortcut-tooltip-wrap topbar__tooltip-wrap">
+          <button
+            type="button"
+            aria-label={transcriptWidthLabel}
+            aria-pressed={transcriptWide}
+            data-testid="transcript-width-toggle"
+            className={`icon-button topbar__icon${transcriptWide ? " icon-button--active" : ""}`}
+            onClick={toggleTranscriptWidth}
+          >
+            <FullWidthIcon />
+          </button>
+          <span className="shortcut-tooltip topbar__tooltip" role="tooltip">
+            <span>{transcriptWidthLabel}</span>
+          </span>
+        </div>
         {!panelVisible ? (
           <div className="shortcut-tooltip-wrap topbar__tooltip-wrap">
             <button

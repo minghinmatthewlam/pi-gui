@@ -62,6 +62,45 @@
   margin: 0 auto;
 }
 
+/*
+ * Full-width transcript (topbar toggle). Three caps stack up on a thread — the
+ * thread wrapper (920px), the transcript (768px) and the composer column — so a
+ * wide transcript lifts all of them. Settings, skills and the new-thread surface
+ * reuse `.conversation` for their own columns and stay untouched.
+ */
+html.has-wide-transcript .canvas--thread {
+  --thread-column: max(0px, 100% - 2 * var(--thread-gutter));
+}
+
+html.has-wide-transcript .conversation--thread,
+html.has-wide-transcript .composer:not(.new-thread__composer) .conversation--composer {
+  width: 100%;
+}
+
+html.has-wide-transcript .timeline {
+  max-width: 100%;
+}
+
+/*
+ * The column changes width when the toggle flips, so let it follow the slow
+ * motion token instead of snapping. Dragging a pane resizer opts out, otherwise
+ * the column would trail the pointer.
+ */
+.conversation--thread,
+.composer:not(.new-thread__composer) .conversation--composer,
+.timeline {
+  transition:
+    width var(--motion-slow) var(--ease-out),
+    max-width var(--motion-slow) var(--ease-out);
+}
+
+.shell:has(.sidebar__resize-handle[data-resizing="true"]) .conversation--thread,
+.shell:has(.sidebar__resize-handle[data-resizing="true"]) .timeline,
+.main:has(.workbench__resize-handle[data-resizing="true"]) .conversation--thread,
+.main:has(.workbench__resize-handle[data-resizing="true"]) .timeline {
+  transition: none;
+}
+
 .conversation--thread {
   display: flex;
   flex: 1 1 auto;
