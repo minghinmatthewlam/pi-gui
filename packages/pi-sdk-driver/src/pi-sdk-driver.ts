@@ -1,9 +1,11 @@
+import { join } from "node:path";
 import type {
   SessionCatalogSnapshot,
   WorkspaceCatalogSnapshot,
   WorkspaceId,
 } from "@pi-gui/catalogs";
 import type {
+  DiscoverPiProjectsResult,
   NavigateSessionTreeOptions,
   NavigateSessionTreeResult,
   SessionQueuedMessage,
@@ -29,6 +31,11 @@ import {
   type PiSdkDriverOptions,
   type SyncWorkspaceResult,
 } from "./session-supervisor.js";
+import { SessionManager } from "@earendil-works/pi-coding-agent";
+import {
+  aggregateDiscoveredProjects,
+  readWorkspaceHistoryProjects,
+} from "./pi-project-discovery.js";
 import { RuntimeSupervisor, type RuntimeSupervisorOptions } from "./runtime-supervisor.js";
 import { createRuntimeDependencies } from "./runtime-deps.js";
 import { generateThreadTitle, type GenerateThreadTitleOptions } from "./thread-title-generator.js";
@@ -156,6 +163,21 @@ export class PiSdkDriver implements SessionDriver {
 
   listWorkspaces(): Promise<WorkspaceCatalogSnapshot> {
     return this.supervisor.listWorkspaces();
+  }
+
+  /**
+   * Project folders pi has been used in, read from this driver's agent dir plus
+   * the optional `pi-workspace-history` extension index. Read-only: nothing is
+   * created and no project folder is touched beyond a directory read, so
+   * projects that were deleted still show up.
+   */
+  async discoverPiProjects(): Promise<DiscoverPiProjectsResult> {
+    const sessions = await SessionManager.listAll(join(this.agentDir, "sessions"));
+    const history = await readWorkspaceHistoryProjects(this.agentDir);
+    return aggregateDiscoveredProjects(
+      sessions.map((session) => ({ cwd: session.cwd, modified: session.modified })),
+      history,
+    );
   }
 
   listSessions(workspaceId?: WorkspaceId): Promise<SessionCatalogSnapshot> {

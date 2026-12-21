@@ -394,6 +394,27 @@ export type SessionDriverEvent =
 export type SessionEventListener = (event: SessionDriverEvent) => void | Promise<void>;
 export type Unsubscribe = () => void;
 
+/**
+ * A directory pi has been used in, as recorded by pi's own session store. The
+ * desktop sidebar offers these as project folders that are not open yet.
+ */
+export interface DiscoveredPiProject {
+  /** Working directory recorded by pi, as stored (not normalized for display). */
+  readonly path: string;
+  /** Folder name shown in the sidebar. */
+  readonly name: string;
+  /** Sessions pi recorded for this directory; 0 for history-only entries. */
+  readonly sessionCount: number;
+  /** ISO timestamp of the most recent activity, when pi recorded one. */
+  readonly lastUsedAt: string | undefined;
+}
+
+export interface DiscoverPiProjectsResult {
+  readonly projects: readonly DiscoveredPiProject[];
+  /** When the scan ran, so callers can age out cached results. */
+  readonly scannedAt: string;
+}
+
 export interface SessionDriver {
   createSession(workspace: WorkspaceRef, options?: CreateSessionOptions): Promise<SessionSnapshot>;
   validateForkSession(sourceRef: SessionRef, options: ForkSessionOptions): Promise<void>;

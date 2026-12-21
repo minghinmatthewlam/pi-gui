@@ -101,6 +101,7 @@ import {
   type BackgroundImageSettings,
 } from "../../contracts/background-image";
 import type { BackgroundImageSourcePayload } from "../../contracts/ipc";
+import type { DiscoverPiProjectsResult } from "@pi-gui/session-driver/types";
 import { AttachmentStore } from "../persistence/attachment-store";
 import {
   BackgroundImageFileStore,
@@ -1580,6 +1581,12 @@ export class DesktopAppStore {
       console.error("[app-store] background image copy cleanup failed", error);
     });
     return this.emit();
+  }
+
+  /** Project folders pi has been used in; read-only, so deleted folders still list. */
+  async discoverPiProjects(): Promise<DiscoverPiProjectsResult> {
+    await this.initialize();
+    return this.driver.discoverPiProjects();
   }
 
   async readBackgroundImageSource(): Promise<BackgroundImageSourcePayload | null> {

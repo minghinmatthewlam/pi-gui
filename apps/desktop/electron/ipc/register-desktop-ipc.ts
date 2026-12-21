@@ -92,6 +92,7 @@ type StateOwner = Pick<
   | "setBackgroundImageFileFromBytes"
   | "clearBackgroundImageFile"
   | "readBackgroundImageSource"
+  | "discoverPiProjects"
 >;
 
 type WorkspaceOwner = Pick<
@@ -425,6 +426,10 @@ export function registerDesktopIpc({
   ipcMain.handle(desktopIpc.clearBackgroundImageFile, (event) =>
     run(event, () => owners.state.clearBackgroundImageFile()),
   );
+  ipcMain.handle(desktopIpc.discoverPiProjects, (event) => {
+    windows.windowForSender(event.sender);
+    return owners.state.discoverPiProjects();
+  });
   ipcMain.handle(desktopIpc.readBackgroundImageSource, (event) => {
     windows.windowForSender(event.sender);
     return owners.state.readBackgroundImageSource();

@@ -6,6 +6,7 @@ import type {
   ExtensionViewMessage,
   ExtensionViewCatalogChange,
 } from "./extension-views";
+import type { DiscoverPiProjectsResult } from "@pi-gui/session-driver/types";
 import type { RuntimeSettingsSnapshot } from "@pi-gui/session-driver/runtime-types";
 import type { ExtensionActionEffect, ExtensionActionRequest } from "./extension-actions";
 import type {
@@ -276,6 +277,7 @@ export const desktopIpc = {
   saveCompressedBackgroundImage: "pi-gui:save-compressed-background-image",
   clearBackgroundImageFile: "pi-gui:clear-background-image-file",
   readBackgroundImageSource: "pi-gui:read-background-image-source",
+  discoverPiProjects: "pi-gui:discover-pi-projects",
   themeChanged: "pi-gui:theme-changed",
   windowFocused: "pi-gui:window-focused",
   ping: "app:ping",
@@ -885,6 +887,7 @@ export interface PiDesktopApi {
   saveCompressedBackgroundImage(token: string, data: string): Promise<DesktopAppState>;
   clearBackgroundImageFile(): Promise<DesktopAppState>;
   readBackgroundImageSource(): Promise<BackgroundImageSourcePayload | null>;
+  discoverPiProjects(): Promise<DiscoverPiProjectsResult>;
   ensureTerminalPanel(
     workspaceId: string,
     terminalScopeId: string,
