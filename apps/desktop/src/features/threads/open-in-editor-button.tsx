@@ -98,6 +98,15 @@ export function OpenInEditorButton({ state, onOpenFolder }: OpenInEditorButtonPr
               <span className="open-in-editor__item-label">Open folder</span>
             </button>
           ) : null}
+          <button
+            className="open-in-editor__item"
+            role="menuitem"
+            type="button"
+            disabled={state.loading || state.busy}
+            onClick={state.refreshEditors}
+          >
+            Refresh editors
+          </button>
           {state.error ? <p className="open-in-editor__error">{state.error}</p> : null}
         </div>
       ) : null}

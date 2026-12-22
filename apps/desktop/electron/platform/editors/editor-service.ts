@@ -87,7 +87,8 @@ export class EditorService {
     };
   }
 
-  async list(): Promise<DesktopEditorList> {
+  async list(force = false): Promise<DesktopEditorList> {
+    if (force) this.detection = undefined;
     return this.describe(await this.detect());
   }
 

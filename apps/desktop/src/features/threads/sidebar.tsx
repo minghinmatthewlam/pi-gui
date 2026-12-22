@@ -59,6 +59,7 @@ import {
 } from "../../../contracts/ipc";
 import { formatRelativeTime } from "../../lib/string-utils";
 import { PiHistorySection } from "./pi-history-section";
+import { ProjectEditorActions } from "./project-editor-actions";
 import { PaneResizeHandle, type PaneWidthBounds } from "../../ui/pane-resize-handle";
 import { usePersistedPaneWidth } from "../../ui/use-persisted-pane-width";
 import { sessionLastInteractedAt } from "../../../contracts/thread-recency";
@@ -906,6 +907,10 @@ function WorkspaceFolderContent(
             </button>
             {wsMenu.workspaceMenuId === workspace.id ? (
               <div className="workspace-menu">
+                <ProjectEditorActions
+                  api={api}
+                  open={(editorId) => api.openWorkspaceInEditor(workspace.id, editorId)}
+                />
                 <button
                   className="workspace-menu__item"
                   type="button"

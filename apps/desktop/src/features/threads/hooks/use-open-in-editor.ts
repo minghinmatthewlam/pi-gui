@@ -20,6 +20,7 @@ export interface OpenInEditorState {
   readonly targetEditorId: string | undefined;
   readonly wrapRef: RefObject<HTMLDivElement | null>;
   readonly toggleMenu: () => void;
+  readonly refreshEditors: () => void;
   readonly openIn: () => void;
   /** Changes the main button's target without launching anything. */
   readonly selectEditor: (editorId: string) => void;
@@ -86,6 +87,20 @@ export function useOpenInEditor(params: UseOpenInEditorParams): OpenInEditorStat
       window.removeEventListener("keydown", handleKeyDown);
     };
   }, [menuOpen]);
+
+  const refreshEditors = useCallback(() => {
+    if (!api || loading) return;
+    setLoading(true);
+    setError(undefined);
+    void api
+      .listEditors(true)
+      .then(setList)
+      .catch((cause: unknown) => {
+        console.error("[renderer] editor rescan failed", cause);
+        setError("Could not refresh editors. Try again.");
+      })
+      .finally(() => setLoading(false));
+  }, [api, loading]);
 
   const toggleMenu = useCallback(() => {
     // Opening the menu is the start of a new attempt, so a previous failure
@@ -184,6 +199,7 @@ export function useOpenInEditor(params: UseOpenInEditorParams): OpenInEditorStat
     targetEditorId: preferred?.id,
     wrapRef,
     toggleMenu,
+    refreshEditors,
     openIn,
     selectEditor,
   };

@@ -1,6 +1,8 @@
-import { useMemo, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useSyncExternalStore } from "react";
 import type { TranscriptMessage } from "../../../contracts/timeline-types";
 import { useTranslation } from "../../i18n";
+import { PaneResizeHandle } from "../../ui/pane-resize-handle";
+import { usePersistedPaneWidth } from "../../ui/use-persisted-pane-width";
 import { getPromptRailVisible, subscribePromptRail } from "./prompt-rail-store";
 
 export interface PromptRailEntry {
@@ -45,6 +47,16 @@ export function PromptRail({
   const { t } = useTranslation();
   const visible = usePromptRailVisible();
   const entries = useMemo(() => buildPromptRailEntries(transcript), [transcript]);
+  const [width, setWidth] = usePersistedPaneWidth("pi-gui.prompt-rail-width", {
+    min: 180,
+    max: 360,
+  });
+  useEffect(() => {
+    document.documentElement.style.setProperty("--prompt-rail-width", `${width ?? 220}px`);
+    return () => {
+      document.documentElement.style.removeProperty("--prompt-rail-width");
+    };
+  }, [width]);
   if (!visible || entries.length < 2) {
     return null;
   }
@@ -54,6 +66,15 @@ export function PromptRail({
       className="prompt-rail"
       data-testid="timeline-context-rail"
     >
+      <PaneResizeHandle
+        className="prompt-rail__resize-handle"
+        label="Resize prompt navigation"
+        controls="timeline-context-rail"
+        edge="left"
+        bounds={() => ({ min: 180, max: 360 })}
+        onResize={setWidth}
+        onReset={() => setWidth(undefined)}
+      />
       <div className="prompt-rail__title">{t("timeline.prompts")}</div>
       <ol className="prompt-rail__list">
         {entries.map((entry) => (

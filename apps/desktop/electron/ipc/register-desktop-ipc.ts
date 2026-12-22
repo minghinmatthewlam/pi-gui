@@ -489,10 +489,34 @@ export function registerDesktopIpc({
   ipcMain.handle(desktopIpc.openWorkspaceInFinder, async (event, rawWorkspaceId: unknown) => {
     await shell.openPath(requireWorkspacePath(event, rawWorkspaceId));
   });
-  ipcMain.handle(desktopIpc.listEditors, (event) => {
+  ipcMain.handle(desktopIpc.listEditors, (event, force: unknown) => {
     windows.windowForSender(event.sender);
-    return capabilities.editors.list();
+    if (force !== undefined && typeof force !== "boolean") {
+      throw new TypeError("force must be a boolean");
+    }
+    return capabilities.editors.list(force === true);
   });
+  ipcMain.handle(
+    desktopIpc.openDiscoveredProject,
+    async (event, rawPath: unknown, rawEditor: unknown) => {
+      windows.windowForSender(event.sender);
+      const requestedPath = expectNonEmptyString(rawPath, "projectPath");
+      const discovered = await owners.state.discoverPiProjects();
+      const key = (value: string) => {
+        const normalized = path.resolve(value);
+        return process.platform === "win32" ? normalized.toLowerCase() : normalized;
+      };
+      const project = discovered.projects.find((entry) => key(entry.path) === key(requestedPath));
+      if (!project)
+        throw new Error("The project is no longer in pi history. Rescan and try again.");
+      if (rawEditor !== undefined) {
+        await capabilities.editors.open(project.path, expectNonEmptyString(rawEditor, "editorId"));
+      } else {
+        const error = await shell.openPath(project.path);
+        if (error) throw new Error(error);
+      }
+    },
+  );
   ipcMain.handle(desktopIpc.setPreferredEditor, (event, rawEditorId: unknown) => {
     windows.windowForSender(event.sender);
     return capabilities.editors.select(expectNonEmptyString(rawEditorId, "editorId"));
