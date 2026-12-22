@@ -1267,3 +1267,14 @@
 .row-resize-handle::after {
   inset: 2px 0;
 }
+
+.pi-history__context-menu {
+  position: fixed;
+  z-index: 1000;
+  right: auto;
+  width: max-content;
+  min-width: min(240px, calc(100vw - 8px));
+  max-width: min(320px, calc(100vw - 8px));
+  max-height: calc(100vh - 8px);
+  overflow-y: auto;
+}

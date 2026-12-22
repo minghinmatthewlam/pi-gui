@@ -68,7 +68,7 @@ export function PromptRail({
     >
       <PaneResizeHandle
         className="prompt-rail__resize-handle"
-        label="Resize prompt navigation"
+        label={t("sidebar.workspace.resizePromptRail")}
         controls="timeline-context-rail"
         edge="left"
         bounds={() => ({ min: 180, max: 360 })}

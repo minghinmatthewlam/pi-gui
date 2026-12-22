@@ -75,6 +75,7 @@ import {
   expectExtensionActionRequest,
 } from "./request-validation";
 import { runExtensionAction, type AppOperationHost } from "../extensions/app-operations";
+import { normalizeProjectKey } from "@pi-gui/pi-sdk-driver";
 
 type StateOwner = Pick<
   DesktopAppStore,
@@ -502,10 +503,7 @@ export function registerDesktopIpc({
       windows.windowForSender(event.sender);
       const requestedPath = expectNonEmptyString(rawPath, "projectPath");
       const discovered = await owners.state.discoverPiProjects();
-      const key = (value: string) => {
-        const normalized = path.resolve(value);
-        return process.platform === "win32" ? normalized.toLowerCase() : normalized;
-      };
+      const key = normalizeProjectKey;
       const project = discovered.projects.find((entry) => key(entry.path) === key(requestedPath));
       if (!project)
         throw new Error("The project is no longer in pi history. Rescan and try again.");

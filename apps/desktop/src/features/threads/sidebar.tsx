@@ -43,6 +43,7 @@ import {
   ChevronRightIcon,
   CustomizeSidebarIcon,
   ExtensionIcon,
+  MoreIcon,
   FolderIcon,
   PinIcon,
   PlusIcon,
@@ -60,6 +61,7 @@ import {
 import { formatRelativeTime } from "../../lib/string-utils";
 import { PiHistorySection } from "./pi-history-section";
 import { ProjectEditorActions } from "./project-editor-actions";
+import { useTranslation } from "../../i18n";
 import { PaneResizeHandle, type PaneWidthBounds } from "../../ui/pane-resize-handle";
 import { usePersistedPaneWidth } from "../../ui/use-persisted-pane-width";
 import { sessionLastInteractedAt } from "../../../contracts/thread-recency";
@@ -142,6 +144,7 @@ const ThreadListContext = createContext<
 >(undefined);
 
 export function Sidebar(props: SidebarProps) {
+  const { t } = useTranslation();
   const {
     activeView,
     selectedWorkspace,
@@ -468,7 +471,7 @@ export function Sidebar(props: SidebarProps) {
           onClick={() => onNewThread()}
         >
           <PlusIcon />
-          <span>New thread</span>
+          <span>{t("sidebar.workspace.newThread")}</span>
         </button>
 
         <div className="sidebar__nav">
@@ -808,6 +811,7 @@ interface DragHandleProps {
 function WorkspaceFolderContent(
   props: WorkspaceFolderProps & { readonly dragHandleProps?: DragHandleProps },
 ) {
+  const { t } = useTranslation();
   const {
     workspace,
     threads,
@@ -870,6 +874,68 @@ function WorkspaceFolderContent(
           <span className="workspace-row__name">{workspace.name}</span>
         </button>
         <span className="workspace-row__actions">
+          <ProjectEditorActions
+            api={api}
+            label={t("sidebar.workspace.actionsFor", { name: workspace.name })}
+            menuItemPrefix="sidebar.workspace.openInEditor"
+            openFolderLabel="sidebar.workspace.openFolder"
+            refreshLabel="sidebar.workspace.refreshEditors"
+            refreshingLabel="sidebar.workspace.refreshingEditors"
+            open={(editorId) => api.openWorkspaceInEditor(workspace.id, editorId)}
+            onOpenFolder={() => api.openWorkspaceInFinder(workspace.id)}
+            trigger={<MoreIcon />}
+            extraItems={
+              <>
+                <div className="workspace-menu__divider" role="separator" />
+                {linkedWorktree ? (
+                  <button
+                    className="workspace-menu__item workspace-menu__item--danger"
+                    type="button"
+                    onClick={(event) =>
+                      wsMenu.runWorkspaceMenuAction(event, () =>
+                        wsMenu.removeWorktree(
+                          linkedWorktree.rootWorkspaceId || workspace.id,
+                          linkedWorktree,
+                        ),
+                      )
+                    }
+                  >
+                    {t("sidebar.workspace.removeWorktree")}
+                  </button>
+                ) : (
+                  <button
+                    className="workspace-menu__item"
+                    type="button"
+                    onClick={(event) =>
+                      wsMenu.runWorkspaceMenuAction(event, () =>
+                        wsMenu.createWorktree(workspace.id),
+                      )
+                    }
+                  >
+                    {t("sidebar.workspace.createWorktree")}
+                  </button>
+                )}
+                <button
+                  className="workspace-menu__item"
+                  type="button"
+                  onClick={(event) =>
+                    wsMenu.runWorkspaceMenuAction(event, () => wsMenu.startRename(workspace))
+                  }
+                >
+                  {t("sidebar.workspace.rename")}
+                </button>
+                <button
+                  className="workspace-menu__item workspace-menu__item--danger"
+                  type="button"
+                  onClick={(event) =>
+                    wsMenu.runWorkspaceMenuAction(event, () => wsMenu.removeWorkspace(workspace))
+                  }
+                >
+                  {t("sidebar.workspace.remove")}
+                </button>
+              </>
+            }
+          />
           {onNewThread ? (
             <button
               aria-label={`New thread in ${workspace.name}`}
@@ -887,92 +953,6 @@ function WorkspaceFolderContent(
               <PlusIcon />
             </button>
           ) : null}
-          <span
-            className="workspace-row__menu-wrap"
-            ref={wsMenu.workspaceMenuId === workspace.id ? wsMenu.workspaceMenuWrapRef : undefined}
-          >
-            <button
-              aria-label={`Workspace actions for ${workspace.name}`}
-              aria-haspopup="menu"
-              className="icon-button workspace-row__menu-button"
-              aria-expanded={wsMenu.workspaceMenuId === workspace.id}
-              type="button"
-              onClick={(event) => {
-                event.preventDefault();
-                event.stopPropagation();
-                wsMenu.openWorkspaceMenu(workspace.id);
-              }}
-            >
-              …
-            </button>
-            {wsMenu.workspaceMenuId === workspace.id ? (
-              <div className="workspace-menu">
-                <ProjectEditorActions
-                  api={api}
-                  open={(editorId) => api.openWorkspaceInEditor(workspace.id, editorId)}
-                />
-                <button
-                  className="workspace-menu__item"
-                  type="button"
-                  onClick={(event) =>
-                    wsMenu.runWorkspaceMenuAction(event, () => {
-                      void api.openWorkspaceInFinder(workspace.id).catch((error: unknown) => {
-                        console.error("[renderer] openWorkspaceInFinder failed", error);
-                      });
-                    })
-                  }
-                >
-                  Open folder
-                </button>
-                {linkedWorktree ? (
-                  <button
-                    className="workspace-menu__item workspace-menu__item--danger"
-                    type="button"
-                    onClick={(event) =>
-                      wsMenu.runWorkspaceMenuAction(event, () =>
-                        wsMenu.removeWorktree(
-                          linkedWorktree.rootWorkspaceId || workspace.id,
-                          linkedWorktree,
-                        ),
-                      )
-                    }
-                  >
-                    Remove worktree
-                  </button>
-                ) : (
-                  <button
-                    className="workspace-menu__item"
-                    type="button"
-                    onClick={(event) =>
-                      wsMenu.runWorkspaceMenuAction(event, () =>
-                        wsMenu.createWorktree(workspace.id),
-                      )
-                    }
-                  >
-                    Create permanent worktree
-                  </button>
-                )}
-                <button
-                  className="workspace-menu__item"
-                  type="button"
-                  onClick={(event) =>
-                    wsMenu.runWorkspaceMenuAction(event, () => wsMenu.startRename(workspace))
-                  }
-                >
-                  Edit name
-                </button>
-                <button
-                  className="workspace-menu__item workspace-menu__item--danger"
-                  type="button"
-                  onClick={(event) =>
-                    wsMenu.runWorkspaceMenuAction(event, () => wsMenu.removeWorkspace(workspace))
-                  }
-                >
-                  Remove
-                </button>
-              </div>
-            ) : null}
-          </span>
         </span>
       </div>
       {wsMenu.workspaceRenameId === workspace.id ? (

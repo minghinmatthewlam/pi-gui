@@ -5,6 +5,7 @@ import { FullWidthIcon, PromptRailIcon, SidePanelIcon } from "../ui/icons";
 import { useTranscriptWidth } from "../features/conversation/use-transcript-width";
 import { usePromptRailVisible } from "../features/conversation/prompt-rail";
 import { setPromptRailVisible } from "../features/conversation/prompt-rail-store";
+import { useTranslation } from "../i18n";
 
 interface TopbarProps {
   readonly activeView: AppView;
@@ -43,10 +44,13 @@ export function Topbar({
   };
   const { wide: transcriptWide, toggle: toggleTranscriptWidth } = useTranscriptWidth();
   const promptRailVisible = usePromptRailVisible();
-  const promptRailLabel = promptRailVisible ? "Hide prompt navigation" : "Show prompt navigation";
+  const { t } = useTranslation();
+  const promptRailLabel = promptRailVisible
+    ? t("topbar.hidePromptNavigation")
+    : t("topbar.showPromptNavigation");
   const transcriptWidthLabel = transcriptWide
-    ? "Fit transcript to the reading width"
-    : "Stretch transcript to the full width";
+    ? t("topbar.fitTranscript")
+    : t("topbar.stretchTranscript");
 
   const checkoutLabel =
     selectedWorkspace?.kind === "worktree"
