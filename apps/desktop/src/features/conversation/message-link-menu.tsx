@@ -159,8 +159,10 @@ export function MessageLinkMenu({
             onClose();
           }}
         >
-          <span className="workspace-menu__icon">{item.icon}</span>
-          <span>{item.label}</span>
+          <span className="workspace-menu__label">
+            <span className="workspace-menu__icon">{item.icon}</span>
+            <span>{item.label}</span>
+          </span>
         </button>
       ))}
     </div>,

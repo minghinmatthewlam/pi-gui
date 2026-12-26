@@ -305,11 +305,11 @@ export const en = {
   "files.openFailed":
     'Could not open "{path}" in project "{project}". The file may be missing or inaccessible.',
   "messageLink.actions": "Link actions",
-  "messageLink.copyPath": "Copy path",
+  "messageLink.copyPath": "Copy",
   "messageLink.copyLink": "Copy link",
   "messageLink.openLink": "Open link",
   "messageLink.showInExplorer": "Show in Explorer",
-  "messageLink.pathCopied": "Path copied",
+  "messageLink.pathCopied": "Copied",
   "messageLink.linkCopied": "Link copied",
   "messageLink.copyFailed": "Could not copy",
   "messageLink.openFailed": "Could not open link",

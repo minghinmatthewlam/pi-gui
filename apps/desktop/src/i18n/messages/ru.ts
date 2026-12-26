@@ -765,11 +765,11 @@ export const ru = {
   "files.openFailed":
     "Не удалось открыть «{path}» в проекте «{project}». Файл отсутствует или недоступен.",
   "messageLink.actions": "Действия со ссылкой",
-  "messageLink.copyPath": "Копировать путь",
+  "messageLink.copyPath": "Копировать",
   "messageLink.copyLink": "Копировать ссылку",
   "messageLink.openLink": "Открыть ссылку",
   "messageLink.showInExplorer": "Показать в проводнике",
-  "messageLink.pathCopied": "Путь скопирован",
+  "messageLink.pathCopied": "Скопировано",
   "messageLink.linkCopied": "Ссылка скопирована",
   "messageLink.copyFailed": "Не удалось скопировать",
   "messageLink.openFailed": "Не удалось открыть ссылку",

@@ -66,10 +66,12 @@ export function FileContextMenu({
           onClose();
         }}
       >
-        <span className="workspace-menu__icon">
-          <FolderIcon />
+        <span className="workspace-menu__label">
+          <span className="workspace-menu__icon">
+            <FolderIcon />
+          </span>
+          <span>Show in Explorer</span>
         </span>
-        <span>Show in Explorer</span>
       </button>
     </div>,
     document.body,

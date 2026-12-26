@@ -32,7 +32,7 @@ async function openHarness() {
   return { harness, workspacePath };
 }
 
-test("file and folder links offer copy path and reveal in Explorer", async () => {
+test("file and folder links offer copy and reveal in Explorer", async () => {
   test.setTimeout(90_000);
   const { harness, workspacePath } = await openHarness();
   try {
@@ -59,13 +59,15 @@ test("file and folder links offer copy path and reveal in Explorer", async () =>
     await fileLink.click({ button: "right" });
     const menu = window.getByRole("menu", { name: "Link actions" });
     await expect(menu).toBeVisible();
-    await expect(menu.getByRole("menuitem")).toHaveText(["Copy path", "Show in Explorer"]);
-    await menu.getByRole("menuitem", { name: "Copy path" }).click();
+    await expect(menu.getByRole("menuitem")).toHaveText(["Copy", "Show in Explorer"]);
+    await expect(menu.locator(".workspace-menu__label")).toHaveCount(2);
+    await menu.screenshot({ path: test.info().outputPath("message-link-menu-file.png") });
+    await menu.getByRole("menuitem", { name: "Copy", exact: true }).click();
     await expect(menu).toHaveCount(0);
     await expect
       .poll(() => harness.electronApp.evaluate(({ clipboard }) => clipboard.readText()))
       .toBe("docs/guide.md");
-    await expect(window.getByTestId("action-feedback")).toContainText("Path copied");
+    await expect(window.getByTestId("action-feedback")).toContainText("Copied");
 
     await fileLink.click({ button: "right" });
     await window
@@ -83,8 +85,8 @@ test("file and folder links offer copy path and reveal in Explorer", async () =>
     const folderLink = assistant.getByRole("button", { name: "docs/", exact: true });
     await folderLink.click({ button: "right" });
     const folderMenu = window.getByRole("menu", { name: "Link actions" });
-    await expect(folderMenu.getByRole("menuitem")).toHaveText(["Copy path", "Show in Explorer"]);
-    await folderMenu.getByRole("menuitem", { name: "Copy path" }).click();
+    await expect(folderMenu.getByRole("menuitem")).toHaveText(["Copy", "Show in Explorer"]);
+    await folderMenu.getByRole("menuitem", { name: "Copy", exact: true }).click();
     await expect
       .poll(() => harness.electronApp.evaluate(({ clipboard }) => clipboard.readText()))
       .toBe("docs");
@@ -100,9 +102,6 @@ test("file and folder links offer copy path and reveal in Explorer", async () =>
         ),
       )
       .toEqual([join(workspacePath, "docs")]);
-
-    await window.emulateMedia({ reducedMotion: "reduce" });
-    await window.screenshot({ path: test.info().outputPath("message-link-menu-file.png") });
   } finally {
     await harness.close();
   }
@@ -128,6 +127,7 @@ test("web links offer copy link and open link", async () => {
     await link.click({ button: "right" });
     const menu = window.getByRole("menu", { name: "Link actions" });
     await expect(menu.getByRole("menuitem")).toHaveText(["Copy link", "Open link"]);
+    await menu.screenshot({ path: test.info().outputPath("message-link-menu-web.png") });
     await menu.getByRole("menuitem", { name: "Copy link" }).click();
     await expect
       .poll(() => harness.electronApp.evaluate(({ clipboard }) => clipboard.readText()))
@@ -148,7 +148,6 @@ test("web links offer copy link and open link", async () => {
       .toEqual(["https://example.com/docs"]);
 
     await window.emulateMedia({ reducedMotion: "reduce" });
-    await window.screenshot({ path: test.info().outputPath("message-link-menu-web.png") });
   } finally {
     await harness.close();
   }
