@@ -2,9 +2,11 @@ import {
   Children,
   isValidElement,
   memo,
+  useCallback,
   useLayoutEffect,
   useMemo,
   useRef,
+  useState,
   type ReactNode,
 } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
@@ -19,6 +21,7 @@ import { MarkdownImage, MarkdownMediaPlayer } from "./markdown-image";
 import { MarkdownMermaid } from "./markdown-mermaid";
 import { parseWorkspaceMediaPath, type PreviewKind } from "./markdown-media";
 import { MarkdownPreview } from "./markdown-preview";
+import { MessageLinkMenu, type MessageLinkMenuTarget } from "./message-link-menu";
 import { rehypeStreamingWords } from "./streaming-words";
 import {
   remarkWorkspaceFileLines,
@@ -35,6 +38,7 @@ interface MarkdownComponentOptions {
   readonly workspaceId?: string;
   readonly workspacePath?: string;
   readonly onOpenWorkspaceFileLine?: (target: WorkspaceFileLine) => void;
+  readonly onLinkMenu?: (target: MessageLinkMenuTarget) => void;
 }
 
 function fencedBlock(children: ReactNode): {
@@ -62,7 +66,7 @@ function previewKind(fence: { language?: string; meta: string }): PreviewKind | 
 }
 
 function markdownComponents(options: MarkdownComponentOptions = {}): Components {
-  const { onOpenWorkspaceFileLine, workspaceId, workspacePath } = options;
+  const { onLinkMenu, onOpenWorkspaceFileLine, workspaceId, workspacePath } = options;
   return {
     pre: ({ children }) => {
       const fence = fencedBlock(children);
@@ -139,13 +143,42 @@ function markdownComponents(options: MarkdownComponentOptions = {}): Components 
             data-testid="workspace-file-link"
             type="button"
             onClick={() => onOpenWorkspaceFileLine(file)}
+            onContextMenu={(event) => {
+              if (!onLinkMenu) return;
+              event.preventDefault();
+              event.stopPropagation();
+              onLinkMenu({
+                kind: "file",
+                path: file.path,
+                workspaceId,
+                x: event.clientX,
+                y: event.clientY,
+                trigger: event.currentTarget,
+              });
+            }}
           >
             {children}
           </button>
         );
       }
       return (
-        <a href={href} rel="noreferrer" target="_blank">
+        <a
+          href={href}
+          rel="noreferrer"
+          target="_blank"
+          onContextMenu={(event) => {
+            if (!onLinkMenu || !href || !/^(https?:|mailto:)/i.test(href)) return;
+            event.preventDefault();
+            event.stopPropagation();
+            onLinkMenu({
+              kind: "link",
+              url: href,
+              x: event.clientX,
+              y: event.clientY,
+              trigger: event.currentTarget,
+            });
+          }}
+        >
           {children}
         </a>
       );
@@ -198,9 +231,17 @@ export const MessageMarkdown = memo(function MessageMarkdown({
     () => [...MATH_PLUGINS, ...(streaming ? [rehypeStreamingWords(text, previousLength)] : [])],
     [streaming, text, previousLength],
   );
+  const [linkMenu, setLinkMenu] = useState<MessageLinkMenuTarget | null>(null);
+  const openLinkMenu = useCallback((target: MessageLinkMenuTarget) => setLinkMenu(target), []);
   const components = useMemo(
-    () => markdownComponents({ workspaceId, workspacePath, onOpenWorkspaceFileLine }),
-    [onOpenWorkspaceFileLine, workspaceId, workspacePath],
+    () =>
+      markdownComponents({
+        workspaceId,
+        workspacePath,
+        onOpenWorkspaceFileLine,
+        onLinkMenu: openLinkMenu,
+      }),
+    [openLinkMenu, onOpenWorkspaceFileLine, workspaceId, workspacePath],
   );
   const remarkPlugins = useMemo(
     () =>
@@ -218,6 +259,7 @@ export const MessageMarkdown = memo(function MessageMarkdown({
       >
         {text}
       </ReactMarkdown>
+      {linkMenu ? <MessageLinkMenu target={linkMenu} onClose={() => setLinkMenu(null)} /> : null}
     </div>
   );
 });

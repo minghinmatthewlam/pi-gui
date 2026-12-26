@@ -1391,7 +1391,9 @@ app
         readWorkspaceImage,
         revealWorkspaceFile: async (workspacePath, filePath) => {
           const resolved = await resolveExistingWorkspacePath(workspacePath, filePath);
-          shell.showItemInFolder(resolved);
+          const info = await stat(resolved);
+          if (info.isDirectory()) await shell.openPath(resolved);
+          else shell.showItemInFolder(resolved);
         },
         getChangedFiles,
         getFileDiff,
