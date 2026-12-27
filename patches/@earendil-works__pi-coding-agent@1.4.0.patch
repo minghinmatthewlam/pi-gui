@@ -53,3 +53,51 @@ diff --git a/dist/utils/shell.js b/dist/utils/shell.js
  ${errors}
 
  Received arguments:
+diff --git a/dist/extensions/mcp/index.js b/dist/extensions/mcp/index.js
+index 8ebc6df..f12661e 100644
+--- a/dist/extensions/mcp/index.js
++++ b/dist/extensions/mcp/index.js
+@@ -617,6 +617,20 @@ export function createMcpExtension(options = {}) {
+                 return errorMessage(error);
+             }
+         };
++        /** Retry servers whose startup connection failed or dropped, without a manual /reload. */
++        const retryUnavailableServers = (candidates = servers) => {
++            for (const server of candidates) {
++                if (!isEnabled(server) || server.retrying)
++                    continue;
++                const state = server.connection?.state;
++                if (state !== "failed" && state !== "disconnected")
++                    continue;
++                server.retrying = true;
++                void reconnect(server).finally(() => {
++                    server.retrying = false;
++                });
++            }
++        };
+         /** Returns an error message when the config could not be saved; connection errors show in the state. */
+         const setEnabled = async (server, enabled, inProject = false) => {
+             const failed = saveConfig(server, { enabled }, inProject);
+@@ -1034,6 +1048,7 @@ export function createMcpExtension(options = {}) {
+         // appends the section to the conversation when it changed, for example after a server connected.
+         pi.on("before_agent_start", async (event, ctx) => {
+             await waitForDirectServers(ctx);
++            retryUnavailableServers();
+             const { sections } = event.systemPromptOptions;
+             const section = renderServersSection(servers);
+             if (section)
+@@ -1052,11 +1067,13 @@ export function createMcpExtension(options = {}) {
+                 return;
+             // Readiness can be pending while the display state is still connected: reconnect first
+             // closes the old transport, then opens a new one. Settled promises return immediately.
++            const reach = tool.reachesTools?.(event.input);
++            if (reach !== undefined)
++                retryUnavailableServers(servers.filter((server) => reachesServer(reach, server.entry.name)));
+             const readyServers = servers.filter((server) => isEnabled(server) && server.ready);
+             if (readyServers.length === 0)
+                 return;
+             let waiting = [];
+-            const reach = tool.reachesTools?.(event.input);
+             if (reach !== undefined) {
+                 waiting = readyServers.filter((server) => reachesServer(reach, server.entry.name));
+             }

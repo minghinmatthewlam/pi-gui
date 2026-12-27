@@ -23,7 +23,7 @@ patchedDependencies:
     hash: 4516a29bc13d4a572233f2363ecbca844e1b98208536eb1949cd8d726fa6805a
     path: patches/@earendil-works__pi-ai@1.4.0.patch
   '@earendil-works/pi-coding-agent@1.4.0':
-    hash: bec2718e942e52be12dd274639bc517cbf64ef13fbb63f6c8b68cdd0934c365a
+    hash: 8c745bbbb5974617d87d80b1e566ce749b154de2a36c43918c20eba9805ba999
     path: patches/@earendil-works__pi-coding-agent@1.4.0.patch
   app-builder-lib@26.8.1:
     hash: c9d6dee759c102fb5394061e05b06363b5436c459af0409c263c98948dbf9e42
@@ -116,7 +116,7 @@ importers:
         version: 1.0.0
       '@earendil-works/pi-coding-agent':
         specifier: ^1.4.0
-        version: 1.4.0(patch_hash=bec2718e942e52be12dd274639bc517cbf64ef13fbb63f6c8b68cdd0934c365a)(@aws-sdk/credential-provider-node@3.972.61)(@smithy/signature-v4@5.6.1)(ws@8.23.0)(zod@4.3.6)
+        version: 1.4.0(patch_hash=8c745bbbb5974617d87d80b1e566ce749b154de2a36c43918c20eba9805ba999)(@aws-sdk/credential-provider-node@3.972.61)(@smithy/signature-v4@5.6.1)(ws@8.23.0)(zod@4.3.6)
       '@google/genai':
         specifier: 2.21.0
         version: 2.21.0
@@ -428,7 +428,7 @@ importers:
     dependencies:
       '@earendil-works/pi-coding-agent':
         specifier: ^1.4.0
-        version: 1.4.0(patch_hash=bec2718e942e52be12dd274639bc517cbf64ef13fbb63f6c8b68cdd0934c365a)(@aws-sdk/credential-provider-node@3.972.83)(@smithy/signature-v4@5.7.3)(ws@8.23.0)(zod@4.3.6)
+        version: 1.4.0(patch_hash=8c745bbbb5974617d87d80b1e566ce749b154de2a36c43918c20eba9805ba999)(@aws-sdk/credential-provider-node@3.972.83)(@smithy/signature-v4@5.7.3)(ws@8.23.0)(zod@4.3.6)
       '@pi-gui/catalogs':
         specifier: workspace:*
         version: link:../catalogs
@@ -6204,7 +6204,7 @@ snapshots:
     dependencies:
       quickjs-wasi: 3.6.2
 
-  '@earendil-works/pi-coding-agent@1.4.0(patch_hash=bec2718e942e52be12dd274639bc517cbf64ef13fbb63f6c8b68cdd0934c365a)(@aws-sdk/credential-provider-node@3.972.61)(@smithy/signature-v4@5.6.1)(ws@8.23.0)(zod@4.3.6)':
+  '@earendil-works/pi-coding-agent@1.4.0(patch_hash=8c745bbbb5974617d87d80b1e566ce749b154de2a36c43918c20eba9805ba999)(@aws-sdk/credential-provider-node@3.972.61)(@smithy/signature-v4@5.6.1)(ws@8.23.0)(zod@4.3.6)':
     dependencies:
       '@earendil-works/pi-agent-core': 1.4.0(@aws-sdk/credential-provider-node@3.972.61)(@smithy/signature-v4@5.6.1)(undici@8.10.2)(ws@8.23.0)(zod@4.3.6)
       '@earendil-works/pi-ai': 1.4.0(patch_hash=4516a29bc13d4a572233f2363ecbca844e1b98208536eb1949cd8d726fa6805a)(@aws-sdk/credential-provider-node@3.972.61)(@smithy/signature-v4@5.6.1)(undici@8.10.2)(ws@8.23.0)(zod@4.3.6)
@@ -6240,7 +6240,7 @@ snapshots:
       - ws
       - zod
 
-  '@earendil-works/pi-coding-agent@1.4.0(patch_hash=bec2718e942e52be12dd274639bc517cbf64ef13fbb63f6c8b68cdd0934c365a)(@aws-sdk/credential-provider-node@3.972.83)(@smithy/signature-v4@5.7.3)(ws@8.23.0)(zod@4.3.6)':
+  '@earendil-works/pi-coding-agent@1.4.0(patch_hash=8c745bbbb5974617d87d80b1e566ce749b154de2a36c43918c20eba9805ba999)(@aws-sdk/credential-provider-node@3.972.83)(@smithy/signature-v4@5.7.3)(ws@8.23.0)(zod@4.3.6)':
     dependencies:
       '@earendil-works/pi-agent-core': 1.4.0(@aws-sdk/credential-provider-node@3.972.83)(@smithy/signature-v4@5.7.3)(undici@8.10.2)(ws@8.23.0)(zod@4.3.6)
       '@earendil-works/pi-ai': 1.4.0(patch_hash=4516a29bc13d4a572233f2363ecbca844e1b98208536eb1949cd8d726fa6805a)(@aws-sdk/credential-provider-node@3.972.83)(@smithy/signature-v4@5.7.3)(undici@8.10.2)(ws@8.23.0)(zod@4.3.6)
