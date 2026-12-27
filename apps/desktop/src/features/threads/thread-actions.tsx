@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { dismissMenu } from "../../ui/overlay-motion";
+import { useTranslation } from "../../i18n";
 import type { SessionRecord } from "../../../contracts/desktop-state";
 import { formatShortcut } from "../../../contracts/ipc";
 import {
@@ -139,6 +140,7 @@ export function ThreadActionsMenu({
   notice,
   withinViewport = false,
 }: ThreadActionsMenuProps) {
+  const { t } = useTranslation();
   const anchorRef = useRef<HTMLSpanElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -210,7 +212,11 @@ export function ThreadActionsMenu({
         >
           <span className="workspace-menu__label">
             <span className="workspace-menu__icon">
-              {action.id === "copy-session-id" && notice === "Copied" ? <CheckIcon /> : action.icon}
+              {action.id === "copy-session-id" && notice === t("copy.copied") ? (
+                <CheckIcon />
+              ) : (
+                action.icon
+              )}
             </span>
             <span>{action.id === "copy-session-id" && notice ? notice : action.title}</span>
           </span>

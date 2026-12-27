@@ -56,8 +56,7 @@ export function MessageLinkMenu({
         if (event.key === "Escape") {
           event.preventDefault();
           event.stopPropagation();
-          if (target.trigger instanceof HTMLButtonElement) target.trigger.focus();
-          else target.trigger.focus();
+          target.trigger.focus();
         }
         onClose();
       }
@@ -91,16 +90,17 @@ export function MessageLinkMenu({
                   onClick: () => {
                     const api = window.piApp;
                     if (!api?.revealWorkspaceFile) {
-                      showActionFeedback(t("messageLink.copyFailed"), "error");
+                      showActionFeedback(t("messageLink.revealFailed"), "error");
                       return;
                     }
                     void api
                       .revealWorkspaceFile(target.workspaceId!, target.path)
                       .catch((error: unknown) => {
-                        showActionFeedback(
+                        console.error(
+                          "[message-link-menu] reveal failed:",
                           error instanceof Error ? error.message : String(error),
-                          "error",
                         );
+                        showActionFeedback(t("messageLink.revealFailed"), "error");
                       });
                   },
                 },
@@ -128,10 +128,11 @@ export function MessageLinkMenu({
                       return;
                     }
                     void api.openExternal(target.url).catch((error: unknown) => {
-                      showActionFeedback(
+                      console.error(
+                        "[message-link-menu] openExternal failed:",
                         error instanceof Error ? error.message : String(error),
-                        "error",
                       );
+                      showActionFeedback(t("messageLink.openFailed"), "error");
                     });
                   },
                 },

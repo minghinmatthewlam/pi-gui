@@ -156,6 +156,21 @@ function markdownComponents(options: MarkdownComponentOptions = {}): Components 
                 trigger: event.currentTarget,
               });
             }}
+            onKeyDown={(event) => {
+              if (!onLinkMenu) return;
+              if (event.key !== "ContextMenu" && !(event.shiftKey && event.key === "F10")) return;
+              event.preventDefault();
+              event.stopPropagation();
+              const rect = event.currentTarget.getBoundingClientRect();
+              onLinkMenu({
+                kind: "file",
+                path: file.path,
+                workspaceId,
+                x: rect.left + 8,
+                y: rect.bottom + 4,
+                trigger: event.currentTarget,
+              });
+            }}
           >
             {children}
           </button>
@@ -175,6 +190,20 @@ function markdownComponents(options: MarkdownComponentOptions = {}): Components 
               url: href,
               x: event.clientX,
               y: event.clientY,
+              trigger: event.currentTarget,
+            });
+          }}
+          onKeyDown={(event) => {
+            if (!onLinkMenu || !href || !/^(https?:|mailto:)/i.test(href)) return;
+            if (event.key !== "ContextMenu" && !(event.shiftKey && event.key === "F10")) return;
+            event.preventDefault();
+            event.stopPropagation();
+            const rect = event.currentTarget.getBoundingClientRect();
+            onLinkMenu({
+              kind: "link",
+              url: href,
+              x: rect.left + 8,
+              y: rect.bottom + 4,
               trigger: event.currentTarget,
             });
           }}

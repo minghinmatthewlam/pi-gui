@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
+import { useTranslation } from "../i18n";
 
 export function useCopyFeedback() {
+  const { t } = useTranslation();
   const [state, setState] = useState<"idle" | "copied" | "error">("idle");
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const generation = useRef(0);
@@ -31,6 +33,6 @@ export function useCopyFeedback() {
   return {
     state,
     copy,
-    notice: state === "copied" ? "Copied" : state === "error" ? "Could not copy" : "",
+    notice: state === "copied" ? t("copy.copied") : state === "error" ? t("copy.failed") : "",
   };
 }

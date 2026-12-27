@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { createPortal } from "react-dom";
+import { useTranslation } from "../../i18n";
 import { trapDialogFocus } from "../../ui/dialog-focus";
 import { CloseIcon, CropIcon, PencilIcon } from "../../ui/icons";
 import { ImageAnnotateDialog } from "./image-annotate-dialog";
@@ -92,6 +93,7 @@ export function ImageViewer({
   readonly onDraw?: () => void;
   readonly onClose: () => void;
 }) {
+  const { t } = useTranslation();
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const [zoom, setZoom] = useState(1);
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
@@ -258,7 +260,7 @@ export function ImageViewer({
               copyImage().catch(() => setCopyNotice("failed"));
             }}
           >
-            Copy image
+            {t("imageViewer.copyImage")}
           </button>
           {copyNotice === "failed" ? (
             <span className="image-viewer__menu-note">Clipboard unavailable</span>
@@ -267,7 +269,7 @@ export function ImageViewer({
       ) : null}
       {copyNotice === "copied" ? (
         <span className="image-viewer__toast" data-testid="image-copy-toast" role="status">
-          Image copied
+          {t("imageViewer.copied")}
         </span>
       ) : null}
     </div>,

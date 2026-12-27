@@ -22,7 +22,8 @@ async function openHarness() {
   await seedNamedTextSessionFixture(agentDir, workspacePath, {
     title: TITLE,
     userText: "Show the links",
-    assistantText: "See `docs/guide.md:1`, folder `docs/`, and [Docs](https://example.com/docs).",
+    assistantText:
+      "See `docs/guide.md:1`, folder `docs/`, [Docs](https://example.com/docs), and [Mail](mailto:team@example.com).",
   });
   const harness = await launchDesktop(userDataDir, {
     agentDir,
@@ -102,12 +103,21 @@ test("file and folder links offer copy and reveal in Explorer", async () => {
         ),
       )
       .toEqual([join(workspacePath, "docs")]);
+
+    // Shift+F10 opens the same menu from the keyboard, positioned inside the viewport.
+    await fileLink.focus();
+    await window.keyboard.press("Shift+F10");
+    const keyboardMenu = window.getByRole("menu", { name: "Link actions" });
+    await expect(keyboardMenu).toBeVisible();
+    await expect(keyboardMenu.getByRole("menuitem")).toHaveText(["Copy", "Show in Explorer"]);
+    await window.keyboard.press("Escape");
+    await expect(keyboardMenu).toHaveCount(0);
   } finally {
     await harness.close();
   }
 });
 
-test("web links offer copy link and open link", async () => {
+test("web links offer copy link and open link; mail links offer copy link only", async () => {
   test.setTimeout(90_000);
   const { harness } = await openHarness();
   try {
@@ -146,6 +156,18 @@ test("web links offer copy link and open link", async () => {
         ),
       )
       .toEqual(["https://example.com/docs"]);
+
+    const mail = window.locator(".timeline-item--assistant").getByRole("link", {
+      name: "Mail",
+      exact: true,
+    });
+    await mail.click({ button: "right" });
+    const mailMenu = window.getByRole("menu", { name: "Link actions" });
+    await expect(mailMenu.getByRole("menuitem")).toHaveText(["Copy link"]);
+    await mailMenu.getByRole("menuitem", { name: "Copy link" }).click();
+    await expect
+      .poll(() => harness.electronApp.evaluate(({ clipboard }) => clipboard.readText()))
+      .toBe("mailto:team@example.com");
 
     await window.emulateMedia({ reducedMotion: "reduce" });
   } finally {

@@ -8,6 +8,7 @@ import type {
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { CloseIcon, CopyIcon, WorktreeIcon } from "../../ui/icons";
+import { useTranslation } from "../../i18n";
 import { HighlightedLine } from "../../ui/highlighted-line";
 import { WorkspaceFileIcon } from "./workspace-file-icon";
 import { isWorkspaceImagePath } from "../conversation/markdown-media";
@@ -64,6 +65,7 @@ export function FileEditorPane({
   onActivate,
   onClose,
 }: FileEditorPaneProps) {
+  const { t } = useTranslation();
   const activePath = tabs.active;
   const lineMark = tabs.line;
   const [preview, setPreview] = useState<WorkspaceFilePreview | null>(null);
@@ -202,11 +204,11 @@ export function FileEditorPane({
                 if (preview && !preview.binary) {
                   navigator.clipboard.writeText(preview.content).then(
                     () => {
-                      setCopyNotice("Copied");
+                      setCopyNotice(t("copy.copied"));
                       window.setTimeout(() => setCopyNotice(""), 1600);
                     },
                     () => {
-                      setCopyNotice("Could not copy");
+                      setCopyNotice(t("copy.failed"));
                       window.setTimeout(() => setCopyNotice(""), 1600);
                     },
                   );

@@ -7,6 +7,7 @@ import {
   type SetStateAction,
 } from "react";
 import { dismissMenu } from "../../../ui/overlay-motion";
+import { useTranslation } from "../../../i18n";
 import type { DesktopAppState, WorkspaceSessionTarget } from "../../../../contracts/desktop-state";
 import type { PiDesktopApi } from "../../../../contracts/ipc";
 import {
@@ -70,6 +71,7 @@ export function useThreadActions({
   sidebarCollapsed,
   flushComposerDraft,
 }: UseThreadActionsParams): ThreadMenuState {
+  const { t } = useTranslation();
   const [openMenu, setOpenMenu] = useState<OpenThreadMenu | null>(null);
   const [renameSessionId, setRenameSessionId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState("");
@@ -186,8 +188,8 @@ export function useThreadActions({
     markRead: (subject) => mutate((desktopApi) => desktopApi.markSessionRead(targetFor(subject))),
     copySessionId: (subject) => {
       navigator.clipboard.writeText(subject.session.id).then(
-        () => setCopyNotice({ sessionId: subject.session.id, text: "Copied" }),
-        () => setCopyNotice({ sessionId: subject.session.id, text: "Could not copy" }),
+        () => setCopyNotice({ sessionId: subject.session.id, text: t("copy.copied") }),
+        () => setCopyNotice({ sessionId: subject.session.id, text: t("copy.failed") }),
       );
     },
   };

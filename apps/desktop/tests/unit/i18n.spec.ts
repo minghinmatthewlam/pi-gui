@@ -160,3 +160,16 @@ test("language tags split into primary, script and region subtags", () => {
   expect(matchSystemLocale("de-DE")).toBeUndefined();
   expect(matchSystemLocale("")).toBeUndefined();
 });
+
+test("copy feedback is translated for Russian instead of showing English literals", () => {
+  for (const key of [
+    "copy.action",
+    "copy.copied",
+    "copy.failed",
+    "imageViewer.copyImage",
+    "imageViewer.copied",
+  ] as const) {
+    expect(ru[key], key).toBeTruthy();
+    expect(ru[key], key).not.toBe(en[key]);
+  }
+});

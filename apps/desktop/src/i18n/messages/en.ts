@@ -304,6 +304,11 @@ export const en = {
   "settings.models.ram.invalid": "Enter a limit from 0.1 to 1024 GiB.",
   "files.openFailed":
     'Could not open "{path}" in project "{project}". The file may be missing or inaccessible.',
+  "copy.action": "Copy",
+  "copy.copied": "Copied",
+  "copy.failed": "Could not copy",
+  "imageViewer.copyImage": "Copy image",
+  "imageViewer.copied": "Image copied",
   "messageLink.actions": "Link actions",
   "messageLink.copyPath": "Copy",
   "messageLink.copyLink": "Copy link",

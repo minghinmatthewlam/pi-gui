@@ -764,6 +764,11 @@ export const ru = {
   "settings.common.cancel": "Отмена",
   "files.openFailed":
     "Не удалось открыть «{path}» в проекте «{project}». Файл отсутствует или недоступен.",
+  "copy.action": "Копировать",
+  "copy.copied": "Скопировано",
+  "copy.failed": "Не удалось скопировать",
+  "imageViewer.copyImage": "Копировать изображение",
+  "imageViewer.copied": "Изображение скопировано",
   "messageLink.actions": "Действия со ссылкой",
   "messageLink.copyPath": "Копировать",
   "messageLink.copyLink": "Копировать ссылку",

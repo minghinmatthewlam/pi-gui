@@ -1392,8 +1392,12 @@ app
         revealWorkspaceFile: async (workspacePath, filePath) => {
           const resolved = await resolveExistingWorkspacePath(workspacePath, filePath);
           const info = await stat(resolved);
-          if (info.isDirectory()) await shell.openPath(resolved);
-          else shell.showItemInFolder(resolved);
+          if (info.isDirectory()) {
+            const error = await shell.openPath(resolved);
+            if (error) throw new Error(`Could not open folder: ${error}`);
+          } else {
+            shell.showItemInFolder(resolved);
+          }
         },
         getChangedFiles,
         getFileDiff,
