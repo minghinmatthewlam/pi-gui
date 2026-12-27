@@ -2,6 +2,25 @@ import { app } from "electron";
 import { autoUpdater } from "electron-updater";
 import type { AppUpdateState } from "../../contracts/app-update";
 
+type UpdaterAdapter = Pick<
+  typeof autoUpdater,
+  | "autoDownload"
+  | "autoInstallOnAppQuit"
+  | "logger"
+  | "disableDifferentialDownload"
+  | "setFeedURL"
+  | "on"
+  | "checkForUpdates"
+  | "downloadUpdate"
+  | "quitAndInstall"
+>;
+
+export interface AppUpdaterHost {
+  readonly isPackaged: boolean;
+  readonly platform: NodeJS.Platform;
+  readonly portableExecutableDir?: string;
+}
+
 const INITIAL_CHECK_DELAY_MS = 10_000;
 const CHECK_INTERVAL_MS = 4 * 60 * 60 * 1000;
 const ERROR_RETRY_DELAY_MS = 5 * 60 * 1000;
@@ -23,39 +42,53 @@ export class AppUpdater {
   private interval: ReturnType<typeof setInterval> | undefined;
   private retryTimer: ReturnType<typeof setTimeout> | undefined;
   private stopped = false;
+  /** Set after a failed differential download so the next download of the same update is full. */
+  private fullDownloadRequired = false;
 
-  constructor(private readonly broadcast: (state: AppUpdateState) => void) {
-    this.supported =
-      app.isPackaged && process.platform === "win32" && !process.env.PORTABLE_EXECUTABLE_DIR;
+  constructor(
+    private readonly broadcast: (state: AppUpdateState) => void,
+    private readonly updater: UpdaterAdapter = autoUpdater as UpdaterAdapter,
+    host?: AppUpdaterHost,
+  ) {
+    const facts: AppUpdaterHost = host ?? {
+      isPackaged: Boolean((app as { isPackaged?: boolean } | undefined)?.isPackaged),
+      platform: process.platform,
+      ...(process.env.PORTABLE_EXECUTABLE_DIR !== undefined
+        ? { portableExecutableDir: process.env.PORTABLE_EXECUTABLE_DIR }
+        : {}),
+    };
+    this.supported = facts.isPackaged && facts.platform === "win32" && !facts.portableExecutableDir;
     if (!this.supported) return;
 
-    autoUpdater.autoDownload = false;
-    autoUpdater.autoInstallOnAppQuit = false;
-    autoUpdater.logger = console;
+    updater.autoDownload = false;
+    updater.autoInstallOnAppQuit = false;
+    updater.logger = console;
     // Staging/test feeds can point the packaged app at a local latest.yml.
     const feedUrl = process.env.PI_APP_UPDATE_FEED_URL?.trim();
-    if (feedUrl) autoUpdater.setFeedURL({ provider: "generic", url: feedUrl });
-    autoUpdater.on("checking-for-update", () => this.publish({ status: "checking" }));
-    autoUpdater.on("update-available", (info) => {
+    if (feedUrl) updater.setFeedURL({ provider: "generic", url: feedUrl });
+    updater.on("checking-for-update", () => this.publish({ status: "checking" }));
+    updater.on("update-available", (info) => {
       this.clearErrorRetry();
+      this.fullDownloadRequired = false;
+      updater.disableDifferentialDownload = false;
       this.publish({ status: "available", version: info.version });
     });
-    autoUpdater.on("update-not-available", () => {
+    updater.on("update-not-available", () => {
       this.clearErrorRetry();
       this.publish({ status: "idle" });
     });
-    autoUpdater.on("download-progress", (progress) => {
+    updater.on("download-progress", (progress) => {
       if (this.state.status !== "downloading") return;
       this.publish({
         ...this.state,
         percent: Math.min(100, Math.max(0, Math.round(progress.percent))),
       });
     });
-    autoUpdater.on("update-downloaded", (info) => {
+    updater.on("update-downloaded", (info) => {
       this.clearErrorRetry();
       this.publish({ status: "ready", version: info.version });
     });
-    autoUpdater.on("error", (error) => {
+    updater.on("error", (error) => {
       this.publish({ status: "error", error: errorMessage(error) });
       // A transient network failure must not hide the update for four hours.
       this.scheduleErrorRetry();
@@ -115,7 +148,7 @@ export class AppUpdater {
     }
     if (this.checkInFlight) return this.checkInFlight;
     this.publish({ status: "checking" });
-    const run = autoUpdater
+    const run = this.updater
       .checkForUpdates()
       .then(() => this.state)
       .catch((error: unknown) => {
@@ -132,9 +165,26 @@ export class AppUpdater {
   async download(): Promise<AppUpdateState> {
     if (!this.supported || this.state.status !== "available") return this.state;
     this.publish({ status: "downloading", version: this.state.version, percent: 0 });
+    const version = this.state.version;
     try {
-      await autoUpdater.downloadUpdate();
+      if (this.fullDownloadRequired) this.updater.disableDifferentialDownload = true;
+      await this.updater.downloadUpdate();
+      return this.state;
     } catch (error) {
+      // A differential download can fail for an update that skips several releases (for
+      // example a missing or foreign blockmap from the installed version). Retry once with
+      // a plain full download of the same update instead of leaving the user on an error.
+      if (!this.fullDownloadRequired) {
+        this.fullDownloadRequired = true;
+        this.updater.disableDifferentialDownload = true;
+        try {
+          this.publish({ status: "downloading", version, percent: 0 });
+          await this.updater.downloadUpdate();
+          return this.state;
+        } catch (retryError) {
+          error = retryError;
+        }
+      }
       this.publish({ status: "error", error: errorMessage(error) });
     }
     return this.state;
@@ -143,7 +193,7 @@ export class AppUpdater {
   /** Installs a fully downloaded update and restarts; no-op unless it is ready. */
   install(): boolean {
     if (!this.supported || this.state.status !== "ready") return false;
-    setImmediate(() => autoUpdater.quitAndInstall(false, true));
+    setImmediate(() => this.updater.quitAndInstall(false, true));
     return true;
   }
 
