@@ -48,6 +48,7 @@ import {
   createScheduledTaskRuntimeTools,
   type ScheduledTaskRuntimeBridge,
 } from "./scheduled-tasks/scheduled-task-runtime";
+import { createMarkdownRenderingExtension } from "./markdown-rendering/markdown-rendering-extension";
 import { getChangedFiles, getFileDiff, stageFile } from "./platform/files/app-store-diff";
 import { listWorkspaceFiles, readWorkspaceFile } from "./platform/files/app-store-files";
 import { resolveExistingWorkspacePath } from "./platform/files/workspace-paths";
@@ -1043,6 +1044,12 @@ app
               return undefined;
             }
           }),
+        },
+        {
+          name: "pi-gui-markdown-rendering",
+          displayName: "Markdown rendering",
+          description: "Tells pi that replies render mermaid diagrams and KaTeX math in pi-gui",
+          factory: createMarkdownRenderingExtension(),
         },
       ],
     };
