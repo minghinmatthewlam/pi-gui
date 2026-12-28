@@ -27,7 +27,7 @@ pi-gui brings conversations, code, tests, diffs, files and terminals into one de
 
 Use a local OpenAI-compatible backend or connect a supported cloud provider. Choose the model and thinking level per thread, work in your checkout or an optional Git worktree, and inspect what the agent actually did.
 
-> **Release 1.4.3:** Computer Use works in the background without stealing focus or the pointer, batches sequential input into one model round-trip, and observes windows as compact text by default. See the [1.4.3 release notes](./docs/release-notes-1.4.3.md).
+> **Release 1.4.4:** Links in chat get a context menu, MCP tools return after a resumed session without `/reload`, in-app updates recover from a failed incremental download, and a leaked `codemode` block no longer ends the turn. See the [1.4.4 release notes](./docs/release-notes-1.4.4.md).
 
 <a id="features"></a>
 
@@ -194,7 +194,7 @@ In this particular run, pi-gui recorded **55.9% fewer tokens** and **73.3% less 
 
 ### Windows x64
 
-Download the **installer** or **portable executable** from [this fork's Releases](https://github.com/DredusCLWN/pi-gui/releases). See the [1.4.3 release notes](./docs/release-notes-1.4.3.md) for what changed in this build; this README also describes development-tree changes.
+Download the **installer** or **portable executable** from [this fork's Releases](https://github.com/DredusCLWN/pi-gui/releases). See the [1.4.4 release notes](./docs/release-notes-1.4.4.md) for what changed in this build; this README also describes development-tree changes.
 
 1. Start your chosen local model server, or prepare a supported provider connection.
 2. Open **Settings → Providers** and configure the endpoint or provider. For a local OpenAI-compatible server, use its actual base URL, such as `http://127.0.0.1:<port>/v1`.

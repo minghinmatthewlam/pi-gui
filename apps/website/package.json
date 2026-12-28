@@ -1,7 +1,7 @@
 {
   "name": "@pi-gui/website",
   "private": true,
-  "version": "1.4.3",
+  "version": "1.4.4",
   "scripts": {
     "dev": "next dev --turbopack",
     "build": "next build",
