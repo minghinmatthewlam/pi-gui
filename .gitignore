@@ -20,6 +20,8 @@ test-results/
 tmp-chat-parity.png
 tmp-latest-design.png
 tmp-sample-design.png
+# One-off UI check screenshots taken next to the core specs
+apps/desktop/tests/core/error-card-*.png
 
 # Vite dev build artifacts
 *.js
