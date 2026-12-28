@@ -72,8 +72,9 @@ confirmations speak your UI language.
   16 passed.
 - Packaged build: `package:win:dir` succeeded; the packaged `app.asar` contains version
   1.4.4 and the MCP retry patch; `packaged-smoke` and `packaged-terminal` passed.
-- Perf scroll profile: 3 passed. `test:perf:parallel-children` still fails on this
-  checkout because the default subagent limit is 1 (pre-existing, not changed here).
+- Perf scroll profile: 3 passed. `test:perf:parallel-children` passed after the
+  benchmark's fixture lifts Settings → Subagents `maxParallel` to its child count
+  (capped at the product limit of 8); the default limit is still 1.
 - Not repeated for this patch release: the full Electron core suite (a 30-minute run
   reached ~120 of 207 specs; the failures seen there are pre-existing host issues such as
   `delete-chat.spec.ts`, `agent-regressions.spec.ts`, `extension-custom-messages.spec.ts`,
@@ -151,9 +152,9 @@ pi-gui 1.4.4 — релиз надёжности и мелких улучшен�
   16 прошло.
 - Упакованная сборка: `package:win:dir` собрался; в `app.asar` есть версия 1.4.4 и
   MCP-патч; `packaged-smoke` и `packaged-terminal` прошли.
-- Perf-профиль прокрутки: 3 прошло. `test:perf:parallel-children` по-прежнему падает
-  на этом чекауте из-за лимита субагентов по умолчанию 1 (известная проблема, не из
-  этого релиза).
+- Perf-профиль прокрутки: 3 прошло. `test:perf:parallel-children` прошёл: фикстура
+  бенчмарка поднимает `maxParallel` из «Settings → Subagents» до числа детей (не выше
+  продуктового максимума 8); лимит по умолчанию остался 1.
 - Для этого патч-релиза не повторялись: полный Electron core-suite (за 30 минут прогон
   дошёл до ~120 из 207 спеков; падения там — известные проблемы хоста, например
   `delete-chat.spec.ts`, `agent-regressions.spec.ts`, `extension-custom-messages.spec.ts`,
