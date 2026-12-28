@@ -194,3 +194,84 @@ test("keeps compact GFM tables content-sized and scrolls wide tables locally", a
     await secondRun.close();
   }
 });
+
+const mathDiagramResponse = [
+  "## Mermaid and KaTeX proof",
+  "",
+  "Inline math $E = mc^2$ stays inside the line.",
+  "",
+  "$$",
+  "\\int_0^\\infty e^{-x^2}\\,dx = \\frac{\\sqrt{\\pi}}{2}",
+  "$$",
+  "",
+  "```mermaid",
+  "flowchart LR",
+  "  A[assistant message] -->|remark-math| B(KaTeX)",
+  "  A -->|language-mermaid| C[svg diagram]",
+  "```",
+].join("\n");
+
+test("renders mermaid diagrams and KaTeX formulas in assistant responses", async () => {
+  test.setTimeout(60_000);
+  const userDataDir = await makeUserDataDir();
+  const proofDir = process.env.PI_APP_MARKDOWN_RENDERING_PROOF_DIR?.trim();
+  if (proofDir) {
+    await mkdir(proofDir, { recursive: true });
+  }
+  const workspacePath = await makeWorkspace("message-markdown-math-workspace");
+  const firstRun = await launchDesktop(userDataDir, {
+    initialWorkspaces: [workspacePath],
+    testMode: "background",
+  });
+
+  let workspaceId = "";
+  let sessionId = "";
+  try {
+    const window = await firstRun.firstWindow();
+    await waitForWorkspaceByPath(window, workspacePath);
+    await createNamedThread(window, "Math and diagram proof thread");
+    const state = await getDesktopState(window);
+    workspaceId = state.selectedWorkspaceId;
+    sessionId = state.selectedSessionId;
+    expect(workspaceId).toBeTruthy();
+    expect(sessionId).toBeTruthy();
+  } finally {
+    await firstRun.close();
+  }
+
+  const sessionFilePath = await sessionFilePathFromCatalog(userDataDir, { workspaceId, sessionId });
+  await appendMessagesToSessionFile(sessionFilePath, [
+    { role: "user", text: "Return math and a diagram." },
+    { role: "assistant", text: mathDiagramResponse },
+  ]);
+
+  const secondRun = await launchDesktop(userDataDir, { testMode: "background" });
+  try {
+    const window = await secondRun.firstWindow();
+    await waitForWorkspaceByPath(window, workspacePath);
+
+    const messageRow = window.locator(".timeline-item--assistant", {
+      hasText: "Mermaid and KaTeX proof",
+    });
+    await expect(messageRow).toBeVisible();
+
+    // The mermaid block renders asynchronously: the raw source shows first and
+    // is replaced by the sanitized svg once mermaid has loaded.
+    await expect(messageRow.locator('[data-testid="mermaid-diagram"] svg')).toBeVisible();
+    await expect(messageRow.locator('[data-testid="mermaid-fallback"]')).toHaveCount(0);
+    await expect(messageRow).not.toContainText("```mermaid");
+
+    // One inline formula and one display formula.
+    await expect(messageRow.locator(".katex")).toHaveCount(2);
+    await expect(messageRow).not.toContainText("$$");
+
+    if (proofDir) {
+      await window.screenshot({
+        path: join(proofDir, "assistant-mermaid-katex-rendering.png"),
+        fullPage: true,
+      });
+    }
+  } finally {
+    await secondRun.close();
+  }
+});

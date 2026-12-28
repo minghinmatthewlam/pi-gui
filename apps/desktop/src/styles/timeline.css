@@ -915,6 +915,27 @@
   font-weight: var(--font-semibold);
 }
 
+/* ---- Mermaid diagrams ---------------------------------------------------- */
+
+.message__mermaid {
+  max-width: 100%;
+  overflow-x: auto;
+  overscroll-behavior-inline: contain;
+}
+
+.message__mermaid svg {
+  /* The global icon rule in base.css sizes every svg to 16px; diagrams need
+     their own width so the viewBox aspect ratio drives the height. */
+  width: 100%;
+  max-width: 100%;
+  height: auto;
+}
+
+.message__mermaid-fallback {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
 /* ---- Reduced motion ----------------------------------------------------- */
 
 @media (prefers-reduced-motion: reduce) {

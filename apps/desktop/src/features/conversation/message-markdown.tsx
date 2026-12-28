@@ -1,13 +1,23 @@
 import { memo, useMemo } from "react";
-import ReactMarkdown, { type Components } from "react-markdown";
+import ReactMarkdown, { type Components, type Options } from "react-markdown";
 import remarkGfm from "remark-gfm";
+import remarkMath from "remark-math";
+import rehypeKatex from "rehype-katex";
+import "katex/dist/katex.min.css";
 import {
   remarkWorkspaceFileLines,
   workspaceFileLineFromAnchorProps,
   type WorkspaceFileLine,
 } from "./workspace-file-line";
+import { MermaidBlock } from "./mermaid-block";
 
-const REMARK_PLUGINS = [remarkGfm];
+const REMARK_PLUGINS = [remarkGfm, remarkMath];
+
+// KaTeX renders broken fragments in red instead of throwing, so a half-typed
+// formula while streaming degrades gracefully.
+const REHYPE_PLUGINS: NonNullable<Options["rehypePlugins"]> = [
+  [rehypeKatex, { throwOnError: false }],
+];
 
 function markdownComponents(
   onOpenWorkspaceFileLine?: (target: WorkspaceFileLine) => void,
@@ -15,6 +25,9 @@ function markdownComponents(
   return {
     code: ({ className, children }) => {
       const code = String(children).replace(/\n$/, "");
+      if (/language-mermaid\b/.test(className ?? "")) {
+        return <MermaidBlock code={code} />;
+      }
       return <code className={className}>{code}</code>;
     },
     a: ({ href, children, ...props }) => {
@@ -75,13 +88,17 @@ export const MessageMarkdown = memo(function MessageMarkdown({
   const remarkPlugins = useMemo(
     () =>
       onOpenWorkspaceFileLine
-        ? [remarkGfm, remarkWorkspaceFileLines(workspacePath ?? null)]
+        ? [remarkGfm, remarkMath, remarkWorkspaceFileLines(workspacePath ?? null)]
         : REMARK_PLUGINS,
     [onOpenWorkspaceFileLine, workspacePath],
   );
   return (
     <div className="message__content" data-annotation-root={annotationRoot ? "" : undefined}>
-      <ReactMarkdown components={components} remarkPlugins={remarkPlugins}>
+      <ReactMarkdown
+        components={components}
+        remarkPlugins={remarkPlugins}
+        rehypePlugins={REHYPE_PLUGINS}
+      >
         {text}
       </ReactMarkdown>
     </div>
