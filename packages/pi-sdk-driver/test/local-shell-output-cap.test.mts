@@ -77,8 +77,8 @@ await test("caps a large shell result for loopback and cloud models and keeps th
     );
     assert.ok(result);
     const text = result.content.map((part) => part.text).join("\n");
-    assert.ok(text.length <= 12_100, `${baseUrl} capped length ${text.length}`);
-    assert.match(text, /Shell output capped at 12000 chars: middle \d+ chars omitted/);
+    assert.ok(text.length <= 3_100, `${baseUrl} capped length ${text.length}`);
+    assert.match(text, /Shell output capped at 3000 chars: middle \d+ chars omitted/);
     const match = /Full output saved to (.+)\.\]/.exec(text);
     assert.ok(match, "marker names the temp file");
     const saved = await readFile(match![1], "utf8");

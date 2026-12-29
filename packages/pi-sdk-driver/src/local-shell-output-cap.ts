@@ -8,7 +8,7 @@ import { shellOutputReference } from "./saved-shell-output.js";
 // The runtime keeps the last 50KB of shell output, which floods the transcript when a listing
 // outruns its filters. Cap shell results for every supported model and keep the full text in a
 // temp file, mirroring the runtime's own truncation behavior.
-const SHELL_OUTPUT_CAP_CHARS = 12_000;
+const SHELL_OUTPUT_CAP_CHARS = 3_000;
 const SHELL_TOOLS = new Set(["bash", "powershell"]);
 
 export const shellOutputCapExtension: ExtensionFactory = (pi) => {
