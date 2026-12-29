@@ -128,6 +128,7 @@ await test("a fresh session reports its context window before any turn", async (
   const { opened } = await runOneTurn(t, undefined);
   assert.equal(opened.usage?.context?.contextWindow, 128000);
   assert.equal(opened.usage?.lastTurn, undefined);
+  assert.equal(opened.usage?.lastTurnCost, undefined);
   // cacheWarming is off in this fixture, so pi reports why nothing is scheduled.
   assert.deepEqual(opened.usage?.cache, {
     warming: { state: "inactive", reason: "cache warming disabled" },
@@ -144,6 +145,7 @@ await test("a completed turn reports pi's context, cache and totals", async (t) 
   assert.equal(usage.context.contextWindow, 128000);
   assert.equal(usage.context.compactAtTokens, 128000 - 16000);
   assert.deepEqual(usage.lastTurn, { input: 200, output: 50, cacheRead: 9000, cacheWrite: 800 });
+  assert.equal(usage.lastTurnCost, 0.25);
   assert.deepEqual(usage.totals, {
     input: 200,
     output: 50,

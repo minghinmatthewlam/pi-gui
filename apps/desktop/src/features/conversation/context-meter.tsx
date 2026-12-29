@@ -119,10 +119,15 @@ export function ContextMeter({ usage, local = false }: ContextMeterProps) {
               value={`${formatTokens(usage.totals.cacheRead)} / ${formatTokens(usage.totals.cacheWrite)}`}
             />
             {local ? null : (
-              <Row
-                label="Cost"
-                value={usage.subscription ? "Subscription" : `$${usage.totals.cost.toFixed(2)}`}
-              />
+              <>
+                <Row
+                  label="Cost"
+                  value={usage.subscription ? "Subscription" : `$${usage.totals.cost.toFixed(2)}`}
+                />
+                {usage.lastTurnCost !== undefined && !usage.subscription ? (
+                  <Row label="Last turn" value={`$${usage.lastTurnCost.toFixed(3)}`} />
+                ) : null}
+              </>
             )}
           </section>
         </div>

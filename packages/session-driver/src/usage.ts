@@ -58,6 +58,8 @@ export interface SessionUsageSnapshot {
   readonly context?: SessionContextUsage;
   /** Prompt tokens of the latest reply, for the cache hit rate. */
   readonly lastTurn?: SessionTokenCounts;
+  /** Catalog price of the latest reply in USD; absent when the provider reported no usage. */
+  readonly lastTurnCost?: number;
   readonly cache: SessionPromptCache;
   /** Totals for the whole session, including compaction and cache-warming requests. */
   readonly totals: SessionTokenCounts & { readonly cost: number };

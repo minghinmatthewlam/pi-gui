@@ -36,6 +36,7 @@ export function readSessionUsage(
         }
       : {}),
     ...withLastTurn(latestAssistantUsage(branch)),
+    ...withLastTurnCost(latestAssistantUsage(branch)),
     cache: promptCache(session, model, branch),
     totals: {
       input: stats.tokens.input,
@@ -56,6 +57,7 @@ type SessionModel = NonNullable<AgentSession["model"]>;
 
 interface AssistantUsage {
   readonly counts: SessionTokenCounts;
+  readonly cost: number;
   readonly provider: string;
   readonly model: string;
   /** When the request started, which is when the provider last touched its cache entry. */
@@ -64,6 +66,11 @@ interface AssistantUsage {
 
 function withLastTurn(usage: AssistantUsage | undefined): { lastTurn?: SessionTokenCounts } {
   return usage ? { lastTurn: usage.counts } : {};
+}
+
+/** The price of one reply, so a run's cost is visible per call and not only as a session total. */
+function withLastTurnCost(usage: AssistantUsage | undefined): { lastTurnCost?: number } {
+  return usage && usage.cost > 0 ? { lastTurnCost: usage.cost } : {};
 }
 
 function latestAssistantUsage(branch: readonly BranchEntry[]): AssistantUsage | undefined {
@@ -76,6 +83,7 @@ function latestAssistantUsage(branch: readonly BranchEntry[]): AssistantUsage | 
     if (input + output + cacheRead + cacheWrite === 0) continue;
     return {
       counts: { input, output, cacheRead, cacheWrite },
+      cost: message.usage.cost?.total ?? 0,
       provider: message.provider,
       model: message.model,
       requestedAtMs: message.timestamp,
