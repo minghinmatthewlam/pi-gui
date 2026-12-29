@@ -66,7 +66,7 @@ export const askUserExtension: ExtensionFactory = (pi) => {
     executionMode: "sequential",
     label: "Ask user",
     description:
-      "Ask one question with clickable options; it appears as an interactive card and the user's answer arrives as their next message. Show questions one at a time: if several are needed, ask the next after the user answers. Use only for a decision or missing information you cannot proceed without. End your turn after calling and wait.",
+      "Ask one question with clickable options; the answer arrives as the next user message. One question at a time, only for a decision or missing information you cannot proceed without. End your turn and wait.",
     parameters: {
       type: "object",
       properties: {
