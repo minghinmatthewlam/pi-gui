@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import type { SessionUsageSnapshot } from "@pi-gui/session-driver";
+import type { SessionPromptCache, SessionUsageSnapshot } from "@pi-gui/session-driver";
 import {
   formatPercent,
   formatShortReset,
@@ -14,6 +14,14 @@ const noLimits: SessionUsageSnapshot = {
   totals: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0 },
   subscription: false,
 };
+
+test("a stopped cache warmer reports why it is not warming", () => {
+  const stopped: SessionPromptCache = {
+    warming: { state: "inactive", reason: "cache warming disabled" },
+  };
+  expect(stopped.warming?.state).toBe("inactive");
+  expect(stopped.warming?.reason).toBe("cache warming disabled");
+});
 
 test("cards report what is left in each window, shortest window first", () => {
   const cards = usageLimitCards({

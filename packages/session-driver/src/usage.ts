@@ -29,6 +29,15 @@ export interface SessionPromptCache {
   readonly expiresAt?: Timestamp;
   /** When pi's cache warmer plans its next refresh; absent when warming is not scheduled. */
   readonly nextRefreshAt?: Timestamp;
+  /** What pi's cache warmer is doing for this model, including why it stopped. */
+  readonly warming?: SessionCacheWarming;
+}
+
+/** Snapshot of pi's cache-warming state; the decision itself stays in pi. */
+export interface SessionCacheWarming {
+  readonly state: "inactive" | "scheduled" | "refreshing";
+  /** Why nothing is scheduled when the warmer is inactive. */
+  readonly reason?: string;
 }
 
 /** One provider-reported plan limit window, such as a 5-hour or weekly limit. */

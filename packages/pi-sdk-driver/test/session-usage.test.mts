@@ -38,7 +38,11 @@ const reply: StreamFunction = (model) => {
   return stream;
 };
 
-async function runOneTurn(t: TestContext, promptCache: Record<string, number> | undefined) {
+async function runOneTurn(
+  t: TestContext,
+  promptCache: Record<string, number> | undefined,
+  cacheWarming = "off",
+) {
   const root = await mkdtemp(join(tmpdir(), "pi-gui-session-usage-"));
   const agentDir = join(root, "agent");
   const cwd = join(root, "workspace");
@@ -59,7 +63,7 @@ async function runOneTurn(t: TestContext, promptCache: Record<string, number> | 
   await writeFile(join(agentDir, "auth.json"), "{}");
   await writeFile(
     join(agentDir, "settings.json"),
-    JSON.stringify({ packages: [], cacheWarming: "off", compaction: { reserveTokens: 16000 } }),
+    JSON.stringify({ packages: [], cacheWarming, compaction: { reserveTokens: 16000 } }),
   );
   await writeFile(
     join(agentDir, "models.json"),
@@ -124,7 +128,10 @@ await test("a fresh session reports its context window before any turn", async (
   const { opened } = await runOneTurn(t, undefined);
   assert.equal(opened.usage?.context?.contextWindow, 128000);
   assert.equal(opened.usage?.lastTurn, undefined);
-  assert.deepEqual(opened.usage?.cache, {});
+  // cacheWarming is off in this fixture, so pi reports why nothing is scheduled.
+  assert.deepEqual(opened.usage?.cache, {
+    warming: { state: "inactive", reason: "cache warming disabled" },
+  });
 });
 
 await test("a completed turn reports pi's context, cache and totals", async (t) => {
@@ -149,6 +156,7 @@ await test("a completed turn reports pi's context, cache and totals", async (t) 
   assert.deepEqual(usage.cache, {
     lifetimeSeconds: 300,
     expiresAt: new Date(REQUEST_STARTED_AT + 300_000).toISOString(),
+    warming: { state: "inactive", reason: "cache warming disabled" },
   });
 });
 
@@ -159,12 +167,22 @@ await test("switching models drops the old model's cache expiry", async (t) => {
   assert.ok(latest?.type === "sessionUpdated");
   assert.equal(latest.snapshot.usage?.context?.contextWindow, 64000);
   // The last reply was the other model's, so nothing is cached for this one.
-  assert.deepEqual(latest.snapshot.usage?.cache, { lifetimeSeconds: 300 });
+  assert.deepEqual(latest.snapshot.usage?.cache, {
+    lifetimeSeconds: 300,
+    warming: { state: "inactive", reason: "cache warming disabled" },
+  });
 });
 
 await test("a model without a declared cache lifetime reports unknown expiry", async (t) => {
   const { completed } = await runOneTurn(t, undefined);
-  assert.deepEqual(completed.snapshot.usage?.cache, {});
+  assert.deepEqual(completed.snapshot.usage?.cache, {
+    warming: { state: "inactive", reason: "cache warming disabled" },
+  });
+});
+
+await test("the snapshot omits the warmer's wait state until warming actually starts", async (t) => {
+  const { opened } = await runOneTurn(t, undefined, "streaming");
+  assert.deepEqual(opened.usage?.cache, {});
 });
 
 await test("Codex plan-limit headers parse into windows", () => {

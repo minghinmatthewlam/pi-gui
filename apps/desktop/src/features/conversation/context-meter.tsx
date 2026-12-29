@@ -154,10 +154,24 @@ function CacheRow({ cache, now }: { readonly cache: SessionPromptCache; readonly
   }
   const expiresIn = Date.parse(cache.expiresAt) - now;
   return expiresIn > 0 ? (
-    <Row label="Expires in" value={formatCountdown(expiresIn)} />
+    <>
+      <Row label="Expires in" value={formatCountdown(expiresIn)} />
+      <WarmingRow warming={cache.warming} />
+    </>
   ) : (
-    <Row label="Expiry" value="expired, next turn rewrites it" />
+    <>
+      <Row label="Expiry" value="expired, next turn rewrites it" />
+      <WarmingRow warming={cache.warming} />
+    </>
   );
+}
+
+/** Why pi is or is not keeping this cache entry warm; absent when nothing decided yet. */
+function WarmingRow({ warming }: { readonly warming: SessionPromptCache["warming"] }) {
+  if (!warming) return null;
+  if (warming.state === "refreshing") return <Row label="Warming" value="refreshing now" />;
+  if (warming.state === "scheduled") return null;
+  return <Row label="Warming" value={warming.reason ? `off: ${warming.reason}` : "off"} />;
 }
 
 function hasCountdown(usage: SessionUsageSnapshot | undefined): boolean {
