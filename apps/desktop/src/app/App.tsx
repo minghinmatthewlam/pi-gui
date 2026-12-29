@@ -1097,6 +1097,7 @@ export default function App() {
                 composerRef={newThread.composerRef}
                 activeSlashCommand={newThread.slashMenu.activeSlashFlow?.command}
                 activeSlashCommandMeta={newThread.slashMenu.activeSlashFlow?.command?.description}
+                highlightCommandNames={newThread.slashMenu.highlightCommandNames}
                 slashSections={newThread.slashMenu.slashSections}
                 slashOptions={newThread.slashMenu.slashOptions}
                 selectedSlashCommand={
@@ -1256,6 +1257,7 @@ export default function App() {
                 showSlashOptionMenu={slashMenu.showSlashOptionMenu}
                 showSlashMenu={slashMenu.showSlashMenu}
                 slashOptions={slashMenu.slashOptions}
+                highlightCommandNames={slashMenu.highlightCommandNames}
                 slashSections={slashMenu.slashSections}
                 showMentionMenu={mentionMenu.showMentionMenu}
                 mentionOptions={mentionMenu.mentionOptions}

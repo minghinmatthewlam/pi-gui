@@ -46,6 +46,7 @@ interface NewThreadViewProps {
   readonly composerRef: RefObject<HTMLTextAreaElement | null>;
   readonly activeSlashCommand?: ComposerSlashCommand;
   readonly activeSlashCommandMeta?: string;
+  readonly highlightCommandNames: ReadonlySet<string>;
   readonly slashSections: readonly ComposerSlashCommandSection[];
   readonly slashOptions: readonly ComposerSlashOption[];
   readonly selectedSlashCommand?: ComposerSlashCommand;
@@ -94,6 +95,7 @@ export function NewThreadView({
   composerRef,
   activeSlashCommand,
   activeSlashCommandMeta,
+  highlightCommandNames,
   slashSections,
   slashOptions,
   selectedSlashCommand,
@@ -198,6 +200,7 @@ export function NewThreadView({
               setComposerDraft={onChangePrompt}
               composerRef={composerRef}
               attachments={attachments}
+              highlightCommandNames={highlightCommandNames}
               slashSections={slashSections}
               slashOptions={slashOptions}
               selectedSlashCommand={selectedSlashCommand}

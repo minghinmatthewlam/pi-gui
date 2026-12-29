@@ -56,6 +56,7 @@ interface ComposerPanelProps {
   readonly provider: string | undefined;
   readonly modelId: string | undefined;
   readonly thinkingLevel: string | undefined;
+  readonly highlightCommandNames: ReadonlySet<string>;
   readonly slashSections: readonly ComposerSlashCommandSection[];
   readonly slashOptions: readonly ComposerSlashOption[];
   readonly selectedSlashCommand?: ComposerSlashCommand;
@@ -115,6 +116,7 @@ export function ComposerPanel({
   provider,
   modelId,
   thinkingLevel,
+  highlightCommandNames,
   slashSections,
   slashOptions,
   selectedSlashCommand,
@@ -177,6 +179,7 @@ export function ComposerPanel({
           attachments={attachments}
           queuedMessages={queuedMessages}
           editingQueuedMessageId={editingQueuedMessageId}
+          highlightCommandNames={highlightCommandNames}
           slashSections={slashSections}
           slashOptions={slashOptions}
           selectedSlashCommand={selectedSlashCommand}

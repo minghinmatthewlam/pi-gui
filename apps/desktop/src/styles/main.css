@@ -902,6 +902,17 @@
   color: var(--muted-soft);
 }
 
+.composer textarea,
+.composer__highlight-overlay {
+  padding: 2px;
+  color: var(--text-strong);
+  line-height: 1.5;
+  font-size: var(--text-base);
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  scrollbar-gutter: stable;
+}
+
 .composer textarea {
   /* Grow in one layout pass; collapsing to measure would move the chat. */
   field-sizing: content;
@@ -910,11 +921,57 @@
   outline: none;
   resize: none;
   background: transparent;
-  color: var(--text-strong);
-  line-height: 1.5;
-  font-size: var(--text-base);
   min-height: 24px;
   max-height: 220px;
+}
+
+.composer__highlight-host {
+  position: relative;
+  display: grid;
+}
+
+/* Paint-only mirror: identical text behind the textarea, recolored in place. */
+.composer__highlight-overlay {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  user-select: none;
+}
+
+.composer__highlight-overlay + textarea {
+  position: relative;
+  color: transparent;
+  caret-color: var(--text-strong);
+}
+
+.composer__highlight-overlay + textarea::selection {
+  color: transparent;
+  background: color-mix(in srgb, var(--accent) 28%, transparent);
+}
+
+.composer-highlight-token[data-kind="skill"] {
+  color: var(--accent);
+}
+
+.composer-highlight-token[data-kind="mention"] {
+  color: var(--accent-strong, var(--accent));
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--accent) 45%, transparent);
+  text-underline-offset: 0.16em;
+}
+
+.composer-highlight-token[data-kind="link"] {
+  color: var(--accent);
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--accent) 45%, transparent);
+  text-underline-offset: 0.16em;
+}
+
+.composer-highlight-token[data-kind="code"] {
+  color: var(--muted-strong);
+  background: var(--accent-tint-bg);
+  border-radius: 4px;
 }
 
 .composer textarea:focus-visible {
