@@ -80,6 +80,19 @@ test("supports keyboard shortcuts, slash menus, and topbar controls through the 
     await selectSession(window, "Controls session");
     await expect(composer).toBeFocused();
 
+    const draft = "Compare /status and /skill:observe-state with @src/app.ts and `x = 1`";
+    await composer.fill(draft);
+    const overlay = window.getByTestId("composer-surface").locator(".composer__highlight-overlay");
+    await expect(overlay.locator(".composer-highlight-token")).toHaveText([
+      "/status",
+      "/skill:observe-state",
+      "@src/app.ts",
+      "`x = 1`",
+    ]);
+    await expect(overlay).toHaveAttribute("aria-hidden", "true");
+    await expect(composer).toHaveValue(draft);
+    await expect(composer).toHaveCSS("color", "rgba(0, 0, 0, 0)");
+
     await composer.fill("/stat");
     const slashMenu = window.getByTestId("slash-menu");
     await expect(slashMenu).toBeVisible();

@@ -1,4 +1,11 @@
-import { useEffect, useState, type Dispatch, type KeyboardEvent, type SetStateAction } from "react";
+import {
+  useEffect,
+  useMemo,
+  useState,
+  type Dispatch,
+  type KeyboardEvent,
+  type SetStateAction,
+} from "react";
 import type { RuntimeCommandRecord, RuntimeSnapshot } from "@pi-gui/session-driver/runtime-types";
 import type {
   DesktopAppState,
@@ -32,6 +39,8 @@ interface ActiveSlashQuery {
   readonly end: number;
   readonly isPrimary: boolean;
 }
+
+const EMPTY_SESSION_COMMANDS: readonly RuntimeCommandRecord[] = [];
 
 export function nextMenuIndex(current: number, delta: number, total: number): number {
   if (!total) {
@@ -86,6 +95,7 @@ interface UseSlashMenuParams {
 }
 
 export interface SlashMenuState {
+  readonly highlightCommandNames: ReadonlySet<string>;
   readonly slashSections: readonly ComposerSlashCommandSection[];
   readonly slashSuggestions: readonly ComposerSlashCommand[];
   readonly showSlashMenu: boolean;
@@ -136,6 +146,20 @@ export function useSlashMenu(params: UseSlashMenuParams): SlashMenuState {
   const [slashOptionIndex, setSlashOptionIndex] = useState(0);
   const [activeSlashFlow, setActiveSlashFlow] = useState<ActiveSlashFlow | undefined>();
   const [slashMenuSuppressedDraft, setSlashMenuSuppressedDraft] = useState("");
+
+  const highlightSessionCommands = sessionCommands.length
+    ? sessionCommands
+    : EMPTY_SESSION_COMMANDS;
+  const highlightCommandNames = useMemo(() => {
+    const names = new Set<string>();
+    const sections = buildSlashCommandSections("/", selectedRuntime, highlightSessionCommands, [], {
+      allowTreeCommand,
+    });
+    for (const section of sections) {
+      for (const { command } of section.items) names.add(command.toLowerCase());
+    }
+    return names;
+  }, [selectedRuntime, highlightSessionCommands, allowTreeCommand]);
 
   const activeSlashQuery = extractActiveSlashQuery(composerDraft);
   const slashQuery = activeSlashQuery?.query ?? "";
@@ -485,6 +509,7 @@ export function useSlashMenu(params: UseSlashMenuParams): SlashMenuState {
   };
 
   return {
+    highlightCommandNames,
     slashSections,
     slashSuggestions,
     showSlashMenu,

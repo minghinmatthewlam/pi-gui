@@ -28,6 +28,7 @@ import {
   StatusIcon,
 } from "../../ui/icons";
 import { ImageAttachmentThumb } from "./image-attachment-thumb";
+import { ComposerHighlightOverlay } from "./composer-highlight-overlay";
 import { QueuedComposerMessages } from "./queued-composer-messages";
 
 type ExtensionMentionOption = Extract<MentionOption, { kind: "extension" }>;
@@ -44,6 +45,7 @@ interface ComposerSurfaceProps {
   readonly attachments: readonly ComposerAttachment[];
   readonly queuedMessages: readonly import("../../../contracts/desktop-state").QueuedComposerMessage[];
   readonly editingQueuedMessageId?: string;
+  readonly highlightCommandNames: ReadonlySet<string>;
   readonly slashSections: readonly ComposerSlashCommandSection[];
   readonly slashOptions: readonly ComposerSlashOption[];
   readonly selectedSlashCommand?: ComposerSlashCommand;
@@ -93,6 +95,7 @@ export function ComposerSurface({
   attachments,
   queuedMessages,
   editingQueuedMessageId,
+  highlightCommandNames,
   slashSections,
   slashOptions,
   selectedSlashCommand,
@@ -129,6 +132,7 @@ export function ComposerSurface({
   annotationChip,
 }: ComposerSurfaceProps) {
   const [isDragActive, setIsDragActive] = useState(false);
+  const [isComposing, setIsComposing] = useState(false);
   const dragDepthRef = useRef(0);
 
   const clearDragState = () => {
@@ -379,18 +383,29 @@ export function ComposerSurface({
             ) : null}
           </div>
         ) : null}
-        <textarea
-          aria-label={textareaLabel}
-          className={textareaClassName}
-          data-testid={textareaTestId}
-          ref={composerRef}
-          value={composerDraft}
-          onChange={(event) => {
-            setComposerDraft(event.target.value);
-          }}
-          onKeyDown={onComposerKeyDown}
-          placeholder={textareaPlaceholder}
-        />
+        <div className="composer__highlight-host">
+          {!isComposing ? (
+            <ComposerHighlightOverlay
+              text={composerDraft}
+              commandNames={highlightCommandNames}
+              textareaRef={composerRef}
+            />
+          ) : null}
+          <textarea
+            aria-label={textareaLabel}
+            className={textareaClassName}
+            data-testid={textareaTestId}
+            ref={composerRef}
+            value={composerDraft}
+            onChange={(event) => {
+              setComposerDraft(event.target.value);
+            }}
+            onKeyDown={onComposerKeyDown}
+            onCompositionStart={() => setIsComposing(true)}
+            onCompositionEnd={() => setIsComposing(false)}
+            placeholder={textareaPlaceholder}
+          />
+        </div>
         <div className="composer__bar">{footer}</div>
       </div>
     </div>
