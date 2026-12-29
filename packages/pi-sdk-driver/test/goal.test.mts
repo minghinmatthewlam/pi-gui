@@ -76,6 +76,7 @@ async function setup(branch: Entry[] = [], model: unknown = localModel) {
     notices,
     ctx,
     branch,
+    activeTools: () => activeTools,
     state: () =>
       branch.filter((entry) => entry.customType === "pi-gui.goal.v1").at(-1)?.data as
         | {
@@ -829,4 +830,20 @@ await test("an interrupted goal resumes on the next user turn while an explicit 
   };
   await reopened.hooks.get("before_agent_start")!(afterReopen, reopened.ctx);
   assert.equal(reopened.state()?.status, "paused");
+});
+
+await test("goal tools stay declared until the run ends so a mid-run finish keeps the cached prefix", async () => {
+  const h = await setup();
+  await h.hooks.get("agent_start")!({}, h.ctx);
+  await h.commands.get("goal")!.handler("Fix it", h.ctx);
+  assert.deepEqual(h.activeTools(), ["read", "tool_search", "goal_status", "task_checklist"]);
+  await h.commands.get("goal")!.handler("complete", h.ctx);
+  assert.equal(h.state()?.status, "complete");
+  assert.deepEqual(
+    h.activeTools(),
+    ["read", "tool_search", "goal_status", "task_checklist"],
+    "removing schemas mid-run would rewrite the cached prompt prefix",
+  );
+  await h.hooks.get("agent_end")!({}, h.ctx);
+  assert.deepEqual(h.activeTools(), ["read", "tool_search"]);
 });

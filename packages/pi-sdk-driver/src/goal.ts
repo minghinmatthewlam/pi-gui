@@ -130,23 +130,31 @@ export const goalExtension: ExtensionFactory = (pi) => {
   let continuations = 0;
   let addedChecklist = false;
   let timerSegment: { goalId: string; startedAt: number } | undefined;
-  const configureTools = (active: boolean) => {
+  let inRun = false;
+  let deferredDeactivation = false;
+  const removeGoalTools = () => {
     const tools = pi.getActiveTools();
-    const apply = (next: string[]) => {
-      if (next.length !== tools.length || next.some((name, index) => name !== tools[index]))
-        pi.setActiveTools(next);
-    };
-    if (active) {
-      addedChecklist ||= !tools.includes("task_checklist");
-      apply([...new Set([...tools, "goal_status", "task_checklist"])]);
-    } else {
-      apply(
-        tools.filter(
-          (name) => name !== "goal_status" && !(addedChecklist && name === "task_checklist"),
-        ),
-      );
-      addedChecklist = false;
+    const next = tools.filter(
+      (name) => name !== "goal_status" && !(addedChecklist && name === "task_checklist"),
+    );
+    if (next.length !== tools.length) pi.setActiveTools(next);
+    addedChecklist = false;
+  };
+  const configureTools = (active: boolean) => {
+    if (!active) {
+      // The model can finish a goal and keep calling tools in the same run. Removing schemas
+      // mid-run rewrites the cached prompt prefix before the model has stopped, so drop them
+      // when the run ends instead.
+      if (inRun) deferredDeactivation = true;
+      else removeGoalTools();
+      return;
     }
+    deferredDeactivation = false;
+    const tools = pi.getActiveTools();
+    addedChecklist ||= !tools.includes("task_checklist");
+    const next = [...new Set([...tools, "goal_status", "task_checklist"])];
+    if (next.length !== tools.length || next.some((name, index) => name !== tools[index]))
+      pi.setActiveTools(next);
   };
   const timerRemaining = (goal: Goal): number | undefined => {
     if (goal.timeLimitMs === undefined) return undefined;
@@ -567,6 +575,16 @@ export const goalExtension: ExtensionFactory = (pi) => {
         },
       ],
     };
+  });
+  pi.on("agent_start", () => {
+    inRun = true;
+  });
+  pi.on("agent_end", () => {
+    inRun = false;
+    if (deferredDeactivation) {
+      deferredDeactivation = false;
+      removeGoalTools();
+    }
   });
   pi.on("agent_settled", (event, ctx) => {
     const goal = currentGoal(ctx);
