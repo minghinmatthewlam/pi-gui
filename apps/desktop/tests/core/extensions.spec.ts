@@ -2,6 +2,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 import {
+  openSecondarySurface,
   createSessionViaIpc,
   getDesktopState,
   launchDesktop,
@@ -210,7 +211,7 @@ test("labels local package extensions by package root instead of index entrypoin
 
   try {
     const window = await harness.firstWindow();
-    await window.getByRole("button", { name: "Extensions", exact: true }).click();
+    await openSecondarySurface(window, "Extensions");
     await expect(window.getByTestId("extensions-surface")).toBeVisible();
 
     const extensionCard = window.getByTestId("extensions-list").getByRole("button", {
@@ -498,7 +499,7 @@ test("manages extensions and prefers runtime commands over colliding host action
     await expect(dockBody).toContainText("demo-widget-below:");
     await expect(dockBody).toContainText("Below widget line");
 
-    await window.getByRole("button", { name: "Extensions", exact: true }).click();
+    await openSecondarySurface(window, "Extensions");
     await expect(window.getByTestId("extensions-surface")).toBeVisible();
     const extensionsList = window.getByTestId("extensions-list");
     const extensionCard = extensionsList.getByRole("button", { name: /demo-extension/i });
@@ -519,7 +520,7 @@ test("manages extensions and prefers runtime commands over colliding host action
     await expect(window.getByTestId("settings-surface")).toBeVisible();
     await window.getByRole("button", { name: "Back to app", exact: true }).click();
 
-    await window.getByRole("button", { name: "Extensions", exact: true }).click();
+    await openSecondarySurface(window, "Extensions");
     await extensionCard.click();
     await expect(enabledSwitch).not.toBeChecked();
     await enabledSwitch.click();
@@ -663,11 +664,9 @@ test("switches pi-gui tools off app-wide and keeps them off after a restart", as
   };
   const openPiGuiTools = async (window: Page) => {
     const list = window.getByTestId("extensions-list");
-    const openButton = window.getByRole("button", { name: "Extensions", exact: true });
     // A restart restores the last open view, so Settings may already show the list.
-    await expect(list.or(openButton)).toBeVisible();
     if (!(await list.isVisible())) {
-      await openButton.click();
+      await openSecondarySurface(window, "Extensions");
     }
     await expect(list.getByRole("heading", { name: /pi-gui tools/ })).toBeVisible();
     return list.getByRole("switch", { name: "Enable Thread orchestration" });
@@ -698,8 +697,11 @@ test("switches pi-gui tools off app-wide and keeps them off after a restart", as
     const toggle = await openPiGuiTools(window);
     await expect(toggle).not.toBeChecked();
     await expect(
-      window.getByTestId("extensions-list").getByRole("switch", { name: "Enable Scheduled tasks" }),
+      window.getByTestId("extensions-list").getByRole("switch", { name: "Enable Browser" }),
     ).toBeChecked();
+    await expect(
+      window.getByTestId("extensions-list").getByRole("switch", { name: "Enable Scheduled tasks" }),
+    ).toHaveCount(0);
     await toggle.click();
     await expect.poll(() => orchestrationEnabled(window)).toBe(true);
   } finally {
@@ -721,7 +723,7 @@ test("lists pi's add-ons as Built into pi and switches them in pi's extensions s
   });
   try {
     const window = await harness.firstWindow();
-    await window.getByRole("button", { name: "Extensions", exact: true }).click();
+    await openSecondarySurface(window, "Extensions");
     const list = window.getByTestId("extensions-list");
     const addons = list.locator("section", {
       has: window.getByRole("heading", { name: /Built into pi/ }),

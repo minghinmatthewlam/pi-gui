@@ -1,0 +1,44 @@
+{
+  "online": true,
+  "runs": [
+    {
+      "id": "contract-run",
+      "status": "completed",
+      "createdAt": "2026-12-03T00:00:00Z",
+      "model": { "id": "fixture" },
+      "metrics": { "tokens": 125, "knownTokens": 125 },
+      "stages": [
+        {
+          "id": "model",
+          "title": "Model",
+          "name": "Model",
+          "status": "completed",
+          "metrics": { "passed": 1, "tokens": 125 },
+          "checks": [{ "id": "case", "passed": true }]
+        }
+      ]
+    }
+  ],
+  "changes": [
+    {
+      "id": "contract-change",
+      "title": "Feature",
+      "createdAt": "2026-12-03T00:00:00Z",
+      "expectations": [
+        {
+          "id": "F1",
+          "behavior": "Expected behavior",
+          "errors": ["Missing input"],
+          "tests": ["packages/pi-sdk-driver/test/feature.test.mts"]
+        }
+      ],
+      "report": {
+        "completion": "pending",
+        "readiness": "unverified",
+        "regressions": { "status": "unverified", "items": [], "preExistingFailures": [] },
+        "expectations": [{ "id": "F1", "status": "unverified" }],
+        "missing": ["RED is not recorded"]
+      }
+    }
+  ]
+}

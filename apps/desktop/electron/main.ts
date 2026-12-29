@@ -2,30 +2,38 @@ import {
   app,
   BrowserWindow,
   clipboard,
+  desktopCapturer,
   dialog,
-  Menu,
   nativeImage,
   nativeTheme,
   net,
   protocol,
+  screen,
   shell,
-  type MenuItemConstructorOptions,
   type MessageBoxOptions,
 } from "electron";
-import { isValidHttpBaseUrl } from "@pi-gui/pi-sdk-driver";
+import { isValidHttpBaseUrl, stopAgentTestService } from "@pi-gui/pi-sdk-driver";
+import { BrowserViewManager } from "./browser/browser-view";
+import { createBrowserToolExtension } from "./browser/browser-tool";
+import { registerBrowserIpc } from "./browser/browser-ipc";
 import { createRequire } from "node:module";
 import { randomUUID } from "node:crypto";
+import { execFile } from "node:child_process";
 import type {
   AgentToolResult,
   ExtensionContext,
   ExtensionToolContext,
 } from "@earendil-works/pi-coding-agent";
-import { readFile, stat } from "node:fs/promises";
+import { mkdir, readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { augmentPosixPath } from "../scripts/augment-path.cjs";
 import { DesktopAppStore } from "./application/app-store";
+import { ComputerUseDesktop } from "./computer-use/computer-use-desktop";
+import { createComputerUseExtension } from "./computer-use/computer-use-runtime";
 import { TOOL_IMAGE_SCHEME } from "../contracts/tool-output-images";
+import { WORKSPACE_MEDIA_SCHEME } from "../contracts/workspace-media";
+import { workspaceMediaResponse } from "./platform/files/workspace-media";
 import { WindowOwner } from "./windows/window-owner";
 import { PendingComposerDraftFlusher } from "./windows/pending-draft-flush";
 import { windowChromeArguments, windowChromeOptions } from "./windows/window-chrome";
@@ -37,30 +45,35 @@ import {
 import { performExtensionViewHostAction } from "./extensions/extension-view-actions";
 import { extensionFrameDocument } from "./extensions/extension-frame-document";
 import { ReviewOwner } from "./workbench/review-owner";
+import { installCrashLogging } from "./platform/crash-log";
+import { readAgentDiagnostics } from "./platform/agent-diagnostics";
+import { initializeModelRamLimits, modelRamGuard } from "./platform/model-ram-limits";
+import { preparePiSandboxHelper, preparePiSandboxRuntime } from "./platform/pi-sandbox-helper";
 import { registerDesktopIpc } from "./ipc/register-desktop-ipc";
 import {
   createOrchestrationRuntimeExtension,
   createOrchestrationRuntimeTools,
   type OrchestrationRuntimeBridge,
 } from "./orchestration/orchestration-runtime";
-import {
-  createScheduledTaskRuntimeExtension,
-  createScheduledTaskRuntimeTools,
-  type ScheduledTaskRuntimeBridge,
-} from "./scheduled-tasks/scheduled-task-runtime";
 import { getChangedFiles, getFileDiff, stageFile } from "./platform/files/app-store-diff";
 import { listWorkspaceFiles, readWorkspaceFile } from "./platform/files/app-store-files";
+import { readWorkspaceImage } from "./platform/files/workspace-images";
 import { resolveExistingWorkspacePath } from "./platform/files/workspace-paths";
 import { MAIN_DEV_RELOAD_MARKER } from "./dev-reload-main-probe";
 import { NotificationManager } from "./platform/notification-manager";
+import { ActivityHistoryStore } from "./platform/activity-history";
+import { NotificationSoundService } from "./platform/notification-sound";
 import { NotificationPermissionService } from "./platform/notification-permission";
-import { checkForUpdate, initUpdateChecker, openReleasesPage } from "./platform/update-checker";
+import { AppUpdater } from "./platform/app-updater";
 import { ThemeManager } from "./platform/theme-manager";
 import { EditorService } from "./platform/editors/editor-service";
 import { windowBackgroundFor } from "../contracts/theme";
 import { TerminalService } from "./platform/terminal-service";
 import type { DesktopAppState, DesktopAppViewState } from "../contracts/desktop-state";
+import type { AppUpdateState } from "../contracts/app-update";
 import {
+  localOnlyArgument,
+  devDiagnosticsArgument,
   desktopCommands,
   desktopIpc,
   getDesktopCommandFromShortcut,
@@ -84,7 +97,11 @@ import type {
   ComposerImageAttachment,
 } from "../contracts/desktop-state";
 import type { SessionDriverEvent } from "@pi-gui/session-driver";
-import type { GenerateThreadTitleOptions } from "@pi-gui/pi-sdk-driver";
+import type {
+  ComposerSuggestionResult,
+  GenerateComposerSuggestionOptions,
+  GenerateThreadTitleOptions,
+} from "@pi-gui/pi-sdk-driver";
 import type { SessionRef, WorkspaceRef } from "@pi-gui/session-driver";
 
 protocol.registerSchemesAsPrivileged([
@@ -93,6 +110,16 @@ protocol.registerSchemesAsPrivileged([
     privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true },
   },
   { scheme: TOOL_IMAGE_SCHEME, privileges: { standard: true, secure: true } },
+  {
+    scheme: WORKSPACE_MEDIA_SCHEME,
+    privileges: {
+      standard: true,
+      secure: true,
+      supportFetchAPI: true,
+      corsEnabled: true,
+      stream: true,
+    },
+  },
 ]);
 
 const isDev = Boolean(process.env.ELECTRON_RENDERER_URL);
@@ -106,7 +133,12 @@ let windowOwner: WindowOwner;
 const themeManager = new ThemeManager();
 const editorService = new EditorService();
 let mainWindow: BrowserWindow | null = null;
+/** The Browser panel lives in the app window; one shared page per window. */
+let browserWindow: BrowserWindow | null = null;
+let browserView: BrowserViewManager | undefined;
+let browserIpcRegistered = false;
 let notificationManager: NotificationManager | undefined;
+let stopActivityHistory: (() => void) | undefined;
 let notificationPermissionService: NotificationPermissionService | undefined;
 let terminalService: TerminalService | undefined;
 let integratedTerminalShell = "";
@@ -128,52 +160,8 @@ interface OrchestrationRuntimeToolTestInput {
   readonly params: unknown;
 }
 
-interface ScheduledTaskRuntimeToolTestInput {
-  readonly toolName: string;
-  readonly toolCallId?: string;
-  readonly sessionRef: SessionRef;
-  readonly params: unknown;
-}
-
-function createStoreBackedScheduledTaskRuntimeBridge(): ScheduledTaskRuntimeBridge {
-  return {
-    createScheduledTask: async (ctx, input) => {
-      await store.initialize();
-      return store.createScheduledTaskToolResult(sessionRefFromExtensionContext(ctx), input);
-    },
-    listScheduledTasks: async () => {
-      await store.initialize();
-      return store.listScheduledTasksToolResult();
-    },
-    updateScheduledTask: async (_ctx, input) => {
-      await store.initialize();
-      return store.updateScheduledTaskToolResult(input);
-    },
-  };
-}
-
-async function runScheduledTaskRuntimeToolForTest(
-  bridge: ScheduledTaskRuntimeBridge,
-  input: ScheduledTaskRuntimeToolTestInput,
-): Promise<AgentToolResult<unknown>> {
-  await store.initialize();
-  const tool = createScheduledTaskRuntimeTools(bridge, () => input.sessionRef.workspaceId).find(
-    (entry) => entry.name === input.toolName,
-  );
-  if (!tool) {
-    throw new Error(`Unknown scheduled-task runtime tool: ${input.toolName}`);
-  }
-  return tool.execute(
-    input.toolCallId ?? `test-${input.toolName}`,
-    input.params,
-    undefined,
-    undefined,
-    createTestExtensionContext(input.sessionRef),
-  );
-}
-
 let stopNotifications: (() => void) | undefined;
-let stopUpdateChecker: (() => void) | undefined;
+let appUpdater: AppUpdater | undefined;
 let stopPruningTerminals: (() => void) | undefined;
 let retainedTerminalWorkspacePathSignature = "";
 const terminalFocusedWebContentsIds = new Set<number>();
@@ -245,7 +233,7 @@ async function runOrchestrationRuntimeToolForTest(
 
 function createTestExtensionContext(sessionRef: SessionRef): ExtensionToolContext {
   const workspace = store
-    .snapshot()
+    .currentState()
     .workspaces.find(
       (entry) =>
         entry.id === sessionRef.workspaceId &&
@@ -303,9 +291,8 @@ function getTerminalService(): TerminalService {
 // Resolve the bundled application icon. In dev the repo's `resources/icon.png`
 // sits two levels up from the compiled `out/main/main.js`; in a packaged build
 // it is copied to `process.resourcesPath` via `extraResources` in
-// electron-builder.yml. On macOS packaged builds the window/dock icon already
-// comes from `icon.icns` in the app bundle, so we only need the PNG for dev
-// and for Linux/Windows window chrome.
+// electron-builder.yml. The PNG serves the Linux/Windows window chrome and the
+// dev-mode window icon.
 const appIconPath = app.isPackaged
   ? path.join(process.resourcesPath, "icon.png")
   : path.join(__dirname, "..", "..", "resources", "icon.png");
@@ -371,11 +358,19 @@ function openMcpSignInUrl(url: string): void {
 
 /** When the browser cannot be opened, the link is shown so the person can copy it. */
 function showMcpSignInUrl(url: string, reason: string): void {
+  showSignInLinkDialog("MCP", url, reason);
+}
+
+function showRuntimeSignInUrl(url: string, reason: string): void {
+  showSignInLinkDialog("runtime provider", url, reason);
+}
+
+function showSignInLinkDialog(label: string, url: string, reason: string): void {
   const window = mainWindow && canPublishToWindow(mainWindow) ? mainWindow : undefined;
   const options: MessageBoxOptions = {
     type: "warning",
     title: "pi-gui",
-    message: "Open this MCP sign-in link yourself",
+    message: `Open this ${label} sign-in link yourself`,
     detail: `${reason} Check the link before you open it:\n\n${url}`,
     buttons: ["Copy link", "Close"],
     defaultId: 0,
@@ -439,6 +434,37 @@ function readClipboardImageAttachment(): ClipboardImageRead {
   };
 }
 
+/**
+ * Capture the display under the cursor as a pending composer image. The user then crops the
+ * region they actually mean, so a local vision model sees fewer, more relevant pixels.
+ */
+async function captureScreenAttachment(): Promise<ComposerImageAttachment | null> {
+  const display = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
+  const scale = display.scaleFactor || 1;
+  const width = Math.max(1, Math.round(display.size.width * scale));
+  const height = Math.max(1, Math.round(display.size.height * scale));
+  const ratio = Math.min(1, 1920 / Math.max(width, height));
+  const sources = await desktopCapturer.getSources({
+    types: ["screen"],
+    thumbnailSize: { width: Math.round(width * ratio), height: Math.round(height * ratio) },
+    fetchWindowIcons: false,
+  });
+  const source = sources.find((entry) => entry.display_id === String(display.id)) ?? sources[0];
+  if (!source) return null;
+  const png = source.thumbnail.toPNG();
+  if (!png.length) return null;
+  assertComposerImageBytes(png.length);
+  const size = source.thumbnail.getSize();
+  assertComposerImagePixels(size.width, size.height);
+  return {
+    id: randomUUID(),
+    kind: "image",
+    name: `screen-${Date.now()}.png`,
+    mimeType: "image/png",
+    data: png.toString("base64"),
+  };
+}
+
 function dispatchCloseFocusedSurface(window: BrowserWindow, event: Electron.Event): void {
   event.preventDefault();
   const webContentsId = window.webContents.id;
@@ -452,9 +478,11 @@ function dispatchCloseFocusedSurface(window: BrowserWindow, event: Electron.Even
 // The native window colour matches the renderer's theme, so load, reload and
 // resize never flash another theme's colour.
 function currentWindowBackground(): string {
+  const snapshot = store?.currentState();
   return windowBackgroundFor(
-    store?.snapshot().themePresetId ?? "default",
+    snapshot?.themePresetId ?? "default",
     themeManager.getResolvedTheme(),
+    snapshot?.textColor,
   );
 }
 
@@ -469,16 +497,41 @@ function refreshWindowBackgrounds(): void {
   }
 }
 
+// Interface zoom lives in the app store, so every window (including windows
+// created later) picks it up immediately without a restart.
+function applyUiScaleToWindow(window: BrowserWindow): void {
+  const zoomFactor = (store?.currentState().uiScalePercent ?? 100) / 100;
+  if (!window.isDestroyed() && window.webContents.getZoomFactor() !== zoomFactor) {
+    window.webContents.setZoomFactor(zoomFactor);
+  }
+}
+
+function applyUiScaleToAllWindows(): void {
+  for (const window of BrowserWindow.getAllWindows()) applyUiScaleToWindow(window);
+}
+
 function createWindow(): BrowserWindow {
   const backgroundTestMode = windowTestMode === "background";
-  const enableTransparency = store ? store.snapshot().enableTransparency : false;
+  const secondaryDisplay =
+    windowTestMode && process.env.PI_APP_TEST_DISPLAY === "secondary"
+      ? screen.getAllDisplays().find((display) => display.id !== screen.getPrimaryDisplay().id)
+      : undefined;
+  if (windowTestMode && process.env.PI_APP_TEST_DISPLAY === "secondary" && !secondaryDisplay)
+    throw new Error("The requested secondary test display is unavailable.");
+  const testArea = secondaryDisplay?.workArea;
+  const enableTransparency = store ? store.currentState().enableTransparency : false;
   const window = new BrowserWindow({
-    width: 1480,
-    height: 980,
+    width: Math.min(1480, testArea?.width ?? 1480),
+    height: Math.min(980, testArea?.height ?? 980),
+    ...(testArea
+      ? {
+          x: testArea.x + Math.max(0, Math.floor((testArea.width - 1480) / 2)),
+          y: testArea.y + Math.max(0, Math.floor((testArea.height - 980) / 2)),
+        }
+      : {}),
     minWidth: 560,
     minHeight: 600,
     transparent: enableTransparency,
-    vibrancy: process.platform === "darwin" && enableTransparency ? "under-window" : undefined,
     ...windowChromeOptions(process.platform),
     backgroundColor: enableTransparency ? "#00000000" : currentWindowBackground(),
     show: false,
@@ -488,9 +541,14 @@ function createWindow(): BrowserWindow {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
+      autoplayPolicy: "no-user-gesture-required",
       // Keep hidden test windows responsive so Playwright exercises the same UI flows.
       backgroundThrottling: !backgroundTestMode,
-      additionalArguments: windowChromeArguments(process.platform),
+      additionalArguments: [
+        ...windowChromeArguments(process.platform),
+        ...(process.env.PI_GUI_LOCAL_ONLY === "1" ? [localOnlyArgument] : []),
+        ...(process.env.PI_GUI_DEV_DIAGNOSTICS === "1" ? [devDiagnosticsArgument] : []),
+      ],
     },
   });
 
@@ -597,17 +655,9 @@ function createWindow(): BrowserWindow {
       }) &&
       (terminalFocused || sidePanelFocusedWebContentsIds.has(webContentsId));
     if (terminalFocused) {
-      // Control chords belong to the shell, so only macOS Command chords open
-      // a palette or act on the thread from the terminal. New Tab stays with the
-      // terminal, which opens another shell.
-      if (
-        process.platform === "darwin" &&
-        isSinglePressCommand(command) &&
-        command !== desktopCommands.newSidePanelTab
-      ) {
-        event.preventDefault();
-        if (!input.isAutoRepeat) window.webContents.send(desktopIpc.appCommand, command);
-      } else if (command === desktopCommands.toggleSidePanel) {
+      // Control chords belong to the shell. New Tab stays with the terminal,
+      // which opens another shell.
+      if (command === desktopCommands.toggleSidePanel) {
         event.preventDefault();
         window.webContents.send(desktopIpc.appCommand, command);
       } else if (closeFocusedSurface) {
@@ -670,11 +720,23 @@ function createWindow(): BrowserWindow {
     window.once("closed", () => opaqueAppWindows.delete(window));
   }
 
+  applyUiScaleToWindow(window);
+
   return window;
 }
 
 function createAppWindow(sourceView?: DesktopAppViewState): BrowserWindow {
   const window = createWindow();
+  browserWindow = window;
+  browserView?.dispose();
+  browserView = new BrowserViewManager(window);
+  if (!browserIpcRegistered) {
+    browserIpcRegistered = true;
+    registerBrowserIpc(
+      () => browserWindow,
+      () => browserView,
+    );
+  }
   const webContentsId = window.webContents.id;
   windowOwner.add(window, sourceView);
   themeManager.trackWindow(window);
@@ -778,42 +840,60 @@ async function runManualUpdateCheck(): Promise<void> {
   const showDialog = (options: MessageBoxOptions) =>
     window ? dialog.showMessageBox(window, options) : dialog.showMessageBox(options);
 
-  try {
-    const result = await checkForUpdate();
+  if (!appUpdater?.supported) {
+    await showDialog({
+      type: "info",
+      title: "pi-gui",
+      message: "Updates are available in the installed Windows build.",
+      detail: "Portable and development builds are updated by replacing them manually.",
+      buttons: ["OK"],
+    });
+    return;
+  }
 
-    if (result.status === "update-available") {
-      // The manual menu path always confirms with a dialog — a notification may
-      // be silently suppressed if the OS permission is denied.
+  try {
+    const result = await appUpdater.check();
+
+    if (result.status === "available") {
       const choice = await showDialog({
         type: "info",
         title: "pi-gui",
-        message: `Version ${result.latestVersion} is available.`,
-        detail: `You have ${result.currentVersion}.`,
+        message: `Version ${result.version ?? "new"} is available.`,
+        detail: `You have ${app.getVersion()}. It will download in the background.`,
         buttons: ["Download", "Later"],
         defaultId: 0,
         cancelId: 1,
       });
-      if (choice.response === 0) {
-        await openReleasesPage(result.releaseUrl);
-      }
+      if (choice.response === 0) await appUpdater.download();
       return;
     }
 
-    if (result.status === "up-to-date") {
+    if (result.status === "ready") {
       await showDialog({
         type: "info",
         title: "pi-gui",
-        message: `You're up to date on version ${result.currentVersion}.`,
+        message: `Version ${result.version ?? "new"} is ready to install.`,
+        detail: "Use the green Restart button in the sidebar to finish updating.",
+        buttons: ["OK"],
+      });
+      return;
+    }
+
+    if (result.status === "error") {
+      await showDialog({
+        type: "warning",
+        title: "pi-gui",
+        message: "Could not check for updates right now.",
+        detail: result.error,
         buttons: ["OK"],
       });
       return;
     }
 
     await showDialog({
-      type: "warning",
+      type: "info",
       title: "pi-gui",
-      message: "Could not check for updates right now.",
-      detail: result.message,
+      message: `You're up to date on version ${app.getVersion()}.`,
       buttons: ["OK"],
     });
   } catch (error) {
@@ -826,99 +906,6 @@ async function runManualUpdateCheck(): Promise<void> {
       buttons: ["OK"],
     }).catch(() => undefined);
   }
-}
-
-function installApplicationMenu(): void {
-  if (process.platform !== "darwin") {
-    return;
-  }
-
-  const template: MenuItemConstructorOptions[] = [
-    {
-      label: app.name,
-      submenu: [
-        { role: "about" },
-        { type: "separator" },
-        {
-          id: CHECK_FOR_UPDATES_MENU_ITEM_ID,
-          label: "Check for Updates…",
-          click: () => {
-            void runManualUpdateCheck().catch((error: unknown) => {
-              console.error("[main] runManualUpdateCheck failed", error);
-            });
-          },
-        },
-        { type: "separator" },
-        { role: "services" },
-        { type: "separator" },
-        { role: "hide" },
-        { role: "hideOthers" },
-        { role: "unhide" },
-        { type: "separator" },
-        { role: "quit" },
-      ],
-    },
-    {
-      label: "File",
-      submenu: [
-        {
-          label: "New Thread",
-          accelerator: "CommandOrControl+N",
-          click: () => {
-            const window = BrowserWindow.getFocusedWindow() ?? mainWindow;
-            window?.webContents.send(desktopIpc.appCommand, desktopCommands.openNewThread);
-          },
-        },
-        {
-          id: NEW_WINDOW_MENU_ITEM_ID,
-          label: "New Window",
-          accelerator: "CommandOrControl+Shift+N",
-          click: () => {
-            createAppWindow(windowOwner.foregroundView());
-          },
-        },
-        { type: "separator" },
-        {
-          id: OPEN_FOLDER_MENU_ITEM_ID,
-          label: "Open Folder…",
-          accelerator: "Command+O",
-          click: () => {
-            void pickWorkspaceViaDialog(mainWindow).catch((error: unknown) => {
-              console.error("[main] pickWorkspaceViaDialog failed", error);
-            });
-          },
-        },
-        { type: "separator" },
-        { role: "close" },
-      ],
-    },
-    { role: "editMenu" },
-    {
-      label: "View",
-      submenu: [
-        // Cmd+R toggles Review and Shift+Cmd+R renames the thread, so neither
-        // reload has a shortcut.
-        {
-          label: "Reload",
-          click: () => BrowserWindow.getFocusedWindow()?.webContents.reload(),
-        },
-        {
-          label: "Force Reload",
-          click: () => BrowserWindow.getFocusedWindow()?.webContents.reloadIgnoringCache(),
-        },
-        { role: "toggleDevTools" },
-        { type: "separator" },
-        { role: "resetZoom" },
-        { role: "zoomIn" },
-        { role: "zoomOut" },
-        { type: "separator" },
-        { role: "togglefullscreen" },
-      ],
-    },
-    { role: "windowMenu" },
-  ];
-
-  Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 }
 
 // Ensure npm (and other Homebrew/npm-global binaries) are available even when
@@ -934,6 +921,7 @@ app.setName("pi");
 
 const configuredUserDataDir = process.env.PI_APP_USER_DATA_DIR?.trim() || app.getPath("userData");
 app.setPath("userData", configuredUserDataDir);
+installCrashLogging(configuredUserDataDir);
 
 const hasSingleInstanceLock = app.requestSingleInstanceLock();
 if (!hasSingleInstanceLock) {
@@ -961,13 +949,6 @@ app
       return;
     }
 
-    // On macOS, packaged builds already render the dock icon from `icon.icns`
-    // in the app bundle. In dev we override the generic Electron dock icon with
-    // the real PNG so the running app looks right end-to-end.
-    if (process.platform === "darwin" && !app.isPackaged) {
-      app.dock?.setIcon(appIcon);
-    }
-
     let generateThreadTitleOverride:
       | ((
           workspace: WorkspaceRef,
@@ -980,8 +961,39 @@ app
           reject: (error: Error) => void;
         }
       | undefined;
+    let generateComposerSuggestionOverride:
+      | ((
+          workspace: WorkspaceRef,
+          options: GenerateComposerSuggestionOptions,
+        ) => Promise<ComposerSuggestionResult | null | undefined>)
+      | undefined;
+    let deferredComposerSuggestion:
+      | {
+          resolve: (result: ComposerSuggestionResult | null) => void;
+          reject: (error: Error) => void;
+        }
+      | undefined;
+    let lastComposerSuggestionRequest:
+      | {
+          readonly model?: GenerateComposerSuggestionOptions["model"];
+          readonly language?: GenerateComposerSuggestionOptions["language"];
+          readonly contextLength: number;
+        }
+      | undefined;
     const orchestrationRuntimeBridge = createStoreBackedOrchestrationRuntimeBridge();
-    const scheduledTaskRuntimeBridge = createStoreBackedScheduledTaskRuntimeBridge();
+    const computerUse = new ComputerUseDesktop({
+      windowForOwner: (owner) =>
+        windowOwner?.allWindows().find((window) => {
+          const view = windowOwner.viewForWindow(window);
+          if (!view.selectedWorkspaceId || !view.selectedSessionId || view.activeView !== "threads")
+            return false;
+          const workspace = store
+            .currentState()
+            .workspaces.find((entry) => entry.id === view.selectedWorkspaceId);
+          return `${workspace?.path}\0${view.selectedSessionId}` === owner;
+        }),
+    });
+    app.once("before-quit", () => computerUse.dispose());
     const checkpoints = new TurnCheckpointStore(configuredUserDataDir);
     const extensionViews: DesktopExtensionViewOwner = new DesktopExtensionViewOwner({
       frameDocument: extensionFrameDocument,
@@ -1012,9 +1024,23 @@ app
     protocol.handle(DESKTOP_EXTENSION_SCHEME, (request) =>
       extensionViews.assetResponse(request.url),
     );
+    await initializeModelRamLimits(configuredUserDataDir);
     const driverOptions: NonNullable<
       ConstructorParameters<typeof DesktopAppStore>[0]["driverOptions"]
     > = {
+      modelRamGuard,
+      sandboxHelperPath: await preparePiSandboxHelper(
+        app.getAppPath(),
+        process.resourcesPath,
+        configuredUserDataDir,
+        app.isPackaged,
+      ),
+      sandboxRuntimeRoots: await preparePiSandboxRuntime(
+        configuredUserDataDir,
+        process.env.PI_APP_SANDBOX_CACHE_DIR,
+      ),
+      lifecycleAuditPath: path.join(configuredUserDataDir, "audit", "lifecycle.jsonl"),
+      skillUsagePath: path.join(configuredUserDataDir, "skills-usage.json"),
       onTurnCaptureBoundary: (boundary, signal) => checkpoints.recordBoundary(boundary, signal),
       // The store bounds each capture from when it starts; this only stops a stuck boundary,
       // including one waiting behind another run's capture in the same checkout.
@@ -1027,22 +1053,42 @@ app
       openUrl: openMcpSignInUrl,
       builtinExtensions: [
         {
+          name: "pi-gui-computer-use",
+          allowLocalOnly: true,
+          permissionOwnedTools: ["computer_use"],
+          displayName: "Computer Use",
+          description:
+            "Discover and operate an approved application window with the current vision model; excludes desktop and monitors",
+          factory: createComputerUseExtension(computerUse, {
+            getPermissionMode: () => store.currentState().agentPermissionMode,
+          }),
+        },
+        {
+          name: "pi-gui-browser",
+          allowLocalOnly: true,
+          permissionOwnedTools: ["browser"],
+          displayName: "Browser",
+          description:
+            "Drive the workbench Browser page: DOM checks, navigation and console/network facts",
+          factory: createBrowserToolExtension(
+            () => browserView,
+            (ctx) => {
+              if (!browserWindow || browserWindow.isDestroyed()) return;
+              let target: SessionRef | undefined;
+              try {
+                target = sessionRefFromExtensionContext(ctx);
+              } catch {
+                target = undefined;
+              }
+              browserWindow.webContents.send(desktopIpc.browserToolUsed, target);
+            },
+          ),
+        },
+        {
           name: "pi-gui-thread-orchestration",
           displayName: "Thread orchestration",
           description: "Lets pi start, read and message other pi-gui threads",
           factory: createOrchestrationRuntimeExtension(orchestrationRuntimeBridge),
-        },
-        {
-          name: "pi-gui-scheduled-tasks",
-          displayName: "Scheduled tasks",
-          description: "Lets pi create and update local pi-gui scheduled tasks",
-          factory: createScheduledTaskRuntimeExtension(scheduledTaskRuntimeBridge, (ctx) => {
-            try {
-              return sessionRefFromExtensionContext(ctx).workspaceId;
-            } catch {
-              return undefined;
-            }
-          }),
         },
       ],
     };
@@ -1055,8 +1101,13 @@ app
       driverOptions,
       generateThreadTitleOverride: async (workspace, options) =>
         generateThreadTitleOverride?.(workspace, options),
+      generateComposerSuggestionOverride: async (workspace, options) =>
+        generateComposerSuggestionOverride?.(workspace, options),
     });
     protocol.handle(TOOL_IMAGE_SCHEME, (request) => store.transcriptImageResponse(request.url));
+    protocol.handle(WORKSPACE_MEDIA_SCHEME, (request) =>
+      workspaceMediaResponse(request, (workspaceId) => store.getWorkspacePath(workspaceId)),
+    );
     windowOwner = new WindowOwner(store, {
       onActiveWindowChanged: (window) => {
         mainWindow = window;
@@ -1064,16 +1115,40 @@ app
         notificationPermissionService?.trackWindow(window);
       },
     });
+    appUpdater = new AppUpdater((state) => {
+      for (const window of windowOwner?.allWindows() ?? []) {
+        if (!window.isDestroyed() && !window.webContents.isDestroyed()) {
+          window.webContents.send(desktopIpc.appUpdateState, state);
+        }
+      }
+    });
     await store.initialize();
-    themeManager.setMode(store.snapshot().themeMode);
+    themeManager.setMode(store.currentState().themeMode);
     integratedTerminalShell = (await store.getState()).integratedTerminalShell;
     nativeTheme.on("updated", refreshWindowBackgrounds);
-    let windowBackgroundPresetId = store.snapshot().themePresetId;
+    let windowBackgroundPresetId = store.currentState().themePresetId;
+    let windowBackgroundTextColor = store.currentState().textColor;
+    let lastThemeMode = store.currentState().themeMode;
+    let lastUiScalePercent = store.currentState().uiScalePercent;
     stopPruningTerminals = store.subscribe((state) => {
       integratedTerminalShell = state.integratedTerminalShell;
-      if (state.themePresetId !== windowBackgroundPresetId) {
+      if (state.themeMode !== lastThemeMode) {
+        lastThemeMode = state.themeMode;
+        // Live light/dark/system switching: every window re-resolves through
+        // the theme manager's broadcast.
+        themeManager.setMode(state.themeMode);
+      }
+      if (
+        state.themePresetId !== windowBackgroundPresetId ||
+        state.textColor !== windowBackgroundTextColor
+      ) {
         windowBackgroundPresetId = state.themePresetId;
+        windowBackgroundTextColor = state.textColor;
         refreshWindowBackgrounds();
+      }
+      if (state.uiScalePercent !== lastUiScalePercent) {
+        lastUiScalePercent = state.uiScalePercent;
+        applyUiScaleToAllWindows();
       }
       const workspacePaths = state.workspaces.map((workspace) => workspace.path);
       const workspacePathSignature = workspacePaths.join("\0");
@@ -1082,11 +1157,11 @@ app
         terminalService?.retainWorkspacePaths(workspacePaths);
       }
     });
-    installApplicationMenu();
     if (process.env.PI_APP_TEST_MODE) {
       Object.assign(globalThis, {
         __PI_APP_TEST_HOOKS: {
           emitSessionEvent: (event: SessionDriverEvent) => store.emitTestSessionEvent(event),
+          emitAppUpdateState: (state: AppUpdateState) => appUpdater?.publishForTest(state),
           handleWindowActivation: () => {
             if (mainWindow) {
               windowOwner.activate(mainWindow);
@@ -1096,10 +1171,6 @@ app
             promptForText(mainWindow, message, placeholder ?? "", allowEmpty ?? false),
           runOrchestrationRuntimeTool: (input: OrchestrationRuntimeToolTestInput) =>
             runOrchestrationRuntimeToolForTest(orchestrationRuntimeBridge, input),
-          runScheduledTaskRuntimeTool: (input: ScheduledTaskRuntimeToolTestInput) =>
-            runScheduledTaskRuntimeToolForTest(scheduledTaskRuntimeBridge, input),
-          fireDueScheduledTasks: (nowIso?: string) =>
-            store.fireDueScheduledTasks(nowIso ? new Date(nowIso) : undefined),
           setDeferredThreadTitleMode: () => {
             generateThreadTitleOverride = () =>
               new Promise<string | null>((resolve, reject) => {
@@ -1123,6 +1194,36 @@ app
             deferredThreadTitle = undefined;
             pending.reject(new Error("Deferred thread-title rejected by test"));
           },
+          setDeferredComposerSuggestionMode: () => {
+            generateComposerSuggestionOverride = (_workspace, options) => {
+              lastComposerSuggestionRequest = {
+                ...(options.model ? { model: options.model } : {}),
+                ...(options.language ? { language: options.language } : {}),
+                contextLength: options.context.length,
+              };
+              return new Promise<ComposerSuggestionResult | null>((resolve, reject) => {
+                deferredComposerSuggestion = { resolve, reject };
+              });
+            };
+          },
+          hasDeferredComposerSuggestion: () => Boolean(deferredComposerSuggestion),
+          getDeferredComposerSuggestionRequest: () => lastComposerSuggestionRequest,
+          resolveDeferredComposerSuggestion: (text: string | null) => {
+            if (!deferredComposerSuggestion) {
+              throw new Error("Deferred composer suggestion is unavailable");
+            }
+            const pending = deferredComposerSuggestion;
+            deferredComposerSuggestion = undefined;
+            pending.resolve(text ? { text } : null);
+          },
+          rejectDeferredComposerSuggestion: () => {
+            if (!deferredComposerSuggestion) {
+              throw new Error("Deferred composer suggestion is unavailable");
+            }
+            const pending = deferredComposerSuggestion;
+            deferredComposerSuggestion = undefined;
+            pending.reject(new Error("Deferred composer suggestion rejected by test"));
+          },
         },
       });
     }
@@ -1134,6 +1235,7 @@ app
         }
       }
     });
+    const notificationSound = new NotificationSoundService(app.getPath("userData"));
     notificationManager = new NotificationManager(
       store,
       () => mainWindow,
@@ -1144,16 +1246,53 @@ app
           forceActiveWindow: true,
         });
       },
+      () =>
+        notificationSound.play(
+          mainWindow,
+          store?.currentState().notificationPreferences.soundVolume ?? 1,
+        ),
     );
     stopNotifications = notificationManager.start();
-    if (!isDev) {
-      stopUpdateChecker = initUpdateChecker();
-    }
+    const activityHistory = new ActivityHistoryStore(
+      path.join(app.getPath("userData"), "activity-history.json"),
+    );
+    await activityHistory.load();
+    stopActivityHistory = store.subscribeToSessionEvents((event) => {
+      if (event.type === "runCompleted") {
+        const totals = event.snapshot.usage?.totals;
+        void activityHistory
+          .record({
+            workspaceId: event.snapshot.ref.workspaceId,
+            sessionId: event.snapshot.ref.sessionId,
+            title: event.snapshot.title,
+            outcome: "completed",
+            ...(totals ? { tokens: totals.input + totals.output } : {}),
+          })
+          .catch((error: unknown) =>
+            console.error("[activity] recording completion failed", error),
+          );
+      } else if (event.type === "runFailed") {
+        const known = store
+          .currentState()
+          .workspaces.flatMap((workspace) => workspace.sessions)
+          .find((session) => session.id === event.sessionRef.sessionId);
+        void activityHistory
+          .record({
+            workspaceId: event.sessionRef.workspaceId,
+            sessionId: event.sessionRef.sessionId,
+            title: known?.title ?? "Thread",
+            outcome: "failed",
+          })
+          .catch((error: unknown) => console.error("[activity] recording failure failed", error));
+      }
+    });
+    appUpdater.start();
 
     registerDesktopIpc({
       windows: windowOwner,
       owners: {
         state: store,
+        usage: store,
         workbench: store,
         extensionViews,
         review: new ReviewOwner({
@@ -1162,7 +1301,7 @@ app
           resolveCheckoutPath: (checkoutId) => store.getWorkspacePath(checkoutId),
           validateTask: (target) =>
             store
-              .snapshot()
+              .currentState()
               .workspaces.some(
                 (workspace) =>
                   workspace.id === target.workspaceId &&
@@ -1170,21 +1309,25 @@ app
               ),
         }),
         workspace: store,
+        projects: store,
         conversation: store,
         orchestration: store,
-        scheduledTasks: store,
         settings: store,
         composerDraftFlush: composerDraftFlusher,
       },
       capabilities: {
+        notificationSound,
+        activityHistory,
         ping: () =>
           devReloadMarkersEnabled
             ? `pi desktop ready:${MAIN_DEV_RELOAD_MARKER}`
             : "pi desktop ready",
+        readAppVersion: () => app.getVersion(),
         theme: themeManager,
         editors: editorService,
         openExternal: openExternalLink,
         pickWorkspace: (window) => pickWorkspaceViaDialog(window),
+        pickFolder: (window) => pickWorkspacePathViaDialog(window),
         createLoginCallbacks: (window) => createRuntimeLoginCallbacks(window),
         probeCustomProviderModels,
         notificationPermission: () => notificationPermissionService,
@@ -1204,16 +1347,6 @@ app
             sidePanelFocusedWebContentsIds.delete(webContentsId);
           }
         },
-        setTransparency: (enabled) => {
-          if (process.platform !== "darwin") {
-            return;
-          }
-          for (const window of windowOwner.allWindows()) {
-            if (!window.isDestroyed()) {
-              window.setVibrancy(enabled ? "under-window" : null);
-            }
-          }
-        },
         pickComposerAttachments: async (window, existing = []) => {
           const parent = resolveDialogWindow(window);
           const result = parent
@@ -1231,18 +1364,57 @@ app
           return readComposerAttachmentsFromPaths(result.filePaths, existing);
         },
         readClipboardImage: readClipboardImageAttachment,
+        copyImageToClipboard: async (src: string) => {
+          try {
+            if (!src.startsWith("data:image/") && !src.startsWith(`${TOOL_IMAGE_SCHEME}://`))
+              return { ok: false as const, error: "unsupported source" };
+            const image = src.startsWith("data:")
+              ? nativeImage.createFromDataURL(src)
+              : nativeImage.createFromBuffer(
+                  Buffer.from(await (await store.transcriptImageResponse(src)).arrayBuffer()),
+                );
+            if (image.isEmpty()) return { ok: false as const, error: "empty image" };
+            clipboard.writeImage(image);
+            return { ok: true as const };
+          } catch (error) {
+            return {
+              ok: false as const,
+              error: error instanceof Error ? error.message : "copy failed",
+            };
+          }
+        },
+        captureScreenAttachment,
         validateComposerAttachments: (attachments) =>
           attachments.flatMap(validateComposerAttachmentPayload),
         listWorkspaceFiles,
         readWorkspaceFile,
+        readWorkspaceImage,
         revealWorkspaceFile: async (workspacePath, filePath) => {
           const resolved = await resolveExistingWorkspacePath(workspacePath, filePath);
-          shell.showItemInFolder(resolved);
+          const info = await stat(resolved);
+          if (info.isDirectory()) {
+            const error = await shell.openPath(resolved);
+            if (error) throw new Error(`Could not open folder: ${error}`);
+          } else {
+            shell.showItemInFolder(resolved);
+          }
         },
         getChangedFiles,
         getFileDiff,
         stageFile,
         relaunchApplication: requestApplicationRelaunch,
+        readAgentDiagnostics: () => readAgentDiagnostics(configuredUserDataDir),
+        openAgentDiagnosticsFolder: async () => {
+          const dir = path.join(configuredUserDataDir, "audit");
+          await mkdir(dir, { recursive: true });
+          await shell.openPath(dir);
+        },
+        appUpdate: {
+          state: () => appUpdater?.getState() ?? { status: "idle" },
+          check: () => appUpdater?.check() ?? Promise.resolve({ status: "idle" }),
+          download: () => appUpdater?.download() ?? Promise.resolve({ status: "idle" }),
+          install: () => appUpdater?.install() ?? false,
+        },
       },
     });
 
@@ -1268,33 +1440,32 @@ app
   });
 
 app.on("window-all-closed", () => {
-  // macOS normally keeps the app alive after its final window closes. The
-  // Electron harness closes windows to end each isolated run, so let explicit
-  // test-mode launches quit instead of leaving their process behind forever.
-  if (process.platform !== "darwin" || appTestMode !== undefined) {
-    stopNotifications?.();
-    stopNotifications = undefined;
-    notificationManager = undefined;
-    notificationPermissionService?.dispose();
-    notificationPermissionService = undefined;
-    stopUpdateChecker?.();
-    stopUpdateChecker = undefined;
-    stopPruningTerminals?.();
-    stopPruningTerminals = undefined;
-    terminalService?.dispose();
-    terminalService = undefined;
-    app.quit();
-  }
+  stopNotifications?.();
+  stopNotifications = undefined;
+  stopActivityHistory?.();
+  stopActivityHistory = undefined;
+  notificationManager = undefined;
+  notificationPermissionService?.dispose();
+  notificationPermissionService = undefined;
+  appUpdater?.dispose();
+  appUpdater = undefined;
+  stopPruningTerminals?.();
+  stopPruningTerminals = undefined;
+  terminalService?.dispose();
+  terminalService = undefined;
+  app.quit();
 });
 
 app.on("before-quit", (event) => {
   stopNotifications?.();
   stopNotifications = undefined;
+  stopActivityHistory?.();
+  stopActivityHistory = undefined;
   notificationManager = undefined;
   notificationPermissionService?.dispose();
   notificationPermissionService = undefined;
-  stopUpdateChecker?.();
-  stopUpdateChecker = undefined;
+  appUpdater?.dispose();
+  appUpdater = undefined;
   stopPruningTerminals?.();
   stopPruningTerminals = undefined;
   terminalService?.dispose();
@@ -1311,7 +1482,13 @@ app.on("before-quit", (event) => {
   // Renderers send their debounced drafts first so the store flush below includes them.
   const flush = composerDraftFlusher
     .flush(windowOwner.allWindows())
-    .then(() => Promise.all([quittingStore.flushPersistence(), extensionViewOwner?.dispose()]))
+    .then(() =>
+      Promise.all([
+        quittingStore.flushPersistence(),
+        extensionViewOwner?.dispose(),
+        stopAgentTestService(),
+      ]),
+    )
     .catch((error: unknown) => {
       console.error("pi-gui: persistence flush failed during quit:", error);
     });
@@ -1456,7 +1633,20 @@ function createRuntimeLoginCallbacks(window?: BrowserWindow | null) {
       readonly url: string;
       readonly instructions?: string;
     }) => {
-      await shell.openExternal(url);
+      // Provider configs are external input: only web URLs may reach the OS, like
+      // every other sign-in link (https anywhere, http only for a local server).
+      const parsed = parseExternalWebUrl(url);
+      const loopback =
+        parsed?.protocol === "http:" &&
+        ["localhost", "127.0.0.1", "[::1]"].includes(parsed.hostname.toLowerCase());
+      if (!parsed || (parsed.protocol !== "https:" && !loopback)) {
+        console.error(
+          `Refusing to open a runtime sign-in URL${parsed ? ` on ${parsed.origin}` : " that is not http or https"}`,
+        );
+        showRuntimeSignInUrl(url, "pi-gui opens only https links, or http links on this computer.");
+        return;
+      }
+      await shell.openExternal(parsed.toString());
       if (instructions?.trim()) {
         await showLoginInstructions(window, instructions.trim());
       }
@@ -1511,7 +1701,7 @@ async function promptForText(
     minimizable: false,
     maximizable: false,
     fullscreenable: false,
-    autoHideMenuBar: process.platform !== "darwin",
+    autoHideMenuBar: true,
     title: "pi-gui",
     webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false },
   });
@@ -1625,6 +1815,50 @@ async function probeCustomProviderModels(
   }
   const target = `${baseUrl.replace(/\/+$/, "")}/models`;
   const apiKey = input.apiKey?.trim();
+  const local = new URL(target);
+  if (
+    local.protocol === "http:" &&
+    ["127.0.0.1", "[::1]", "localhost"].includes(local.hostname) &&
+    !local.username &&
+    !local.password &&
+    !local.search &&
+    !local.hash
+  ) {
+    const name = process.platform === "win32" ? "pi-gui-model-probe.exe" : "pi-gui-model-probe";
+    const executable = app.isPackaged
+      ? path.join(process.resourcesPath, name)
+      : path.resolve(app.getAppPath(), "..", "native", "target", "debug", name);
+    if (
+      await stat(executable).then(
+        (entry) => entry.isFile(),
+        () => false,
+      )
+    ) {
+      return new Promise((resolve) => {
+        const child = execFile(
+          executable,
+          { timeout: 6500, windowsHide: true },
+          (error, stdout) => {
+            if (error) {
+              resolve({
+                ok: false,
+                error: error.killed ? `Timed out contacting ${target}` : "Rust model probe failed",
+              });
+              return;
+            }
+            try {
+              resolve(JSON.parse(stdout) as CustomProviderProbeResult);
+            } catch {
+              resolve({ ok: false, error: "Rust model probe returned an invalid response" });
+            }
+          },
+        );
+        child.stdin?.on("error", () => {});
+        child.stdin?.end(JSON.stringify({ baseUrl, apiKey }));
+      });
+    }
+  }
+
   try {
     const response = await net.fetch(target, {
       method: "GET",

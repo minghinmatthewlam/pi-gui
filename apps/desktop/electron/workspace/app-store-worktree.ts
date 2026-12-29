@@ -454,6 +454,42 @@ async function rollbackCreatedWorktree(
 
 /* ── Private helpers ─────────────────────────────────────── */
 
+/** Empty chats created from a project header receive their title on first send. */
+export function scheduleFirstMessageTitle(
+  store: WorkspaceOwnerHost,
+  sessionRef: { workspaceId: string; sessionId: string },
+  prompt: string,
+): void {
+  if (
+    !prompt.trim() ||
+    store.getPendingAutoTitle(sessionRef) ||
+    store.sessionFromState(sessionRef)?.title !== NEW_THREAD_PLACEHOLDER_TITLE
+  )
+    return;
+  const workspace = store.workspaceRefFromState(sessionRef.workspaceId);
+  if (!workspace) return;
+  const controller = new AbortController();
+  const requestToken = randomUUID();
+  store.setPendingAutoTitle(sessionRef, { requestToken, cancel: () => controller.abort() });
+  void (async () => {
+    const snapshot = await store.ensureSessionReady(sessionRef);
+    if (controller.signal.aborted) return;
+    const config = snapshot?.config;
+    await generateAndApplyAutoTitle(store, sessionRef, workspace, {
+      prompt,
+      requestToken,
+      signal: controller.signal,
+      ...(config?.provider && config.modelId
+        ? { model: { provider: config.provider, modelId: config.modelId } }
+        : {}),
+    });
+  })().catch((error: unknown) => {
+    if (store.getPendingAutoTitle(sessionRef)?.requestToken === requestToken)
+      store.clearPendingAutoTitle(sessionRef);
+    console.warn("[app-store] first-message title failed", error);
+  });
+}
+
 async function generateAndApplyAutoTitle(
   store: WorkspaceOwnerHost,
   sessionRef: { workspaceId: string; sessionId: string },
@@ -474,12 +510,21 @@ async function generateAndApplyAutoTitle(
   };
 
   try {
-    const generatedTitle = await store.driver.generateThreadTitle(workspace, {
-      prompt: options.prompt,
-      signal: options.signal,
-      ...(options.model ? { model: options.model } : {}),
-      ...(options.thinkingLevel ? { thinkingLevel: options.thinkingLevel } : {}),
-    });
+    const generatedTitle =
+      (await store.driver
+        .generateThreadTitle(workspace, {
+          prompt: options.prompt,
+          signal: options.signal,
+          ...(options.model ? { model: options.model } : {}),
+          ...(options.thinkingLevel ? { thinkingLevel: options.thinkingLevel } : {}),
+        })
+        .catch((error: unknown) => {
+          console.warn(
+            "[app-store] auto-title generation failed; using first-message preview",
+            error,
+          );
+          return null;
+        })) ?? shortDisplayTitle(options.prompt, 36);
     if (!generatedTitle) {
       // Generation succeeded but produced nothing usable — the thread silently
       // keeps its placeholder title, so make the empty result visible.

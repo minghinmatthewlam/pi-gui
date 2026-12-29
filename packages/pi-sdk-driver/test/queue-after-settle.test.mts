@@ -257,6 +257,86 @@ await test("queue changes in that gap start one turn, then deliver the rest in o
   assert.deepEqual(app.lastSnapshot()?.queuedMessages ?? [], []);
 });
 
+await test("concurrent steers queue atomically and report their client message ids", async (t) => {
+  const app = await setUp(t);
+  let openModel!: () => void;
+  modelGate = new Promise<void>((resolve) => {
+    openModel = resolve;
+  });
+  t.after(() => {
+    modelGate = undefined;
+  });
+  const first = app.driver.sendUserMessage(app.ref, { text: "first" });
+  while (!app.runtime().session.isStreaming) {
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+  const [queuedA, queuedB] = await Promise.all([
+    app.driver.sendUserMessage(app.ref, {
+      text: "A",
+      deliverAs: "steer",
+      messageId: "optimistic-a",
+    }),
+    app.driver.sendUserMessage(app.ref, {
+      text: "B",
+      deliverAs: "steer",
+      messageId: "optimistic-b",
+    }),
+  ]);
+  assert.equal(queuedA, true);
+  assert.equal(queuedB, true);
+  modelGate = undefined;
+  openModel();
+  await first;
+  await app.waitForRuns(1);
+  const deadline = Date.now() + 5_000;
+  while (app.count("queuedMessageStarted") < 2 && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  assert.deepEqual(
+    app.turns().filter((turn) => turn !== "-"),
+    ["first", "A", "B"],
+  );
+  assert.deepEqual(
+    app.events.flatMap((event) =>
+      event.type === "queuedMessageStarted" ? [event.message.id] : [],
+    ),
+    ["optimistic-a", "optimistic-b"],
+  );
+  assert.deepEqual(app.lastSnapshot()?.queuedMessages ?? [], []);
+  assert.equal(app.count("runFailed"), 0);
+});
+
+await test("a steer that fails to start is dropped and reported separately", async (t) => {
+  const app = await setUp(t);
+  await app.driver.sendUserMessage(app.ref, { text: "first" });
+  const session = app.runtime().session;
+  session.prompt = () => Promise.reject(new Error("No API key"));
+  const now = new Date().toISOString();
+  await app.driver.replaceQueuedMessages(app.ref, [
+    {
+      id: "failed-steer",
+      mode: "steer",
+      text: "retry me",
+      createdAt: now,
+      updatedAt: now,
+    },
+  ]);
+  const deadline = Date.now() + 5_000;
+  while (
+    !app.events.some((event) => event.type === "queuedMessageFailed") &&
+    Date.now() < deadline
+  ) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  const failed = app.events.find((event) => event.type === "queuedMessageFailed");
+  assert.ok(failed && failed.type === "queuedMessageFailed");
+  assert.equal(failed.message.id, "failed-steer");
+  assert.match(failed.error.message, /No API key/);
+  assert.deepEqual(app.lastSnapshot()?.queuedMessages ?? [], []);
+  assert.equal(session.pendingMessageCount, 0);
+  assert.equal(app.count("runFailed"), 1);
+});
+
 await test("a queued message that fails to start goes back on the queue until the next change", async (t) => {
   const app = await setUp(t);
   app.holdCompletion();

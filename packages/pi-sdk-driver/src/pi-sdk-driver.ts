@@ -32,8 +32,18 @@ import {
 import { RuntimeSupervisor, type RuntimeSupervisorOptions } from "./runtime-supervisor.js";
 import { createRuntimeDependencies } from "./runtime-deps.js";
 import { generateThreadTitle, type GenerateThreadTitleOptions } from "./thread-title-generator.js";
+import {
+  generateComposerSuggestion,
+  type ComposerSuggestionResult,
+  type GenerateComposerSuggestionOptions,
+} from "./composer-suggestion-generator.js";
 
-export interface PiSdkDriverConfig extends PiSdkDriverOptions, RuntimeSupervisorOptions {}
+export interface PiSdkDriverConfig extends PiSdkDriverOptions, RuntimeSupervisorOptions {
+  readonly generateComposerSuggestionOverride?: (
+    workspace: WorkspaceRef,
+    options: GenerateComposerSuggestionOptions,
+  ) => Promise<ComposerSuggestionResult | null | undefined>;
+}
 
 export class PiSdkDriver implements SessionDriver {
   private readonly supervisor: SessionSupervisor;
@@ -44,19 +54,40 @@ export class PiSdkDriver implements SessionDriver {
         options: GenerateThreadTitleOptions,
       ) => Promise<string | null | undefined>)
     | undefined;
+  private readonly generateComposerSuggestionOverride:
+    | ((
+        workspace: WorkspaceRef,
+        options: GenerateComposerSuggestionOptions,
+      ) => Promise<ComposerSuggestionResult | null | undefined>)
+    | undefined;
   readonly runtimeSupervisor: RuntimeSupervisor;
 
   constructor(options: PiSdkDriverConfig = {}) {
     const deps = createRuntimeDependencies(options);
     this.agentDir = deps.agentDir;
     this.generateThreadTitleOverride = options.generateThreadTitleOverride;
+    this.generateComposerSuggestionOverride = options.generateComposerSuggestionOverride;
 
-    this.supervisor = new SessionSupervisor({ ...options, agentDir: deps.agentDir });
+    this.supervisor = new SessionSupervisor({
+      ...options,
+      agentDir: deps.agentDir,
+      skillCustomizationStore: deps.skillCustomizationStore,
+    });
     this.runtimeSupervisor = new RuntimeSupervisor({ ...options, ...deps });
+  }
+
+  /** App-global auto-compaction threshold (% of the context window); `undefined` follows pi's own settings. */
+  setAutoCompactThresholdPercent(percent: number | undefined): void {
+    this.supervisor.setAutoCompactThresholdPercent(percent);
   }
 
   createSession(workspace: WorkspaceRef, options?: CreateSessionOptions): Promise<SessionSnapshot> {
     return this.supervisor.createSession(workspace, options);
+  }
+
+  /** Reserves one parallel-subagent slot shared by research and child-thread subagents. */
+  tryAcquireSubagentSlot(workspace: WorkspaceRef): (() => void) | undefined {
+    return this.supervisor.tryAcquireSubagentSlot(workspace);
   }
 
   validateForkSession(sourceRef: SessionRef, options: ForkSessionOptions): Promise<void> {
@@ -69,6 +100,10 @@ export class PiSdkDriver implements SessionDriver {
 
   openSession(sessionRef: SessionRef): Promise<SessionSnapshot> {
     return this.supervisor.openSession(sessionRef);
+  }
+
+  trashSession(sessionRef: SessionRef, trash: (path: string) => Promise<void>): Promise<void> {
+    return this.supervisor.trashSession(sessionRef, trash);
   }
 
   archiveSession(sessionRef: SessionRef): Promise<void> {
@@ -86,7 +121,7 @@ export class PiSdkDriver implements SessionDriver {
     return this.supervisor.unarchiveSession(sessionRef);
   }
 
-  sendUserMessage(sessionRef: SessionRef, input: SessionMessageInput): Promise<void> {
+  sendUserMessage(sessionRef: SessionRef, input: SessionMessageInput): Promise<boolean> {
     return this.supervisor.sendUserMessage(sessionRef, input);
   }
 
@@ -109,6 +144,13 @@ export class PiSdkDriver implements SessionDriver {
     return this.supervisor.setSessionThinkingLevel(sessionRef, thinkingLevel);
   }
 
+  startAgentSelfCheck(
+    sessionRef: SessionRef,
+    input: { action: "run" | "baseline" | "red" | "verify"; changeId?: string } = { action: "run" },
+  ): Promise<void> {
+    return this.supervisor.startAgentSelfCheck(sessionRef, input);
+  }
+
   renameSession(sessionRef: SessionRef, title: string): Promise<void> {
     return this.supervisor.renameSession(sessionRef, title);
   }
@@ -128,6 +170,10 @@ export class PiSdkDriver implements SessionDriver {
 
   getSessionTree(sessionRef: SessionRef): Promise<SessionTreeSnapshot> {
     return this.supervisor.getSessionTree(sessionRef);
+  }
+
+  deleteMessage(sessionRef: SessionRef, messageId: string): Promise<void> {
+    return this.supervisor.deleteMessage(sessionRef, messageId);
   }
 
   navigateSessionTree(
@@ -206,6 +252,25 @@ export class PiSdkDriver implements SessionDriver {
       );
     }
     return generateThreadTitle(workspace, options, {
+      agentDir: this.agentDir,
+    });
+  }
+
+  generateComposerSuggestion(
+    workspace: WorkspaceRef,
+    options: GenerateComposerSuggestionOptions,
+  ): Promise<ComposerSuggestionResult | null> {
+    if (this.generateComposerSuggestionOverride) {
+      return Promise.resolve(this.generateComposerSuggestionOverride(workspace, options)).then(
+        (override) =>
+          override !== undefined
+            ? override
+            : generateComposerSuggestion(workspace, options, {
+                agentDir: this.agentDir,
+              }),
+      );
+    }
+    return generateComposerSuggestion(workspace, options, {
       agentDir: this.agentDir,
     });
   }

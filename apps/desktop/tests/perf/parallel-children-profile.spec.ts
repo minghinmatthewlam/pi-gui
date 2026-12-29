@@ -3,7 +3,9 @@
  * it streams N orchestration children at once from a local OpenAI-compatible
  * endpoint and prints main-process event-loop lag and state-push counts.
  *
- *   PERF_CHILDREN=12 PERF_TOKENS=300 PERF_TOKEN_MS=15 pnpm run test:perf:parallel-children
+ *   PERF_CHILDREN=8 PERF_TOKENS=300 PERF_TOKEN_MS=15 pnpm run test:perf:parallel-children
+ *
+ * Children are capped at the product's parallel subagent limit (Settings → Subagents, max 8).
  */
 import { writeFile } from "node:fs/promises";
 import { createServer, type ServerResponse } from "node:http";
@@ -20,7 +22,14 @@ import {
   seedNamedTextSessionFixture,
 } from "../helpers/electron-app";
 
-const CHILDREN = Number(process.env.PERF_CHILDREN ?? 12);
+const MAX_PARALLEL_CHILDREN = 8;
+const CHILDREN = Math.min(
+  MAX_PARALLEL_CHILDREN,
+  Math.max(
+    1,
+    Math.floor(Number(process.env.PERF_CHILDREN ?? MAX_PARALLEL_CHILDREN)) || MAX_PARALLEL_CHILDREN,
+  ),
+);
 const TOKENS = Number(process.env.PERF_TOKENS ?? 300);
 const TOKEN_MS = Number(process.env.PERF_TOKEN_MS ?? 15);
 const PARENT_LINES = Number(process.env.PERF_PARENT_LINES ?? 4000);
@@ -145,6 +154,8 @@ test("parallel children: main-process event-loop lag while N children stream", a
       version: 19,
       selectedWorkspaceId: workspacePath,
       selectedSessionId: parent.sessionId,
+      // The orchestrator enforces Settings → Subagents maxParallel; lift it for the benchmark.
+      subagentSettings: { modelMode: "default", effort: "default", maxParallel: CHILDREN },
     }),
   );
   const harness = await launchDesktop(userDataDir, {

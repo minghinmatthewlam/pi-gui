@@ -5,13 +5,16 @@ case "${1:-}" in
   ""|--conversation) spec=conversation.spec.ts ;;
   --smoke) spec=proof.spec.ts ;;
   --maintenance) spec=maintenance.spec.ts ;;
-  *) printf 'Usage: %s [--conversation|--smoke|--maintenance]\n' "$0" >&2; exit 2 ;;
+  --kill) spec=kill.spec.ts ;;
+  --compact) spec=compaction-measure.spec.ts ;;
+  --review-flicker) spec=review-flicker.spec.ts ;;
+  *) printf 'Usage: %s [--conversation|--smoke|--maintenance|--kill|--compact|--review-flicker]\n' "$0" >&2; exit 2 ;;
 esac
 mkdir -p .artifacts/verify-pi-gui
 PI_GUI_PROOF_DIR=$(mktemp -d "$PWD/.artifacts/verify-pi-gui/run-XXXXXX")
 export PI_GUI_PROOF_DIR
 printf 'Evidence: %s\n' "$PI_GUI_PROOF_DIR"
-if [ "$spec" = conversation.spec.ts ] || [ "$spec" = maintenance.spec.ts ]; then
+if [ "$spec" = conversation.spec.ts ] || [ "$spec" = maintenance.spec.ts ] || [ "$spec" = kill.spec.ts ] || [ "$spec" = compaction-measure.spec.ts ] || [ "$spec" = review-flicker.spec.ts ]; then
   if [ "${PI_APP_REAL_AUTH:-}" != 1 ] || [ -z "${PI_APP_REAL_AUTH_SOURCE_DIR:-}" ] || [ -z "${PI_GUI_PROVIDER:-}" ] || [ -z "${PI_GUI_MODEL:-}" ]; then
     printf '%s\n' 'BLOCKED: set PI_APP_REAL_AUTH=1, PI_APP_REAL_AUTH_SOURCE_DIR, PI_GUI_PROVIDER and PI_GUI_MODEL. Use --smoke only for the secondary no-provider UI check.' >"$PI_GUI_PROOF_DIR/run.log"
     cat "$PI_GUI_PROOF_DIR/run.log"
@@ -48,6 +51,19 @@ if [ "$result" -eq 0 ]; then
     test -s "$PI_GUI_PROOF_DIR/worktree-git.json"
     test -s "$PI_GUI_PROOF_DIR/follow-up-idle.png"
     test -s "$PI_GUI_PROOF_DIR/follow-ups.zip"
+  elif [ "$spec" = kill.spec.ts ]; then
+    test -s "$PI_GUI_PROOF_DIR/kill.json"
+    test -s "$PI_GUI_PROOF_DIR/relaunch.png"
+    test -s "$PI_GUI_PROOF_DIR/follow-up.png"
+  elif [ "$spec" = compaction-measure.spec.ts ]; then
+    test -s "$PI_GUI_PROOF_DIR/compaction-metrics.json"
+    test -s "$PI_GUI_PROOF_DIR/compaction-quality.json"
+    test -s "$PI_GUI_PROOF_DIR/compaction.png"
+  elif [ "$spec" = review-flicker.spec.ts ]; then
+    test -s "$PI_GUI_PROOF_DIR/review-flicker.json"
+    test -s "$PI_GUI_PROOF_DIR/review-flicker.png"
+    test -s "$PI_GUI_PROOF_DIR/agent-status-pi.png"
+    test -s "$PI_GUI_PROOF_DIR/agent-status-314.png"
   else
     test -s "$PI_GUI_PROOF_DIR/restart.png"
     test -s "$PI_GUI_PROOF_DIR/restart.zip"

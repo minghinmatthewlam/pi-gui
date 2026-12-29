@@ -21,7 +21,10 @@ export function filterWorkspaceFiles(files: readonly string[], query: string): r
   return files.filter((filePath) => filePath.toLowerCase().includes(needle));
 }
 
-export function buildFileTree(files: readonly string[]): readonly FileTreeNode[] {
+export function buildFileTree(
+  files: readonly string[],
+  directories: readonly string[] = [],
+): readonly FileTreeNode[] {
   const root: MutableFileTreeNode = {
     name: "",
     path: "",
@@ -29,13 +32,14 @@ export function buildFileTree(files: readonly string[]): readonly FileTreeNode[]
     children: [],
     childrenByKey: new Map(),
   };
-  for (const filePath of files) {
+  const directorySet = new Set(directories);
+  for (const filePath of [...files, ...directories]) {
     const parts = filePath.split("/").filter(Boolean);
     let cursor = root;
     let nodePath = "";
     for (let index = 0; index < parts.length; index += 1) {
       const part = parts[index]!;
-      const isFile = index === parts.length - 1;
+      const isFile = index === parts.length - 1 && !directorySet.has(filePath);
       nodePath = nodePath ? `${nodePath}/${part}` : part;
       const kind = isFile ? "file" : "directory";
       const childKey = `${kind}:${part}`;

@@ -1,3 +1,6 @@
+import { isLocalOnly, isLoopbackModel, localResourceOptions } from "./local-only.js";
+import { modelCapabilities } from "./model-capabilities.js";
+import { localSessionFlagsRecord } from "./session-flags.js";
 import { readFile } from "node:fs/promises";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import {
@@ -24,6 +27,7 @@ import type {
   RuntimeProviderRecord,
   RuntimeResourceDriver,
   RuntimeSettingsSnapshot,
+  RuntimeSkillExposure,
   RuntimeSkillRecord,
   RuntimeSourceInfo,
   RuntimeSnapshot,
@@ -36,6 +40,8 @@ import {
 } from "./npm-package-fallback.js";
 import { resolveModelScopes } from "./model-scope.js";
 import { skillSlashCommand } from "./runtime-command-utils.js";
+import { estimateCatalogTokens, SkillCustomizationStore } from "./skill-customization.js";
+import { assignDeferredSkillToolNames } from "./skill-tools.js";
 import {
   findBuiltinExtension,
   type BuiltinExtension,
@@ -54,7 +60,10 @@ import {
   listMcpServers,
   removeMcpServer,
   setMcpServerEnabled,
+  setMcpServerExposure,
+  setMcpToolExposure,
   type McpConfigLocation,
+  type McpServerExposure,
   type McpServerListing,
   type McpServerScope,
   type NewMcpServer,
@@ -114,6 +123,8 @@ export interface RuntimeSupervisorOptions {
   readonly builtinExtensions?: readonly BuiltinExtension[];
   readonly isBuiltinExtensionEnabled?: BuiltinExtensionEnabled;
   readonly customProviderStore?: CustomProviderStore;
+  readonly skillCustomizationStore?: SkillCustomizationStore;
+  readonly skillCustomizationPath?: string;
 }
 
 type ResourceScope = "user" | "project";
@@ -131,6 +142,7 @@ export class RuntimeSupervisor implements RuntimeResourceDriver {
   private readonly builtinExtensions: readonly BuiltinExtension[];
   private readonly isBuiltinExtensionEnabled: BuiltinExtensionEnabled;
   private readonly customProviderStore: CustomProviderStore;
+  private readonly skillCustomization: SkillCustomizationStore;
   private readonly contexts = new Map<string, RuntimeContext>();
 
   constructor(options: RuntimeSupervisorOptions = {}) {
@@ -141,6 +153,7 @@ export class RuntimeSupervisor implements RuntimeResourceDriver {
     this.builtinExtensions = options.builtinExtensions ?? [];
     this.isBuiltinExtensionEnabled = options.isBuiltinExtensionEnabled ?? (() => true);
     this.customProviderStore = deps.customProviderStore;
+    this.skillCustomization = deps.skillCustomizationStore;
   }
 
   async getRuntimeSnapshot(workspace: WorkspaceRef): Promise<RuntimeSnapshot> {
@@ -148,7 +161,29 @@ export class RuntimeSupervisor implements RuntimeResourceDriver {
     return this.buildSnapshot(context);
   }
 
-  async refreshRuntime(workspace: WorkspaceRef): Promise<RuntimeSnapshot> {
+  async refreshRuntime(
+    workspace: WorkspaceRef,
+    discoverLocalModels = false,
+  ): Promise<RuntimeSnapshot> {
+    if (discoverLocalModels) {
+      try {
+        await this.customProviderStore.refreshStrataCapabilities();
+      } catch (error) {
+        console.warn(
+          `Strata vision discovery failed: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
+      // LM Studio being off must not fail the whole runtime refresh for every provider.
+      try {
+        await this.customProviderStore.refreshLmStudioModels();
+      } catch (error) {
+        console.warn(
+          `LM Studio model discovery failed; continuing without local models: ${
+            error instanceof Error ? error.message : String(error)
+          }`,
+        );
+      }
+    }
     const context = await this.ensureContext(workspace);
     await context.settingsManager.reload();
     await this.reloadResources(context);
@@ -384,6 +419,25 @@ export class RuntimeSupervisor implements RuntimeResourceDriver {
     setMcpServerEnabled(this.mcpConfigLocation(workspace), scope, name, enabled);
   }
 
+  setMcpServerExposure(
+    workspace: WorkspaceRef,
+    scope: McpServerScope,
+    name: string,
+    exposure: McpServerExposure,
+  ): void {
+    setMcpServerExposure(this.mcpConfigLocation(workspace), scope, name, exposure);
+  }
+
+  setMcpToolExposure(
+    workspace: WorkspaceRef,
+    scope: McpServerScope,
+    name: string,
+    tool: string,
+    exposure: McpServerExposure | null,
+  ): void {
+    setMcpToolExposure(this.mcpConfigLocation(workspace), scope, name, tool, exposure);
+  }
+
   private mcpConfigLocation(workspace: WorkspaceRef): McpConfigLocation {
     return { agentDir: this.agentDir, cwd: workspace.path };
   }
@@ -491,6 +545,60 @@ export class RuntimeSupervisor implements RuntimeResourceDriver {
     return this.buildSnapshot(context);
   }
 
+  async setSkillExposure(
+    workspace: WorkspaceRef,
+    filePath: string,
+    exposure: RuntimeSkillExposure | null,
+  ): Promise<RuntimeSnapshot> {
+    const context = await this.ensureContext(workspace);
+    await this.requireSkillResource(context, filePath);
+    await this.skillCustomization.setExposure(filePath, exposure);
+    return this.buildSnapshot(context);
+  }
+
+  async setSkillSetMembership(
+    workspace: WorkspaceRef,
+    filePath: string,
+    setId: string,
+  ): Promise<RuntimeSnapshot> {
+    const context = await this.ensureContext(workspace);
+    await this.requireSkillResource(context, filePath);
+    await this.skillCustomization.setMembership(filePath, setId);
+    return this.buildSnapshot(context);
+  }
+
+  async createSkillSet(
+    workspace: WorkspaceRef,
+    name: string,
+    mode: RuntimeSkillExposure,
+  ): Promise<RuntimeSnapshot> {
+    const context = await this.ensureContext(workspace);
+    await this.skillCustomization.createSet(name, mode);
+    return this.buildSnapshot(context);
+  }
+
+  async updateSkillSet(
+    workspace: WorkspaceRef,
+    setId: string,
+    patch: { readonly name?: string; readonly mode?: RuntimeSkillExposure },
+  ): Promise<RuntimeSnapshot> {
+    const context = await this.ensureContext(workspace);
+    await this.skillCustomization.updateSet(setId, patch);
+    return this.buildSnapshot(context);
+  }
+
+  async deleteSkillSet(workspace: WorkspaceRef, setId: string): Promise<RuntimeSnapshot> {
+    const context = await this.ensureContext(workspace);
+    await this.skillCustomization.deleteSet(setId);
+    return this.buildSnapshot(context);
+  }
+
+  private async requireSkillResource(context: RuntimeContext, filePath: string): Promise<void> {
+    const resolvedPaths = await this.resolveRuntimePaths(context);
+    const exists = resolvedPaths.skills.some((entry) => resolve(entry.path) === resolve(filePath));
+    if (!exists) throw new Error(`Unknown skill: ${filePath}`);
+  }
+
   async setExtensionEnabled(
     workspace: WorkspaceRef,
     filePath: string,
@@ -522,8 +630,10 @@ export class RuntimeSupervisor implements RuntimeResourceDriver {
    */
   private inventoryExtensionFactories(): InlineExtension[] {
     return [
-      ...piAddonExtensions(),
-      ...this.builtinExtensions.map(({ name, factory }) => ({ name, factory })),
+      ...(isLocalOnly() ? [] : piAddonExtensions()),
+      ...this.builtinExtensions
+        .filter((extension) => !isLocalOnly() || extension.allowLocalOnly)
+        .map(({ name, factory }) => ({ name, factory })),
     ];
   }
 
@@ -545,6 +655,24 @@ export class RuntimeSupervisor implements RuntimeResourceDriver {
     if (existing) {
       return existing;
     }
+    // An endpoint model saved without a window falls to pi's 128000 default; restore the
+    // catalog's declared window before Pi constructs its model registry.
+    try {
+      await this.customProviderStore.backfillCatalogModels();
+    } catch (error) {
+      console.warn(
+        `Endpoint context backfill failed: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+    // Populate missing vision metadata before Pi constructs its model registry, including
+    // normal startup (which does not request the optional LM Studio model discovery).
+    try {
+      await this.customProviderStore.refreshStrataCapabilities();
+    } catch (error) {
+      console.warn(
+        `Strata vision discovery failed: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
 
     let settingsManager = SettingsManager.create(workspace.path, this.agentDir);
     let packageManager = this.createPackageManager(workspace.path, settingsManager);
@@ -552,6 +680,7 @@ export class RuntimeSupervisor implements RuntimeResourceDriver {
       cwd: workspace.path,
       agentDir: this.agentDir,
       settingsManager,
+      ...localResourceOptions(),
       extensionFactories: this.inventoryExtensionFactories(),
     });
     try {
@@ -578,6 +707,7 @@ export class RuntimeSupervisor implements RuntimeResourceDriver {
         cwd: workspace.path,
         agentDir: this.agentDir,
         settingsManager,
+        ...localResourceOptions(),
         extensionFactories: this.inventoryExtensionFactories(),
       });
       await resourceLoader.reload();
@@ -719,6 +849,14 @@ export class RuntimeSupervisor implements RuntimeResourceDriver {
       this.buildProviderRecords(context),
       this.buildModelRecords(context),
     ]);
+    // The driver's session factories register their flags only inside sessions,
+    // so the resource loader never reports them; append the known record so the
+    // New thread flags selector can offer them (R13/R14).
+    const extensionsWithSessionFlags = extensions.some(
+      (extension) => extension.path === localSessionFlagsRecord.path,
+    )
+      ? extensions
+      : [...extensions, localSessionFlagsRecord];
 
     const defaultProvider = context.settingsManager.getDefaultProvider();
     const defaultModelId = context.settingsManager.getDefaultModel();
@@ -736,7 +874,8 @@ export class RuntimeSupervisor implements RuntimeResourceDriver {
       providers,
       models,
       skills,
-      extensions,
+      skillSets: this.skillCustomization.sets(),
+      extensions: extensionsWithSessionFlags,
       settings,
     };
   }
@@ -774,6 +913,7 @@ export class RuntimeSupervisor implements RuntimeResourceDriver {
     context: RuntimeContext,
   ): Promise<readonly RuntimeProviderRecord[]> {
     const runtime = context.modelRuntime;
+    const configuredProviders = await this.customProviderStore.listEndpoints();
     const credentials = await runtime.listCredentials();
     const credentialByProvider = new Map(
       credentials.map((credential) => [credential.providerId, credential.type] as const),
@@ -785,12 +925,22 @@ export class RuntimeSupervisor implements RuntimeResourceDriver {
         .map((provider) => [provider.id, provider] as const),
     );
     const providerIds = new Set<string>([
+      ...configuredProviders.map((provider) => provider.providerId),
       ...runtime.getModels().map((model) => model.provider),
       ...oauthProviders.keys(),
       ...credentialByProvider.keys(),
     ]);
 
+    const localProviderIds = new Set(
+      runtime
+        .getModels()
+        .filter(isLoopbackModel)
+        .map((model) => model.provider),
+    );
+    for (const provider of configuredProviders)
+      if (isLoopbackModel(provider)) localProviderIds.add(provider.providerId);
     return [...providerIds]
+      .filter((id) => !isLocalOnly() || localProviderIds.has(id))
       .sort((left, right) => left.localeCompare(right))
       .map((providerId) => {
         const storedType = credentialByProvider.get(providerId);
@@ -825,6 +975,7 @@ export class RuntimeSupervisor implements RuntimeResourceDriver {
 
     return runtime
       .getModels()
+      .filter((model) => !isLocalOnly() || isLoopbackModel(model))
       .map<RuntimeModelRecord>((model) => {
         const provider = providers.get(model.provider);
         return {
@@ -837,6 +988,7 @@ export class RuntimeSupervisor implements RuntimeResourceDriver {
           reasoning: Boolean(model.reasoning),
           supportsImages: model.input.includes("image"),
           scope: scopeOf({ providerId: model.provider, modelId: model.id }),
+          ...modelCapabilities(model),
         };
       })
       .sort((left, right) =>
@@ -893,7 +1045,7 @@ export class RuntimeSupervisor implements RuntimeResourceDriver {
         .skills.map((skill) => [resolve(skill.filePath), skill] as const),
     );
 
-    const records = await Promise.all(
+    const baseRecords = await Promise.all(
       resolvedSkills.map(async (resource) => {
         const filePath = resolve(resource.path);
         const loaded = loadedSkills.get(filePath);
@@ -903,24 +1055,53 @@ export class RuntimeSupervisor implements RuntimeResourceDriver {
           loaded?.description ?? fallback?.description ?? "No description provided.";
         const disableModelInvocation =
           loaded?.disableModelInvocation ?? fallback?.disableModelInvocation ?? false;
+        const effective = this.skillCustomization.effectiveExposure(
+          filePath,
+          disableModelInvocation,
+        );
+        // Local-only mode keeps every skill manual-only; its session loader ignores the exposure
+        // choice, so the snapshot shows the effective state instead of a mode that does nothing.
+        const exposure = isLocalOnly() ? "off" : effective.exposure;
+        const exposureOverride = isLocalOnly() ? undefined : effective.exposureOverride;
+        const baseDir = loaded?.baseDir ?? dirname(filePath);
 
         return {
           name,
           description,
           filePath,
-          baseDir: loaded?.baseDir ?? dirname(filePath),
+          baseDir,
           source: resource.metadata.source,
           scope: resource.metadata.scope,
           enabled: resource.enabled,
           disableModelInvocation,
           slashCommand: skillSlashCommand(name),
+          exposure,
+          ...(exposureOverride ? { exposureOverride } : {}),
+          setId: effective.setId,
+          setMode: effective.setMode,
+          catalogTokenEstimate: estimateCatalogTokens({ name, description, filePath }),
         } satisfies RuntimeSkillRecord;
       }),
     );
 
-    return records.sort((left: RuntimeSkillRecord, right: RuntimeSkillRecord) =>
-      left.name.localeCompare(right.name),
+    const deferred = assignDeferredSkillToolNames(
+      baseRecords
+        .filter((record) => record.exposure === "deferred")
+        .map((record) => ({
+          name: record.name,
+          description: record.description,
+          filePath: record.filePath,
+          baseDir: record.baseDir,
+        })),
     );
+    const toolNameByPath = new Map(deferred.map((entry) => [entry.filePath, entry.toolName]));
+    const records = baseRecords.map((record) => {
+      const toolName =
+        record.exposure === "deferred" ? toolNameByPath.get(record.filePath) : undefined;
+      return { ...record, ...(toolName ? { toolName } : {}) };
+    });
+
+    return records.sort((left, right) => left.name.localeCompare(right.name));
   }
 
   private async buildExtensionRecords(

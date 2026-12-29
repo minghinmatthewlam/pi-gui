@@ -1,4 +1,9 @@
-import type { SessionRef, SessionStatus, WorkspaceId } from "@pi-gui/session-driver";
+import type {
+  SessionQueuedMessage,
+  SessionRef,
+  SessionStatus,
+  WorkspaceId,
+} from "@pi-gui/session-driver";
 
 export type { SessionRef, SessionStatus, WorkspaceId };
 
@@ -42,6 +47,8 @@ export interface SessionCatalogEntry {
   previewSnippet?: string;
   sessionFilePath?: string;
   status: SessionStatus;
+  /** Composer messages waiting for a run; kept so a restart does not silently drop them. */
+  queuedMessages?: readonly SessionQueuedMessage[];
   /**
    * The last run was stopped (pi reported it aborted) while this reply entry was the newest
    * on its branch. Kept here because pi's session file does not record a Stop that left no

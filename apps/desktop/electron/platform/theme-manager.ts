@@ -3,7 +3,7 @@ import { desktopIpc } from "../../contracts/ipc";
 import type { ThemeMode } from "../../contracts/desktop-state";
 
 export class ThemeManager {
-  private mode: ThemeMode = "system";
+  private mode: ThemeMode = "dark";
   private readonly windows = new Set<BrowserWindow>();
 
   constructor() {

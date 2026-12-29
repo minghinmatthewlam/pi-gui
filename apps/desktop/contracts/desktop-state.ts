@@ -1,9 +1,15 @@
 import type {
+  AgentPermissionMode,
   ExtensionFlagValues,
+  SubagentSettings,
   HostUiRequest,
+  MicroSkillStatus,
   SessionConfig,
+  SessionRetryStatus,
   SessionUsageSnapshot,
 } from "@pi-gui/session-driver";
+export type { AgentPermissionMode, SubagentSettings } from "@pi-gui/session-driver";
+import { DEFAULT_SUBAGENT_SETTINGS } from "@pi-gui/session-driver";
 import type {
   ModelSettingsSnapshot,
   RuntimeCommandRecord,
@@ -14,18 +20,10 @@ export type { SessionSchemaInfo } from "@pi-gui/session-driver";
 export type SessionStatus = "idle" | "running" | "failed";
 export type { SessionRole, TimelineToolCall, TranscriptMessage } from "./timeline-types";
 import type { TranscriptMessage } from "./timeline-types";
-import type { ScheduledTaskRecord } from "./scheduled-tasks";
-export type {
-  CreateScheduledTaskInput,
-  ScheduledTaskFilter,
-  ScheduledTaskRecord,
-  ScheduledTaskSchedule,
-  ScheduledTaskStatus,
-  ScheduledTaskTarget,
-  UpdateScheduledTaskInput,
-} from "./scheduled-tasks";
 
-export type AppView = "threads" | "new-thread" | "scheduled" | "skills" | "extensions" | "settings";
+import type { ProjectRecord } from "./projects";
+
+export type AppView = "threads" | "new-thread" | "skills" | "extensions" | "settings";
 export type WorkspaceKind = "primary" | "worktree";
 export type WorktreeStatus = "ready" | "missing" | "error";
 export type NewThreadEnvironment = "local" | "worktree";
@@ -42,10 +40,10 @@ export const themePresetIds = [
 ] as const;
 export type ThemePresetId = (typeof themePresetIds)[number];
 export type ModelSettingsScopeMode = "app-global" | "per-repo";
-export type ThreadGrouping = "time" | "workspace";
+export type ThreadGrouping = "projects" | "time" | "workspace";
 
 export function isThreadGrouping(value: unknown): value is ThreadGrouping {
-  return value === "time" || value === "workspace";
+  return value === "projects" || value === "time" || value === "workspace";
 }
 
 export function isThemeMode(value: unknown): value is ThemeMode {
@@ -55,19 +53,36 @@ export function isThemeMode(value: unknown): value is ThemeMode {
 export function isThemePresetId(value: unknown): value is ThemePresetId {
   return typeof value === "string" && themePresetIds.includes(value as ThemePresetId);
 }
+
+export const UI_SCALE_MIN_PERCENT = 80;
+export const UI_SCALE_MAX_PERCENT = 150;
+
+/** Interface zoom in percent; keeps out-of-range values inside the supported 80–150% band. */
+export function clampUiScalePercent(value: number): number {
+  if (!Number.isFinite(value)) return 100;
+  return Math.min(UI_SCALE_MAX_PERCENT, Math.max(UI_SCALE_MIN_PERCENT, Math.round(value)));
+}
+
+export const AUTO_COMPACT_MIN_PERCENT = 50;
+export const AUTO_COMPACT_MAX_PERCENT = 95;
+
+/**
+ * Auto-compaction threshold in percent of the context window; keeps
+ * out-of-range values inside the supported 50–95% band so a session still
+ * keeps a usable working budget after compacting.
+ */
+export function clampAutoCompactThresholdPercent(value: number): number {
+  if (!Number.isFinite(value)) return 90;
+  return Math.min(AUTO_COMPACT_MAX_PERCENT, Math.max(AUTO_COMPACT_MIN_PERCENT, Math.round(value)));
+}
 export type ComposerDraftSyncSource =
-  | "state"
-  | "selection"
-  | "persist"
-  | "remote-persist"
-  | "command"
-  | "extension-editor-text"
-  | "queued-message-edit";
+  "state" | "selection" | "persist" | "remote-persist" | "command" | "extension-editor-text";
 
 export interface NotificationPreferences {
   readonly backgroundCompletion: boolean;
   readonly backgroundFailure: boolean;
   readonly attentionNeeded: boolean;
+  readonly soundVolume?: number;
 }
 
 export interface ComposerImageAttachment {
@@ -101,6 +116,10 @@ export interface QueuedComposerMessage {
 }
 
 export interface SessionRecord {
+  readonly activityPhase?: "compacting" | "retrying";
+  readonly retry?: SessionRetryStatus;
+  /** Transient self-learning status above the composer. */
+  readonly microSkill?: MicroSkillStatus;
   readonly id: string;
   readonly title: string;
   readonly updatedAt: string;
@@ -111,6 +130,8 @@ export interface SessionRecord {
   readonly preview: string;
   readonly status: SessionStatus;
   readonly runningSince?: string;
+  /** Outcome of the session's last run; surfaced as an "Interrupted"/"failed" status row. */
+  readonly lastRunOutcome?: "completed" | "stopped" | "failed" | "incomplete";
   readonly hasUnseenUpdate: boolean;
   readonly config?: SessionConfig;
 }
@@ -469,6 +490,7 @@ export interface StartupDiagnostic {
 
 export interface DesktopAppState {
   readonly workspaces: readonly WorkspaceRecord[];
+  readonly projects: readonly ProjectRecord[];
   readonly worktreesByWorkspace: Readonly<Record<string, readonly WorktreeRecord[]>>;
   readonly selectedWorkspaceId: string;
   readonly selectedSessionId: string;
@@ -478,11 +500,14 @@ export interface DesktopAppState {
   readonly composerDraftSyncNonce: number;
   readonly composerAttachments: readonly ComposerAttachment[];
   readonly queuedComposerMessages: readonly QueuedComposerMessage[];
-  readonly editingQueuedMessageId?: string;
   readonly runtimeByWorkspace: Readonly<Record<string, RuntimeSnapshot>>;
   readonly sessionCommandsBySession: Readonly<Record<string, readonly RuntimeCommandRecord[]>>;
   /** Context, cache and usage for open sessions; absent until pi reports it. */
   readonly sessionUsageBySession: Readonly<Record<string, SessionUsageSnapshot>>;
+  /** Ephemeral next-step ghost hint generated after a completed turn, per session key. */
+  readonly composerSuggestionBySession: Readonly<Record<string, string>>;
+  /** Whether the model-generated composer hints are enabled; default true. */
+  readonly composerSuggestionsEnabled: boolean;
   readonly sessionExtensionUiBySession: Readonly<Record<string, SessionExtensionUiStateRecord>>;
   readonly extensionCommandCompatibilityByWorkspace: Readonly<
     Record<string, readonly ExtensionCommandCompatibilityRecord[]>
@@ -497,15 +522,29 @@ export interface DesktopAppState {
    */
   readonly orchestrationChildren: readonly OrchestrationChildThread[];
   readonly childThreadLinks: readonly ChildThreadLink[];
-  readonly scheduledTasks: readonly ScheduledTaskRecord[];
   readonly notificationPreferences: NotificationPreferences;
   readonly integratedTerminalShell: string;
+  /** User-written instructions appended to every model's system prompt in every session. */
+  readonly modelBehaviorInstructions: string;
   readonly lastViewedAtBySession: Readonly<Record<string, string>>;
   readonly lastInteractedAtBySession: Readonly<Record<string, string>>;
   readonly pinnedAtBySession: Readonly<Record<string, string>>;
   readonly pinnedSessionOrder: readonly string[];
   readonly workspaceOrder: readonly string[];
+  /** Manual order of project groups in the sidebar "Projects" grouping. */
+  readonly projectOrder: readonly string[];
   readonly modelSettingsScopeMode: ModelSettingsScopeMode;
+  readonly agentPermissionMode: AgentPermissionMode;
+  readonly subagentSettings: SubagentSettings;
+  /**
+   * Settings → Adaptation: whether the agent may save deterministic lessons ("this command
+   * failed, that variant worked") into this project's notes. Local models only.
+   */
+  readonly adaptationEnabled: boolean;
+  /** Disable automatic project-note/lesson/recipe injection for non-loopback models. */
+  readonly noEgressEnabled: boolean;
+  /** False when this host has no OS sandbox backend, so `auto` cannot isolate commands. */
+  readonly sandboxAvailable?: boolean;
   readonly globalModelSettings: ModelSettingsSnapshot;
   readonly themeMode: ThemeMode;
   readonly themePresetId: ThemePresetId;
@@ -514,6 +553,15 @@ export interface DesktopAppState {
   /** Folder groups the user collapsed in the sidebar, by workspace id. */
   readonly collapsedWorkspaceIds: readonly string[];
   readonly enableTransparency: boolean;
+  /** Interface zoom in percent (80–150), applied to every window through Electron zoom. */
+  readonly uiScalePercent: number;
+  /** Text-colour override (`#rrggbb`); `undefined` follows the theme preset. */
+  readonly textColor: string | undefined;
+  /**
+   * Global auto-compaction threshold in percent of the context window
+   * (50–95); `undefined` follows pi's own compaction settings.
+   */
+  readonly autoCompactThresholdPercent: number | undefined;
   readonly startupDiagnostics: readonly StartupDiagnostic[];
   readonly revision: number;
   readonly lastError?: string;
@@ -532,6 +580,7 @@ export interface WorkspaceSessionTarget {
 export function createEmptyDesktopAppState(): DesktopAppState {
   return {
     workspaces: [],
+    projects: [],
     worktreesByWorkspace: {},
     selectedWorkspaceId: "",
     selectedSessionId: "",
@@ -544,34 +593,45 @@ export function createEmptyDesktopAppState(): DesktopAppState {
     runtimeByWorkspace: {},
     sessionCommandsBySession: {},
     sessionUsageBySession: {},
+    composerSuggestionBySession: {},
+    composerSuggestionsEnabled: true,
     sessionExtensionUiBySession: {},
     extensionCommandCompatibilityByWorkspace: {},
     extensionFlagsByWorkspace: {},
     extensionFlagsBySession: {},
     orchestrationChildren: [],
     childThreadLinks: [],
-    scheduledTasks: [],
     notificationPreferences: {
       backgroundCompletion: true,
       backgroundFailure: true,
       attentionNeeded: true,
     },
     integratedTerminalShell: "",
+    modelBehaviorInstructions: "",
     lastViewedAtBySession: {},
     lastInteractedAtBySession: {},
     pinnedAtBySession: {},
     pinnedSessionOrder: [],
     workspaceOrder: [],
+    projectOrder: [],
     modelSettingsScopeMode: "app-global",
+    agentPermissionMode: "ask",
+    subagentSettings: { ...DEFAULT_SUBAGENT_SETTINGS },
+    adaptationEnabled: true,
+    noEgressEnabled: false,
+    sandboxAvailable: true,
     globalModelSettings: {
       enabledModelPatterns: [],
     },
-    themeMode: "system",
-    themePresetId: "default",
+    themeMode: "dark",
+    themePresetId: "vscode",
     sidebarCollapsed: false,
-    threadGrouping: "time",
+    threadGrouping: "projects",
     collapsedWorkspaceIds: [],
     enableTransparency: false,
+    uiScalePercent: 100,
+    textColor: undefined,
+    autoCompactThresholdPercent: undefined,
     startupDiagnostics: [],
     revision: 0,
   };

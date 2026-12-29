@@ -1,5 +1,5 @@
 import { mkdir, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { expect, test, type Locator } from "@playwright/test";
 import {
   type DesktopHarness,
@@ -14,13 +14,132 @@ import {
 
 const SESSION_TITLE = "File line fixture session";
 
+test("installed Pi Markdown documentation opens using its actual project path", async () => {
+  const userDataDir = await makeUserDataDir();
+  const agentDir = join(userDataDir, "agent");
+  const workspacePath = resolve(__dirname, "../../../..");
+  const docs = "node_modules/@earendil-works/pi-coding-agent/docs";
+  await seedAgentDir(agentDir);
+  await seedNamedTextSessionFixture(agentDir, workspacePath, {
+    title: "Installed documentation links",
+    userText: "Open the actual Pi documentation",
+    assistantText: `[Configuration](${docs}/configuration.md) [Security](${docs}/security.md)`,
+  });
+  const harness = await launchDesktop(userDataDir, {
+    agentDir,
+    initialWorkspaces: [workspacePath],
+    testMode: "foreground",
+  });
+  try {
+    const window = await harness.firstWindow();
+    await selectSession(window, "Installed documentation links");
+    const assistant = window.locator(".timeline-item--assistant");
+    for (const [label, marker] of [
+      ["Configuration", "Pi supports user-level and project configuration"],
+      ["Security", "Understand project trust"],
+    ]) {
+      await assistant.getByRole("button", { name: label, exact: true }).click();
+      await expect(window.getByTestId("file-workbench-preview")).toContainText(marker);
+    }
+    await window.screenshot({ path: test.info().outputPath("installed-markdown-docs.png") });
+  } finally {
+    await harness.close();
+  }
+});
+
+test("reported website and document references route correctly and missing targets explain the failure", async () => {
+  const userDataDir = await makeUserDataDir();
+  const agentDir = join(userDataDir, "agent");
+  const workspacePath = await makeWorkspace("Reported chat links");
+  await mkdir(join(workspacePath, "docs"), { recursive: true });
+  await writeFile(join(workspacePath, "docs/configuration.md"), "configuration-link-marker\n");
+  await writeFile(join(workspacePath, "security.md"), "security-link-marker\n");
+  await writeFile(join(workspacePath, "main.jsx"), 'export const marker = "jsx-link-marker";\n');
+  await seedAgentDir(agentDir);
+  await seedNamedTextSessionFixture(agentDir, workspacePath, {
+    title: "Reported links regression",
+    userText: "Open references",
+    assistantText:
+      "Проверю через crates.io (read-only). Project trust: docs/configuration.md, security.md. Архитектура [main.jsx 1634 строк](main.jsx). [Missing document](docs/not-here.md).",
+  });
+  const harness = await launchDesktop(userDataDir, {
+    agentDir,
+    initialWorkspaces: [workspacePath],
+    testMode: "foreground",
+  });
+  try {
+    const window = await harness.firstWindow();
+    await selectSession(window, "Reported links regression");
+    const assistant = window.locator(".timeline-item--assistant");
+    const opened = await captureOpenedExternalUrls(harness);
+    const originalUrl = window.url();
+    await assistant.getByRole("button", { name: "Missing document", exact: true }).click();
+    await expect(window.getByTestId("action-feedback")).toContainText("docs/not-here.md");
+    await window.getByRole("button", { name: "Dismiss notification" }).click();
+    await assistant.getByRole("link", { name: "crates.io", exact: true }).click();
+    await expect.poll(opened).toEqual(["https://crates.io/"]);
+    expect(window.url()).toBe(originalUrl);
+    for (const [label, marker] of [
+      ["docs/configuration.md", "configuration-link-marker"],
+      ["security.md", "security-link-marker"],
+      ["main.jsx 1634 строк", "jsx-link-marker"],
+    ]) {
+      await assistant.getByRole("button", { name: label, exact: true }).click();
+      await expect(window.getByTestId("file-workbench-preview")).toContainText(marker);
+    }
+    await window.screenshot({ path: test.info().outputPath("reported-chat-links.png") });
+  } finally {
+    await harness.close();
+  }
+});
+
+test("Windows Markdown hyperlinks open files with spaces and Cyrillic names", async () => {
+  const userDataDir = await makeUserDataDir();
+  const agentDir = join(userDataDir, "agent");
+  const workspacePath = await makeWorkspace("File links with spaces");
+  await mkdir(join(workspacePath, "docs"), { recursive: true });
+  await writeFile(
+    join(workspacePath, "docs", "Мой файл.md"),
+    "# Document\nspace-link-marker\n",
+    "utf8",
+  );
+  await seedAgentDir(agentDir);
+  const absolute = workspacePath.replaceAll("\\", "/") + "/docs/Мой файл.md";
+  await seedNamedTextSessionFixture(agentDir, workspacePath, {
+    title: "Windows link regression",
+    userText: "Open the linked document",
+    assistantText: `[Document with spaces](<${absolute}:2>) and [Encoded document](${encodeURI(absolute)})`,
+  });
+  const harness = await launchDesktop(userDataDir, {
+    agentDir,
+    initialWorkspaces: [workspacePath],
+    testMode: "foreground",
+  });
+  try {
+    const window = await harness.firstWindow();
+    await selectSession(window, "Windows link regression");
+    const assistant = window.locator(".timeline-item--assistant");
+    await assistant.getByRole("button", { name: "Document with spaces", exact: true }).click();
+    await expect(window.getByTestId("file-workbench-preview")).toContainText("space-link-marker");
+    await expect(window.locator('[data-testid="file-line-mark"][data-line="2"]')).toContainText(
+      "space-link-marker",
+    );
+    await assistant.getByRole("button", { name: "Encoded document", exact: true }).click();
+    await expect(window.getByTestId("file-workbench-preview")).toContainText("space-link-marker");
+    await expect(window.getByTestId("file-line-mark")).toHaveCount(0);
+    await window.screenshot({ path: test.info().outputPath("windows-file-hyperlink.png") });
+  } finally {
+    await harness.close();
+  }
+});
+
 function assistantMessage(workspacePath: string): string {
   return [
     "See src/app.ts:3 for the marker.",
     "Inline `src/app.ts:10-20` covers a range.",
     "[Implementation](src/app.ts#L3) uses a hash.",
     "Column [notes](notes.md:2:4).",
-    `Absolute ${workspacePath}/src/app.ts:3 is in this workspace.`,
+    `Absolute ${workspacePath.replaceAll("\\", "/")}/src/app.ts:3 is in this workspace.`,
     "Outside /etc/hosts:1 stays plain.",
     "Missing missing.ts:2 is absent.",
     "Ignored secret.txt:1 is gitignored.",
@@ -58,15 +177,19 @@ function fileButton(assistant: Locator, name: string): Locator {
 }
 
 async function expectBoxInside(inner: Locator, outer: Locator): Promise<void> {
-  const innerBox = await inner.boundingBox();
-  const outerBox = await outer.boundingBox();
-  expect(innerBox).not.toBeNull();
-  expect(outerBox).not.toBeNull();
-  if (!innerBox || !outerBox) {
-    return;
-  }
-  expect(innerBox.y).toBeGreaterThanOrEqual(outerBox.y - 2);
-  expect(innerBox.y + innerBox.height).toBeLessThanOrEqual(outerBox.y + outerBox.height + 2);
+  // Folder disclosure and pane opening now animate; require the final visible bounds.
+  await expect
+    .poll(async () => {
+      const item = await inner.boundingBox();
+      const container = await outer.boundingBox();
+      return Boolean(
+        item &&
+        container &&
+        item.y >= container.y - 2 &&
+        item.y + item.height <= container.y + container.height + 2,
+      );
+    })
+    .toBe(true);
 }
 
 test("assistant file lines open in the Files panel and web links stay external", async () => {
@@ -169,7 +292,7 @@ test("assistant file lines open in the Files panel and web links stay external",
     await expect(window.locator('[data-testid="file-line-mark"][data-line="3"]')).toContainText(
       "marker-3",
     );
-    await fileButton(assistant, `${workspacePath}/src/app.ts:3`).click();
+    await fileButton(assistant, `${workspacePath.replaceAll("\\", "/")}/src/app.ts:3`).click();
     await expect(window.locator('[data-testid="file-line-mark"][data-line="3"]')).toBeVisible();
 
     await fileButton(assistant, "notes").click();
@@ -177,10 +300,15 @@ test("assistant file lines open in the Files panel and web links stay external",
     await expect(window.locator('[data-testid="file-line-mark"][data-line="2"]')).toContainText(
       "Line two is here",
     );
-    await window.getByRole("button", { name: "View source" }).click();
+    await window
+      .getByTestId("file-editor")
+      .getByTestId("file-workbench-tab")
+      .filter({ hasText: "notes.md" })
+      .locator(".file-editor__tab-button")
+      .click();
     await expect(window.locator(".file-editor__markdown")).toBeVisible();
     await expect(window.locator(".file-editor__source")).toHaveCount(0);
-    await window.getByRole("button", { name: "View source" }).click();
+    await fileButton(assistant, "notes").click();
     await expect(window.locator(".file-editor__source")).toBeVisible();
     await expect(window.locator('[data-testid="file-line-mark"][data-line="2"]')).toBeVisible();
 

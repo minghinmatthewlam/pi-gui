@@ -27,6 +27,18 @@ const markdownResponse = [
   "```",
   "",
   "Open the [issue](https://github.com/minghinmatthewlam/pi-gui/issues/19).",
+  "",
+  "Inline math: $x^2 + y^2 = z^2$.",
+  "",
+  "$$",
+  "\\frac{1}{2} + \\sum_{n=1}^{3} n",
+  "$$",
+  "",
+  "Literal math: `$not_math$`. Prices: \\$5 and \\$10.",
+  "",
+  "Unsafe math: $\\href{javascript:alert(1)}{blocked}$.",
+  "",
+  "Invalid math: $\\unknowncommand{x}$.",
 ].join("\n");
 
 const tableResponse = [
@@ -89,7 +101,13 @@ test("renders markdown formatting in assistant responses", async () => {
     ).toBeVisible();
     await expect(messageRow.locator("strong")).toHaveText("strong text");
     await expect(messageRow.locator("em")).toHaveText("emphasis");
-    await expect(messageRow.locator(":not(pre) > code")).toHaveText("inline code");
+    await expect(messageRow.locator(":not(pre) > code")).toHaveText(["inline code", "$not_math$"]);
+    await expect(messageRow.locator(".katex")).toHaveCount(4);
+    await expect(messageRow.locator(".katex-display")).toBeVisible();
+    await expect(messageRow.locator("math")).toHaveCount(4);
+    await expect(messageRow.locator('a[href^="javascript:"]')).toHaveCount(0);
+    await expect(messageRow).toContainText("\\unknowncommand");
+    await expect(messageRow).toContainText("Prices: $5 and $10.");
     await expect(messageRow.locator("ul > li")).toHaveText(["First bullet", "Second bullet"]);
     await expect(messageRow.locator("ol > li")).toHaveText([
       "First numbered item",

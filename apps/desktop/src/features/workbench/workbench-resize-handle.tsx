@@ -1,4 +1,8 @@
-import { PaneResizeHandle, type PaneWidthBounds } from "../../ui/pane-resize-handle";
+import {
+  PaneResizeHandle,
+  type PaneWidthBounds,
+  type PaneResizePreview,
+} from "../../ui/pane-resize-handle";
 
 function workbenchBounds(_panel: HTMLElement, main: HTMLElement): PaneWidthBounds {
   const max = Math.floor(Math.min(1200, main.clientWidth * (window.innerWidth <= 980 ? 1 : 0.65)));
@@ -7,8 +11,10 @@ function workbenchBounds(_panel: HTMLElement, main: HTMLElement): PaneWidthBound
 
 export function WorkbenchResizeHandle({
   onResize,
+  onPreviewResize,
 }: {
   readonly onResize: (width: number) => void;
+  readonly onPreviewResize?: PaneResizePreview;
 }) {
   return (
     <PaneResizeHandle
@@ -18,6 +24,7 @@ export function WorkbenchResizeHandle({
       edge="left"
       bounds={workbenchBounds}
       onResize={onResize}
+      onPreviewResize={onPreviewResize}
     />
   );
 }

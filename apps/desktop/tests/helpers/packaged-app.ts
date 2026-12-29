@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { cp, mkdtemp, readdir, realpath, rename } from "node:fs/promises";
+import { access, cp, mkdtemp, readdir, realpath, rename } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { promisify } from "node:util";
@@ -8,6 +8,10 @@ const desktopDir = resolve(__dirname, "..", "..");
 const packagedReleaseDir = join(desktopDir, "release");
 const execFileAsync = promisify(execFile);
 
+// electron-builder writes unpacked output next to the installers; the executable
+// sits in the directory root there instead of Contents/MacOS.
+const UNPACKED_BUNDLE_NAMES = new Set(["win-unpacked", "linux-unpacked"]);
+
 export async function resolvePackagedAppBundle(releaseDir = packagedReleaseDir): Promise<string> {
   let appBundles: string[];
   try {
@@ -15,7 +19,7 @@ export async function resolvePackagedAppBundle(releaseDir = packagedReleaseDir):
   } catch (error) {
     if (isMissingPathError(error)) {
       throw new Error(
-        `Packaged release directory not found: ${releaseDir}. Run pnpm --filter @pi-gui/desktop run package:dir first.`,
+        `Packaged release directory not found: ${releaseDir}. Run pnpm --filter @pi-gui/desktop run package:dir (package:win:dir on Windows) first.`,
       );
     }
     throw error;
@@ -25,7 +29,7 @@ export async function resolvePackagedAppBundle(releaseDir = packagedReleaseDir):
     appBundles.find((candidate) => basename(candidate) === "pi-gui.app") ?? appBundles[0];
   if (!appBundle) {
     throw new Error(
-      `No .app bundle found under ${releaseDir}. Run pnpm --filter @pi-gui/desktop run package:dir first.`,
+      `No packaged app bundle found under ${releaseDir}. Run pnpm --filter @pi-gui/desktop run package:dir (package:win:dir on Windows) first.`,
     );
   }
 
@@ -39,6 +43,12 @@ export async function resolvePackagedAppExecutable(
 }
 
 export async function resolveAppBundleExecutable(appBundle: string): Promise<string> {
+  if (!appBundle.endsWith(".app")) {
+    const executable = join(appBundle, process.platform === "win32" ? "pi-gui.exe" : "pi-gui");
+    // Surfaces a missing build as ENOENT instead of an Electron launch failure.
+    await access(executable);
+    return executable;
+  }
   const macOsDir = join(appBundle, "Contents", "MacOS");
   const entries = await readdir(macOsDir, { withFileTypes: true });
   const expectedExecutableName = basename(appBundle, ".app");
@@ -124,7 +134,7 @@ async function findAppBundles(rootDir: string): Promise<string[]> {
     }
 
     const fullPath = join(rootDir, entry.name);
-    if (entry.name.endsWith(".app")) {
+    if (entry.name.endsWith(".app") || UNPACKED_BUNDLE_NAMES.has(entry.name)) {
       bundles.push(fullPath);
       continue;
     }

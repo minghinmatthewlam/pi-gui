@@ -91,7 +91,19 @@ export function SettingsShortcutsSection({ platform }: { readonly platform: Node
   return (
     <>
       {SHORTCUT_GROUPS.map((group) => (
-        <SettingsGroup key={group.titleKey} title={t(group.titleKey)}>
+        <SettingsGroup
+          key={group.titleKey}
+          title={t(group.titleKey)}
+          icon={
+            group.titleKey === "settings.shortcuts.groupApp"
+              ? "keyboard"
+              : group.titleKey === "settings.shortcuts.groupThreads"
+                ? "list-tree"
+                : group.titleKey === "settings.shortcuts.groupComposer"
+                  ? "keyboard"
+                  : "list-tree"
+          }
+        >
           {group.shortcuts.map((shortcut) => (
             <SettingsRow key={shortcut.titleKey} title={t(shortcut.titleKey)}>
               <span className="settings-keys">

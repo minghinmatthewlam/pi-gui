@@ -59,17 +59,22 @@ test("desktop asset validation rejects symlink escapes at registration and servi
     await mkdir(build, { recursive: true });
     await writeFile(source, "export default () => {};");
     await writeFile(outside, "secret");
-    await symlink(outside, path.join(build, "escape.js"));
+    if (process.platform === "win32") {
+      await mkdir(path.join(directory, "outside"));
+      await writeFile(path.join(directory, "outside", "escape.js"), "secret");
+      await symlink(path.join(directory, "outside"), path.join(build, "linked"), "junction");
+    } else await symlink(outside, path.join(build, "escape.js"));
+    const escaped = process.platform === "win32" ? "linked/escape.js" : "escape.js";
     await expect(
       validateDesktopExtensionSource(
         {
           source: pathToFileURL(source).href,
-          frontend: pathToFileURL(path.join(build, "escape.js")),
+          frontend: pathToFileURL(path.join(build, escaped)),
         },
         [{ resolvedPath: source }],
       ),
     ).rejects.toThrow("inside its loaded extension");
-    await expect(resolveDesktopExtensionAsset(build, "escape.js")).rejects.toThrow("outside");
+    await expect(resolveDesktopExtensionAsset(build, escaped)).rejects.toThrow("outside");
   } finally {
     await rm(directory, { recursive: true, force: true });
   }

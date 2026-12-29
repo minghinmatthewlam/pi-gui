@@ -8,6 +8,7 @@ import {
   seedAgentDir,
   seedForkSessionFixture,
   selectSession,
+  waitForTimelineLayout,
   waitForWorkspaceByPath,
 } from "../helpers/electron-app";
 
@@ -78,6 +79,24 @@ test("forks a thread from an assistant response into a new sidebar session", asy
     await expect(transcript).toContainText("Second fork answer");
     // Everything after the fork point is dropped.
     await expect(transcript).not.toContainText("Third fork question");
+
+    const originalPrompt = transcript.locator(".timeline-item--user", {
+      hasText: "Second fork question",
+    });
+    await expect(originalPrompt.locator("time")).toBeVisible();
+    await expect(originalPrompt.getByRole("button", { name: "Copy message" })).toBeVisible();
+    await waitForTimelineLayout(window);
+    const beforeEdit = await getDesktopState(window);
+    await originalPrompt.hover();
+    await originalPrompt.getByRole("button", { name: "Edit message" }).click();
+    await expect(window.getByTestId("composer")).toHaveValue("Second fork question");
+    await expect(transcript).toContainText("First fork answer");
+    await expect(transcript).not.toContainText("Second fork answer");
+    const afterEdit = await getDesktopState(window);
+    expect(afterEdit.selectedSessionId).toBe(beforeEdit.selectedSessionId);
+    expect(afterEdit.workspaces.flatMap((workspace) => workspace.sessions)).toHaveLength(
+      beforeEdit.workspaces.flatMap((workspace) => workspace.sessions).length,
+    );
   } finally {
     await harness.close();
   }

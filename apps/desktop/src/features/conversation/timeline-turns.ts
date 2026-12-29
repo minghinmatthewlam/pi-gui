@@ -1,14 +1,23 @@
+import type { MicroSkillStatus, SessionRetryStatus } from "@pi-gui/session-driver";
+import { toolFilePath } from "./tool-file-path";
+import { groupCompletedTools } from "./timeline-tool-groups";
 import type { TurnChangeSummary } from "../../../contracts/review";
 import type {
   DisplayTimelineItem,
   TimelineTranscriptItem,
   TimelineTurnMarker,
+  TimelineWorkingPhase,
 } from "../../../contracts/timeline-types";
 
 const MIN_WORKED_DURATION_MS = 1_000;
 
 function isUserMessage(item: TimelineTranscriptItem | undefined): boolean {
   return item?.kind === "message" && item.role === "user";
+}
+
+/** Readiness/task_checklist cards are projected above the composer, never shown in the chat. */
+function isComposerProgressCard(item: TimelineTranscriptItem): boolean {
+  return item.kind === "card" && item.card.key?.startsWith("readiness-") === true;
 }
 
 /**
@@ -34,26 +43,44 @@ export function buildDisplayTimelineItems(
   transcript: readonly TimelineTranscriptItem[],
   options: {
     readonly lastTurnRunning?: boolean;
+    readonly activityPhase?: "compacting" | "retrying";
+    readonly retry?: SessionRetryStatus;
+    readonly microSkill?: MicroSkillStatus;
     /** When the running turn started; shown as elapsed time on the "Working" line. */
     readonly runningSince?: string;
     readonly turnChanges?: readonly TurnChangeSummary[];
+    /** The session's last run outcome; a stopped/failed run appends a status row. */
+    readonly lastRunOutcome?: "completed" | "stopped" | "failed" | "incomplete";
   } = {},
 ): readonly DisplayTimelineItem[] {
+  const hasExpiredGoalCard = transcript.some(
+    (item) =>
+      item.kind === "card" &&
+      item.card.key === "pi-gui.goal" &&
+      item.card.rows.some((row) => row.label === "Timer remaining" && row.value.trim() === "0"),
+  );
+  const visibleTranscript = transcript.filter(
+    (item) =>
+      !isComposerProgressCard(item) &&
+      !(hasExpiredGoalCard && item.kind === "custom" && item.customType === "pi-gui.goal-time-up"),
+  );
   // Marker to emit immediately before the transcript item at that index.
-  // Index `transcript.length` means "after the last item".
+  // Index `visibleTranscript.length` means "after the last item".
   const markersBefore = new Map<number, TimelineTurnMarker>();
+  const toolEditsBefore = new Map<number, DisplayTimelineItem>();
+  const capturedEntries = new Set(options.turnChanges?.flatMap((turn) => turn.entryIds));
 
-  for (let start = 0; start < transcript.length; start += 1) {
-    const prompt = transcript[start];
+  for (let start = 0; start < visibleTranscript.length; start += 1) {
+    const prompt = visibleTranscript[start];
     if (!prompt || !isUserMessage(prompt)) {
       continue;
     }
 
     let end = start + 1;
-    while (end < transcript.length && !isUserMessage(transcript[end])) {
+    while (end < visibleTranscript.length && !isUserMessage(visibleTranscript[end])) {
       end += 1;
     }
-    if (end === transcript.length && options.lastTurnRunning) {
+    if (end === visibleTranscript.length && options.lastTurnRunning) {
       break;
     }
 
@@ -64,10 +91,24 @@ export function buildDisplayTimelineItems(
 
     let endMs: number | null = null;
     let finalReplyIndex: number | null = null;
+    let captured = capturedEntries.has(
+      prompt.kind === "message" ? (prompt.sourceMessageId ?? prompt.id) : prompt.id,
+    );
+    const editedFiles = new Set<string>();
     for (let index = start + 1; index < end; index += 1) {
-      const item = transcript[index];
+      const item = visibleTranscript[index];
       if (!item) {
         continue;
+      }
+      if (item.kind === "message" && capturedEntries.has(item.sourceMessageId ?? item.id))
+        captured = true;
+      if (
+        item.kind === "tool" &&
+        item.status === "success" &&
+        (item.toolName === "edit" || item.toolName === "write")
+      ) {
+        const path = toolFilePath(item.input).replaceAll("\\", "/").replace(/^\.\//, "");
+        if (path) editedFiles.add(path);
       }
       if (item.kind === "message" && item.role === "assistant") {
         finalReplyIndex = index;
@@ -84,7 +125,22 @@ export function buildDisplayTimelineItems(
       }
     }
 
-    if (endMs == null || endMs - startMs < MIN_WORKED_DURATION_MS) {
+    if (!captured && editedFiles.size > 0) {
+      const count = editedFiles.size;
+      toolEditsBefore.set(end, {
+        kind: "activity",
+        id: `tool-edits:${prompt.id}`,
+        createdAt: visibleTranscript[end - 1]?.createdAt ?? prompt.createdAt,
+        label: `Edited ${count} ${count === 1 ? "file" : "files"} with tools`,
+      });
+    }
+
+    const finalReply = finalReplyIndex === null ? undefined : transcript[finalReplyIndex];
+    const hasInlineDuration =
+      finalReply?.kind === "message" &&
+      finalReply.response?.durationMs !== undefined &&
+      finalReplyIndex === start + 1;
+    if (hasInlineDuration || endMs == null || endMs - startMs < MIN_WORKED_DURATION_MS) {
       continue;
     }
 
@@ -95,29 +151,119 @@ export function buildDisplayTimelineItems(
     });
   }
 
-  const cardsAfter = turnChangeCardPositions(transcript, options.turnChanges ?? []);
-  if (markersBefore.size === 0 && cardsAfter.size === 0 && !options.lastTurnRunning) {
-    return transcript;
+  const cardsAfter = turnChangeCardPositions(visibleTranscript, options.turnChanges ?? []);
+  const runStatus = runStatusItem(options.lastRunOutcome);
+  if (
+    markersBefore.size === 0 &&
+    cardsAfter.size === 0 &&
+    toolEditsBefore.size === 0 &&
+    !options.lastTurnRunning &&
+    !options.microSkill &&
+    !runStatus
+  ) {
+    return groupCompletedTools(visibleTranscript);
   }
 
   const result: DisplayTimelineItem[] = [];
-  for (let index = 0; index <= transcript.length; index += 1) {
+  for (let index = 0; index <= visibleTranscript.length; index += 1) {
+    const toolEdits = toolEditsBefore.get(index);
+    if (toolEdits) result.push(toolEdits);
     const marker = markersBefore.get(index);
     if (marker) {
       result.push(marker);
     }
-    const item = transcript[index];
+    const item = visibleTranscript[index];
     if (item) {
-      result.push(item);
+      if (!(options.lastTurnRunning && item.id === "assistant-thinking")) result.push(item);
     }
     for (const turn of cardsAfter.get(index) ?? []) {
       result.push({ kind: "turn-changes", id: `turn-changes:${turn.checkpointId}`, turn });
     }
   }
-  if (options.lastTurnRunning) {
-    result.push({ kind: "working", id: "working-indicator", startedAt: options.runningSince });
+  if (options.lastTurnRunning || options.microSkill) {
+    const thinking = visibleTranscript.at(-1)?.id === "assistant-thinking";
+    result.push({
+      kind: "working",
+      id: "working-indicator",
+      startedAt: options.lastTurnRunning ? options.runningSince : undefined,
+      phase:
+        options.activityPhase ??
+        (thinking
+          ? "thinking"
+          : visibleTranscript.some((item) => item.kind === "tool" && item.status === "running")
+            ? "tool"
+            : workingPhase(visibleTranscript)),
+      ...(options.retry ? { retry: options.retry } : {}),
+      ...(options.microSkill ? { microSkill: options.microSkill } : {}),
+    });
   }
-  return result;
+  if (runStatus) {
+    result.push(runStatus);
+  }
+  return groupCompletedTools(result);
+}
+
+/** A terminal status row for the session's last run outcome, or null while it is uneventful. */
+function runStatusItem(
+  outcome: "completed" | "stopped" | "failed" | "incomplete" | undefined,
+): DisplayTimelineItem | undefined {
+  if (outcome === "stopped") {
+    return {
+      kind: "run-status",
+      id: "run-status:last",
+      tone: "warning",
+      label: "Interrupted — stopped by user",
+    };
+  }
+  if (outcome === "incomplete") {
+    return {
+      kind: "run-status",
+      id: "run-status:last",
+      tone: "warning",
+      label: "Last run did not finish",
+    };
+  }
+  if (outcome === "failed") {
+    return {
+      kind: "run-status",
+      id: "run-status:last",
+      tone: "error",
+      label: "Last run failed",
+    };
+  }
+  return undefined;
+}
+
+/**
+ * App-known run phase (design.md #7): derived only from real transcript facts —
+ * an assistant message without settled response details is still streaming.
+ */
+function workingPhase(transcript: readonly TimelineTranscriptItem[]): TimelineWorkingPhase {
+  const last = transcript.at(-1);
+  if (last?.kind === "message" && last.role === "assistant" && last.response === undefined) {
+    return "responding";
+  }
+  return "waiting";
+}
+
+/** Usage belongs to the final reply of each settled turn, never to progress or live text. */
+export function completedResponseMessageIds(
+  transcript: readonly TimelineTranscriptItem[],
+  lastTurnRunning: boolean,
+): ReadonlySet<string> {
+  const ids = new Set<string>();
+  let reply: Extract<TimelineTranscriptItem, { kind: "message" }> | undefined;
+  const finish = () => {
+    if (reply?.response && reply.response.stopReason !== "toolUse") ids.add(reply.id);
+    reply = undefined;
+  };
+  for (const item of transcript) {
+    if (item.kind === "message" && item.role === "user") finish();
+    else if (item.kind === "message" && item.role === "assistant") reply = item;
+    else if (item.kind === "tool") reply = undefined;
+  }
+  if (!lastTurnRunning) finish();
+  return ids;
 }
 
 function turnChangeCardPositions(

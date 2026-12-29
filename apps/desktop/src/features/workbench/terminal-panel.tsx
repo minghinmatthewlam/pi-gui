@@ -16,7 +16,7 @@ import { appendTerminalReplay } from "../../../contracts/terminal-model";
 import { getActiveTheme, useActiveTheme } from "../../ui/active-theme";
 import { terminalThemeFor } from "./terminal-theme";
 
-interface TerminalPanelProps {
+export interface TerminalPanelProps {
   readonly workspace: WorkspaceRecord;
   readonly sessionId: string;
   readonly onHide: () => void;
@@ -31,8 +31,13 @@ export function TerminalPanel({ workspace, sessionId, onHide }: TerminalPanelPro
   const activeTerminalIdRef = useRef("");
   const mountedRef = useRef(false);
   const lastSizeRef = useRef<TerminalSize>({ cols: 80, rows: 24 });
+  const terminalActionRef = useRef(false);
   const [panel, setPanel] = useState<TerminalPanelSnapshot | null>(null);
+  // Fatal = the panel itself cannot be ensured; only this replaces the viewport.
   const [error, setError] = useState<string>("");
+  // Operational failures keep the terminal output and surface as a notice.
+  const [notice, setNotice] = useState<string>("");
+  const [terminalActionBusy, setTerminalActionBusy] = useState(false);
   const activeTheme = useActiveTheme();
 
   useEffect(() => {
@@ -68,17 +73,32 @@ export function TerminalPanel({ workspace, sessionId, onHide }: TerminalPanelPro
   useEffect(() => {
     setPanel(null);
     setError("");
+    // ensure-отказ = фатальный: панели нет, заглушка заменяет терминал.
     void requestPanel().catch((error: unknown) => {
       setError(error instanceof Error ? error.message : String(error));
     });
   }, [requestPanel]);
 
   const createTerminal = useCallback(async () => {
-    if (!api) {
+    if (!api || terminalActionRef.current) {
       return;
     }
-    const nextPanel = await api.createTerminalSession(workspace.id, sessionId, lastSizeRef.current);
-    setPanel(nextPanel);
+    terminalActionRef.current = true;
+    setTerminalActionBusy(true);
+    try {
+      const nextPanel = await api.createTerminalSession(
+        workspace.id,
+        sessionId,
+        lastSizeRef.current,
+      );
+      setPanel(nextPanel);
+      setNotice("");
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : String(err));
+    } finally {
+      terminalActionRef.current = false;
+      setTerminalActionBusy(false);
+    }
   }, [api, sessionId, workspace.id]);
 
   const setActiveTerminal = useCallback(
@@ -88,6 +108,7 @@ export function TerminalPanel({ workspace, sessionId, onHide }: TerminalPanelPro
       }
       const nextPanel = await api.setActiveTerminalSession(workspace.id, sessionId, terminalId);
       setPanel(nextPanel);
+      setNotice("");
     },
     [api, sessionId, workspace.id],
   );
@@ -111,12 +132,22 @@ export function TerminalPanel({ workspace, sessionId, onHide }: TerminalPanelPro
   );
 
   const restartTerminal = useCallback(async () => {
-    if (!api || !activeSession) {
+    if (!api || !activeSession || terminalActionRef.current) {
       return;
     }
-    const nextPanel = await api.restartTerminalSession(activeSession.id, lastSizeRef.current);
-    terminalRef.current?.reset();
-    setPanel(nextPanel);
+    terminalActionRef.current = true;
+    setTerminalActionBusy(true);
+    try {
+      const nextPanel = await api.restartTerminalSession(activeSession.id, lastSizeRef.current);
+      terminalRef.current?.reset();
+      setPanel(nextPanel);
+      setNotice("");
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : String(err));
+    } finally {
+      terminalActionRef.current = false;
+      setTerminalActionBusy(false);
+    }
   }, [activeSession, api]);
 
   const fitAndResize = useCallback(() => {
@@ -133,7 +164,7 @@ export function TerminalPanel({ workspace, sessionId, onHide }: TerminalPanelPro
     }
     lastSizeRef.current = nextSize;
     void api.resizeTerminal(terminalId, nextSize).catch((error: unknown) => {
-      setError(error instanceof Error ? error.message : String(error));
+      setNotice(error instanceof Error ? error.message : String(error));
     });
   }, [api]);
 
@@ -144,7 +175,7 @@ export function TerminalPanel({ workspace, sessionId, onHide }: TerminalPanelPro
     }
     const markFocused = () => {
       void api.setTerminalFocused(true).catch((error: unknown) => {
-        setError(error instanceof Error ? error.message : String(error));
+        setNotice(error instanceof Error ? error.message : String(error));
       });
     };
     const markBlurred = (event: FocusEvent) => {
@@ -152,7 +183,7 @@ export function TerminalPanel({ workspace, sessionId, onHide }: TerminalPanelPro
         return;
       }
       void api.setTerminalFocused(false).catch((error: unknown) => {
-        setError(error instanceof Error ? error.message : String(error));
+        setNotice(error instanceof Error ? error.message : String(error));
       });
     };
     panelElement.addEventListener("focusin", markFocused);
@@ -161,7 +192,7 @@ export function TerminalPanel({ workspace, sessionId, onHide }: TerminalPanelPro
       panelElement.removeEventListener("focusin", markFocused);
       panelElement.removeEventListener("focusout", markBlurred);
       void api.setTerminalFocused(false).catch((error: unknown) => {
-        setError(error instanceof Error ? error.message : String(error));
+        setNotice(error instanceof Error ? error.message : String(error));
       });
     };
   }, [api]);
@@ -227,7 +258,7 @@ export function TerminalPanel({ workspace, sessionId, onHide }: TerminalPanelPro
     const clipboardAddon = new ClipboardAddon();
     const webLinksAddon = new WebLinksAddon((_event, uri) => {
       void api.openExternal(uri).catch((error: unknown) => {
-        setError(error instanceof Error ? error.message : String(error));
+        setNotice(error instanceof Error ? error.message : String(error));
       });
     });
 
@@ -254,9 +285,7 @@ export function TerminalPanel({ workspace, sessionId, onHide }: TerminalPanelPro
       const commandModifier = api.platform === "darwin" ? event.metaKey : event.ctrlKey;
       const key = event.key.toLowerCase();
       if (commandModifier && !event.shiftKey && key === "t") {
-        void createTerminal().catch((error: unknown) => {
-          setError(error instanceof Error ? error.message : String(error));
-        });
+        createTerminal().catch(() => {});
         return false;
       }
       if (api.platform !== "darwin" && event.ctrlKey && !event.metaKey && !event.altKey) {
@@ -273,7 +302,7 @@ export function TerminalPanel({ workspace, sessionId, onHide }: TerminalPanelPro
         const sequence = macTerminalSequenceForEvent(event);
         if (sequence) {
           void api.writeTerminal(activeSession.id, sequence).catch((error: unknown) => {
-            setError(error instanceof Error ? error.message : String(error));
+            setNotice(error instanceof Error ? error.message : String(error));
           });
           return false;
         }
@@ -282,12 +311,12 @@ export function TerminalPanel({ workspace, sessionId, onHide }: TerminalPanelPro
     });
     terminal.onData((data) => {
       void api.writeTerminal(activeSession.id, data).catch((error: unknown) => {
-        setError(error instanceof Error ? error.message : String(error));
+        setNotice(error instanceof Error ? error.message : String(error));
       });
     });
     terminal.onTitleChange((title) => {
       void api.setTerminalTitle(activeSession.id, title).catch((error: unknown) => {
-        setError(error instanceof Error ? error.message : String(error));
+        setNotice(error instanceof Error ? error.message : String(error));
       });
       setPanel((currentPanel) =>
         updateSession(currentPanel, activeSession.id, (session) => ({
@@ -339,7 +368,7 @@ export function TerminalPanel({ workspace, sessionId, onHide }: TerminalPanelPro
                 data-testid="terminal-tab"
                 onClick={() =>
                   void setActiveTerminal(session.id).catch((error: unknown) => {
-                    setError(error instanceof Error ? error.message : String(error));
+                    setNotice(error instanceof Error ? error.message : String(error));
                   })
                 }
               >
@@ -355,7 +384,7 @@ export function TerminalPanel({ workspace, sessionId, onHide }: TerminalPanelPro
                 onClick={(event) => {
                   event.stopPropagation();
                   void closeTerminal(session.id).catch((error: unknown) => {
-                    setError(error instanceof Error ? error.message : String(error));
+                    setNotice(error instanceof Error ? error.message : String(error));
                   });
                 }}
               >
@@ -370,11 +399,10 @@ export function TerminalPanel({ workspace, sessionId, onHide }: TerminalPanelPro
             className="icon-button terminal-panel__action"
             title="New terminal"
             aria-label="New terminal"
-            onClick={() =>
-              void createTerminal().catch((error: unknown) => {
-                setError(error instanceof Error ? error.message : String(error));
-              })
-            }
+            disabled={terminalActionBusy}
+            onClick={() => {
+              createTerminal().catch(() => {});
+            }}
           >
             <PlusIcon />
           </button>
@@ -383,11 +411,10 @@ export function TerminalPanel({ workspace, sessionId, onHide }: TerminalPanelPro
             className="icon-button terminal-panel__action"
             title="Restart terminal"
             aria-label="Restart terminal"
-            onClick={() =>
-              void restartTerminal().catch((error: unknown) => {
-                setError(error instanceof Error ? error.message : String(error));
-              })
-            }
+            disabled={terminalActionBusy}
+            onClick={() => {
+              restartTerminal().catch(() => {});
+            }}
           >
             <RefreshIcon />
           </button>
@@ -396,7 +423,14 @@ export function TerminalPanel({ workspace, sessionId, onHide }: TerminalPanelPro
       {error ? (
         <div className="terminal-panel__error">{error}</div>
       ) : (
-        <div className="terminal-panel__viewport" ref={containerRef} />
+        <>
+          {notice ? (
+            <div className="terminal-panel__notice" role="alert">
+              {notice}
+            </div>
+          ) : null}
+          <div className="terminal-panel__viewport" ref={containerRef} />
+        </>
       )}
     </section>
   );

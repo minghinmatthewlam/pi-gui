@@ -10,7 +10,6 @@ const ownerFiles = [
   "apps/desktop/electron/workspace/app-store-workspace.ts",
   "apps/desktop/electron/workspace/app-store-worktree.ts",
   "apps/desktop/electron/orchestration/app-store-orchestration.ts",
-  "apps/desktop/electron/scheduled-tasks/app-store-scheduled-tasks.ts",
 ];
 
 const reviewedStore = "apps/desktop/electron/workbench/reviewed-store.ts";
@@ -30,7 +29,8 @@ const durableStateOwners = [
       "apps/desktop/electron/persistence/atomic-file-write.ts",
       "apps/desktop/electron/persistence/app-store-persistence.ts",
       "apps/desktop/electron/persistence/attachment-store.ts",
-      "apps/desktop/electron/scheduled-tasks/scheduled-task-store.ts",
+      // usage-stats.json is this store's durable file; the atomic writer belongs to an owner.
+      "apps/desktop/electron/usage-store.ts",
       reviewedStore,
       checkpointStore,
     ],

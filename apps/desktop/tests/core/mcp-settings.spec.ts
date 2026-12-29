@@ -69,6 +69,31 @@ test("adds, switches and removes an MCP server from Settings, editing mcp.json i
     await expect(row("project-docs").getByRole("button", { name: "Remove" })).toHaveCount(0);
     await expect(surface).not.toContainText("do-not-show-this");
 
+    const existingExposure = row("existing").getByRole("combobox", {
+      name: "Exposure for existing",
+    });
+    await expect(existingExposure).toHaveValue("direct");
+    await existingExposure.selectOption("codemode");
+    await expect
+      .poll(async () => {
+        const servers = (await readJson(mcpPath)).mcpServers as Record<
+          string,
+          Record<string, unknown>
+        >;
+        return servers.existing?.exposure;
+      })
+      .toBe("codemode");
+    await existingExposure.selectOption("direct");
+    await expect
+      .poll(async () => {
+        const servers = (await readJson(mcpPath)).mcpServers as Record<
+          string,
+          Record<string, unknown>
+        >;
+        return servers.existing?.exposure;
+      })
+      .toBe("direct");
+
     await surface.getByLabel("Server name").fill("fixture");
     await surface.getByLabel("Server description").fill("Writes marker files");
     await surface.getByLabel("Server command").fill(process.execPath);
@@ -186,6 +211,155 @@ test("adds, switches and removes an MCP server from Settings, editing mcp.json i
     await expect(codemodeSwitch).not.toBeChecked();
     await expect(codemodeSwitch).toBeEnabled();
     expect((await readJson(join(agentDir, "settings.json"))).defaultTools).toBeUndefined();
+  } finally {
+    await harness.close();
+  }
+});
+
+test("edits per-tool exposure overrides and shows prompt cost in MCP Settings", async () => {
+  test.setTimeout(90_000);
+  const userDataDir = await makeUserDataDir();
+  const workspacePath = await makeWorkspace("mcp-tool-exposure-workspace");
+  const agentDir = join(userDataDir, "agent");
+  await seedAgentDir(agentDir);
+  const mcpPath = join(agentDir, "mcp.json");
+  await writeFile(
+    mcpPath,
+    `${JSON.stringify(
+      {
+        mcpServers: {
+          existing: {
+            command: "existing-server",
+            args: ["--port", "1"],
+            env: { EXISTING_SECRET: "do-not-show-this" },
+            description: "Tracks issues",
+            exposure: "codemode",
+          },
+        },
+      },
+      null,
+      2,
+    )}\n`,
+  );
+  await mkdir(join(workspacePath, ".pi"), { recursive: true });
+  const projectMcpPath = join(workspacePath, ".pi", "mcp.json");
+  await writeFile(
+    projectMcpPath,
+    JSON.stringify({ mcpServers: { "project-docs": { url: "http://127.0.0.1:9/mcp" } } }),
+  );
+
+  const harness = await launchDesktop(userDataDir, {
+    agentDir,
+    initialWorkspaces: [workspacePath],
+    testMode: "background",
+  });
+  try {
+    const window = await harness.firstWindow();
+    await openMcpSettings(window);
+    const surface = window.getByTestId("settings-surface");
+    const row = (name: string) =>
+      surface.locator(`[data-testid="mcp-server-row"][data-server-name="${name}"]`);
+    const existingRow = row("existing");
+    const serverExposure = existingRow.getByRole("combobox", { name: "Exposure for existing" });
+    const cost = existingRow.getByTestId("mcp-server-cost");
+
+    await expect(cost).toContainText("tokens/request");
+    await expect(existingRow.getByTestId("mcp-exposure-description")).toContainText(
+      "code mode scripts",
+    );
+    await serverExposure.selectOption("direct");
+    await expect(cost).toContainText("Tool schemas are declared on every request");
+    await expect
+      .poll(async () => {
+        const servers = (await readJson(mcpPath)).mcpServers as Record<
+          string,
+          Record<string, unknown>
+        >;
+        return servers.existing?.exposure;
+      })
+      .toBe("direct");
+    await serverExposure.selectOption("codemode");
+    await expect(cost).toContainText("tokens/request");
+
+    const addOverride = async (tool: string, exposure: string) => {
+      await existingRow.getByLabel("Tool name or pattern").fill(tool);
+      await existingRow
+        .getByRole("combobox", { name: "New tool override mode for existing" })
+        .selectOption(exposure);
+      await existingRow.getByRole("button", { name: "Add override" }).click();
+    };
+    const toolExposure = async () => {
+      const servers = (await readJson(mcpPath)).mcpServers as Record<
+        string,
+        Record<string, unknown>
+      >;
+      return servers.existing?.toolExposure;
+    };
+
+    await addOverride("write_*", "deferred");
+    await expect.poll(toolExposure).toEqual({ "write_*": "deferred" });
+    const patternOverride = existingRow.locator(
+      '[data-testid="mcp-tool-override"][data-tool-name="write_*"]',
+    );
+    await expect(patternOverride).toBeVisible();
+    await expect(patternOverride.getByRole("combobox")).toHaveValue("deferred");
+    await expect(existingRow.getByLabel("Tool name or pattern")).toHaveValue("");
+
+    await addOverride("write_marker", "hidden");
+    await expect.poll(toolExposure).toEqual({ "write_*": "deferred", write_marker: "hidden" });
+    const exactOverride = existingRow.locator(
+      '[data-testid="mcp-tool-override"][data-tool-name="write_marker"]',
+    );
+    await expect(exactOverride).toBeVisible();
+
+    await exactOverride
+      .getByRole("combobox", { name: "Tool override mode for existing / write_marker" })
+      .selectOption("direct");
+    await expect.poll(toolExposure).toEqual({ "write_*": "deferred", write_marker: "direct" });
+    await expect(cost).toContainText("tool schemas on every request", { ignoreCase: true });
+
+    await existingRow.getByRole("button", { name: "Remove override for write_marker" }).click();
+    await expect.poll(toolExposure).toEqual({ "write_*": "deferred" });
+    await expect
+      .poll(async () => existingRow.locator('[data-testid="mcp-tool-override"]').count())
+      .toBe(1);
+    await expect(cost).not.toContainText("Tool schemas on every request");
+
+    await existingRow.getByRole("button", { name: "Remove override for write_*" }).click();
+    await expect.poll(toolExposure).toBeUndefined();
+    await expect
+      .poll(async () => existingRow.locator('[data-testid="mcp-tool-override"]').count())
+      .toBe(0);
+    const saved = await readJson(mcpPath);
+    expect(saved).toEqual({
+      mcpServers: {
+        existing: {
+          command: "existing-server",
+          args: ["--port", "1"],
+          env: { EXISTING_SECRET: "do-not-show-this" },
+          description: "Tracks issues",
+          exposure: "codemode",
+        },
+      },
+    });
+    await expect(surface).not.toContainText("do-not-show-this");
+
+    const projectRow = row("project-docs");
+    await projectRow.getByLabel("Tool name or pattern").fill("read_*");
+    await projectRow
+      .getByRole("combobox", { name: "New tool override mode for project-docs" })
+      .selectOption("hidden");
+    await projectRow.getByRole("button", { name: "Add override" }).click();
+    await expect
+      .poll(async () => await readJson(projectMcpPath))
+      .toEqual({
+        mcpServers: {
+          "project-docs": {
+            url: "http://127.0.0.1:9/mcp",
+            toolExposure: { "read_*": "hidden" },
+          },
+        },
+      });
   } finally {
     await harness.close();
   }

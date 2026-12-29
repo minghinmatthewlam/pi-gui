@@ -1,6 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ReviewFileEntry, ReviewFileStatus } from "../../../contracts/review";
-import { ChevronDownIcon, ChevronRightIcon, MinusIcon, PlusIcon, SearchIcon } from "../../ui/icons";
+import {
+  ChevronDownIcon,
+  ChevronRightIcon,
+  MinusIcon,
+  PlusIcon,
+  RestoreIcon,
+  SearchIcon,
+} from "../../ui/icons";
 import { buildFileTree, filterWorkspaceFiles, type FileTreeNode } from "./file-tree";
 
 interface ReviewFileTreeProps {
@@ -14,6 +21,8 @@ interface ReviewFileTreeProps {
   readonly onSelect: (path: string) => void;
   readonly onToggleReviewed: (file: ReviewFileEntry) => void;
   readonly onStage: (file: ReviewFileEntry, action: "stage" | "unstage") => void;
+  /** Discard the file's changes for the comparison's scope; working comparisons only. */
+  readonly onRevert: (file: ReviewFileEntry) => void;
 }
 
 /** The changed files of one comparison as a filterable folder tree, like Codex's Review. */
@@ -27,6 +36,7 @@ export function ReviewFileTree({
   onSelect,
   onToggleReviewed,
   onStage,
+  onRevert,
 }: ReviewFileTreeProps) {
   const [query, setQuery] = useState("");
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
@@ -127,6 +137,16 @@ export function ReviewFileTree({
                 <PlusIcon />
               </button>
             ) : null}
+            <button
+              className="icon-button review-tree__stage"
+              type="button"
+              aria-label="Discard changes"
+              title="Discard this file's changes"
+              disabled={busy || stale || file.conflicted}
+              onClick={() => onRevert(file)}
+            >
+              <RestoreIcon />
+            </button>
           </span>
         ) : null}
         <input

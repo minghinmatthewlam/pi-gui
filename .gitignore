@@ -10,6 +10,7 @@ release-*/
 .cache/
 # Local verification evidence, app backups, and package-manager cache.
 /.artifacts/
+**/.artifacts/
 /.pnpm-store/
 playwright-report/
 test-results/
@@ -19,6 +20,8 @@ test-results/
 tmp-chat-parity.png
 tmp-latest-design.png
 tmp-sample-design.png
+# One-off UI check screenshots taken next to the core specs
+apps/desktop/tests/core/error-card-*.png
 
 # Vite dev build artifacts
 *.js
@@ -36,3 +39,10 @@ index.html
 
 # Local verification evidence (verify-pi-gui runs, proof workspaces)
 /.artifacts/
+# Local runtime state and Rust build output; keep native sources visible.
+/.serena/
+/data/
+/apps/native/target/
+
+# Local pi runtime state and pulled PR diffs
+/.pi/

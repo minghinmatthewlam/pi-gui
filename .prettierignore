@@ -59,3 +59,12 @@ patches/
 
 # Checked-in browser builds for the installable extension examples.
 /examples/desktop-extensions/*/dist/
+
+# Native build output and local runtime state.
+/apps/native/target/
+/.serena/
+/data/
+/.pi/
+# Exact generated prompt-surface snapshot (string-compared by tests).
+/packages/pi-sdk-driver/test/fixtures/prompt-surface.json
+/CLAUDE.md

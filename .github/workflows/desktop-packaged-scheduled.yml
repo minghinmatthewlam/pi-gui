@@ -1,0 +1,57 @@
+name: Desktop packaged (scheduled)
+
+# The packaged surface needs a Windows build; the live lane needs a real model and a
+# self-hosted machine, so it stays out of this workflow. Run locally with
+# `.agents/skills/verify-pi-gui/scripts/prove.sh` for real-provider checks.
+on:
+  schedule:
+    - cron: "0 4 * * 1"
+  workflow_dispatch:
+
+concurrency:
+  group: desktop-packaged-scheduled
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  packaged-windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: pnpm/action-setup@v6
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Build and package the Windows directory
+        run: pnpm --filter @pi-gui/desktop run package:win:dir
+
+      - name: Verify packaged runtime dependencies
+        run: pnpm --dir apps/desktop run verify:packaged-runtime-deps:windows
+
+      - name: Packaged launch, thread and terminal
+        env:
+          PI_APP_TEST_MODE: background
+        run: >
+          pnpm exec playwright test -c apps/desktop/playwright.config.ts
+          apps/desktop/tests/production/packaged-smoke.spec.ts
+          apps/desktop/tests/production/packaged-terminal.spec.ts
+          --workers=1 --retries=0
+
+      - name: Keep traces from a failed run
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: packaged-traces
+          path: test-results
+          retention-days: 7

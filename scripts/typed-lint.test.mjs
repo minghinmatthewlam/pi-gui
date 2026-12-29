@@ -133,7 +133,7 @@ async function workspaceLintFailures(workspaceRoot) {
     );
     if (missing.length)
       failures.push(
-        `${path.relative(workspaceRoot, project.path)}: add a typed project in eslint.config.mjs; missing ${missing.join(", ")}.`,
+        `${path.relative(workspaceRoot, project.path).split(path.sep).join("/")}: add a typed project in eslint.config.mjs; missing ${missing.join(", ")}.`,
       );
   }
   return failures;
@@ -168,10 +168,10 @@ test("a new workspace cannot silently receive only syntax lint", async () => {
       scripts: { typecheck: "tsc --noEmit" },
     }),
   );
-  assert.match(
-    (await workspaceLintFailures(fixture)).join("\n"),
-    /packages\/new-feature: add a typed project/,
-  );
+  const failures = await workspaceLintFailures(fixture);
+  assert.match(failures.join("\n"), /packages\/new-feature: add a typed project/);
+  // Windows path separators must not leak into CI log messages.
+  assert.ok(!failures.join("\n").includes("\\"), "messages use forward slashes");
   // A concrete typed project registration restores the intended path.
   const registered = lintFixture();
   const registeredWorkspace = path.join(registered, "packages/new-feature");

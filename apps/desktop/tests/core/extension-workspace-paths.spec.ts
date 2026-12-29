@@ -124,7 +124,9 @@ export function mount(root, host) {
     await composer.fill("Preserve the original draft");
     await frame.getByRole("button", { name: "Prepare file draft", exact: true }).click();
     await expect(window.locator(".chat-header__title")).toHaveText("File draft");
-    await expect(composer).toHaveValue("Inspect fixture\n\nFiles:\n- src/example.ts:2");
+    await expect(composer).toHaveValue(
+      `Inspect fixture\n\nFiles:\n- ${join("src", "example.ts")}:2`,
+    );
     await expect(window.getByTestId("transcript")).not.toContainText("OUTSIDE SENTINEL");
   } finally {
     await harness.close();

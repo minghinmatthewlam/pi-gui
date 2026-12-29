@@ -1,3 +1,8 @@
+import { configureLocalCompaction, withLocalContextBudget } from "./local-context-budget.js";
+import { withCredentialContext } from "./credential-context.js";
+import { existsSync } from "node:fs";
+import { win32 } from "node:path";
+import type { LifecycleAudit } from "./lifecycle-audit.js";
 import {
   SessionManager,
   SettingsManager,
@@ -20,6 +25,7 @@ export type PiResourceLoaderOptions = NonNullable<
 export type PiModelInfo = NonNullable<CreateAgentSessionOptions["model"]>;
 
 export interface PiCreateAgentSessionOptions extends CreateAgentSessionOptions {
+  readonly contextAudit?: LifecycleAudit;
   readonly resourceLoaderOptions?: PiResourceLoaderOptions;
   /** Extension flag values, applied by pi once the services load the extensions that registered them. */
   readonly extensionFlagValues?: CreateAgentSessionServicesOptions["extensionFlagValues"];
@@ -69,6 +75,34 @@ export function createSettingsManagerWithoutNpmPackages(
       fn(currentJson);
     },
   });
+}
+
+/**
+ * Split a Windows PATH into searchable directories. Windows separates with ";",
+ * but a PATH inherited from Git Bash/MSYS can be POSIX-style ":"-separated with
+ * "/c/dir" drive mounts; a Windows PATH always contains ";" so ":" is safe.
+ */
+export function windowsPathSearchEntries(searchPath: string): string[] {
+  const entries = searchPath.includes(";") ? searchPath.split(";") : searchPath.split(":");
+  return entries.map((entry) => {
+    const mount = /^\/([a-zA-Z])(\/.*)?$/.exec(entry.trim());
+    const drive = mount?.[1];
+    if (!drive) return entry;
+    return `${drive.toUpperCase()}:${(mount[2] ?? "").replaceAll("/", "\\")}`;
+  });
+}
+
+export function findGitBashOnWindowsPath(
+  searchPath: string,
+  exists: (path: string) => boolean = existsSync,
+): string | undefined {
+  for (const entry of windowsPathSearchEntries(searchPath)) {
+    const directory = entry.trim().replace(/^"(.*)"$/, "$1");
+    if (!win32.isAbsolute(directory) || !exists(win32.join(directory, "git.exe"))) continue;
+    const bash = win32.resolve(directory, "..", "bin", "bash.exe");
+    if (exists(bash)) return bash;
+  }
+  return undefined;
 }
 
 async function createAgentSessionServicesWithNpmFallback(
@@ -128,18 +162,40 @@ async function createAgentSessionResultWithNpmFallback(
   options?: PiCreateAgentSessionOptions,
 ): Promise<CreateAgentSessionRuntimeResult> {
   const services = await createAgentSessionServicesWithNpmFallback(cwd, agentDir, options);
+  if (process.platform === "win32" && !services.settingsManager.getShellPath()) {
+    const gitBash = findGitBashOnWindowsPath(process.env.PATH ?? "");
+    if (gitBash) services.settingsManager.applyOverrides({ shellPath: gitBash });
+  }
   const model = options?.model ?? options?.resolveInitialModel?.(services.modelRuntime);
+  const result = await createAgentSessionFromServices({
+    services,
+    sessionManager,
+    ...(options?.sessionStartEvent ? { sessionStartEvent: options.sessionStartEvent } : {}),
+    ...(model ? { model } : {}),
+    ...(options?.thinkingLevel ? { thinkingLevel: options.thinkingLevel } : {}),
+    ...(options?.scopedModels ? { scopedModels: options.scopedModels } : {}),
+    ...(options?.tools ? { tools: options.tools } : {}),
+    ...(options?.customTools ? { customTools: options.customTools } : {}),
+  });
+  result.session.agent.streamFunction = withCredentialContext(
+    withLocalContextBudget(
+      result.session.agent.streamFunction,
+      services.settingsManager,
+      () => result.session.isCompacting,
+      options?.contextAudit
+        ? (event) =>
+            options.contextAudit?.record({
+              ...event,
+              sessionId: result.session.sessionManager.getSessionId(),
+            })
+        : undefined,
+    ),
+  );
+  if (result.session.model) {
+    configureLocalCompaction(services.settingsManager, result.session.model);
+  }
   return {
-    ...(await createAgentSessionFromServices({
-      services,
-      sessionManager,
-      ...(options?.sessionStartEvent ? { sessionStartEvent: options.sessionStartEvent } : {}),
-      ...(model ? { model } : {}),
-      ...(options?.thinkingLevel ? { thinkingLevel: options.thinkingLevel } : {}),
-      ...(options?.scopedModels ? { scopedModels: options.scopedModels } : {}),
-      ...(options?.tools ? { tools: options.tools } : {}),
-      ...(options?.customTools ? { customTools: options.customTools } : {}),
-    })),
+    ...result,
     services,
     diagnostics: services.diagnostics,
   };

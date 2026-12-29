@@ -100,14 +100,23 @@ async function expectSecondInstanceRestoresExistingWindow(
 ): Promise<void> {
   const existingWindowCount = harness.electronApp.windows().length;
   const sourceIndex = await browserWindowIndexForPage(harness, source);
-  await harness.electronApp.evaluate(({ app, BrowserWindow }, index) => {
+  await harness.electronApp.evaluate(({ BrowserWindow }, index) => {
     const window = BrowserWindow.getAllWindows()[index];
+    for (const other of BrowserWindow.getAllWindows()) if (other !== window) other.minimize();
     window?.show();
     window?.focus();
     window?.emit("focus");
     window?.minimize();
-    app.emit("second-instance");
   }, sourceIndex);
+  await expect
+    .poll(() =>
+      harness.electronApp.evaluate(
+        ({ BrowserWindow }, index) => BrowserWindow.getAllWindows()[index]?.isMinimized(),
+        sourceIndex,
+      ),
+    )
+    .toBe(true);
+  await harness.electronApp.evaluate(({ app }) => app.emit("second-instance"));
   await waitForWindowCount(harness, existingWindowCount);
   await expect
     .poll(
@@ -354,7 +363,7 @@ test("opens multiple app windows with independent workspace and thread selection
   }
 });
 
-test("keeps each window selection when a background window changes transparency", async () => {
+test("propagates an enable-transparency change to every window and keeps selections", async () => {
   test.setTimeout(120_000);
 
   const userDataDir = await makeUserDataDir();

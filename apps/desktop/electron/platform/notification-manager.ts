@@ -23,12 +23,14 @@ export class NotificationManager {
   private lastActivelyViewedSession: SessionRef | undefined;
   private backgroundCandidateSessions: SessionRef[] = [];
   private permissionRequestPending = false;
+  private lastOnboardingSignature = "";
 
   constructor(
     private readonly store: DesktopAppStore,
     private readonly getWindow: () => BrowserWindow | null,
     private readonly notificationPermissionService: NotificationPermissionService,
     private readonly selectSessionInWindow?: (sessionRef: SessionRef) => Promise<void>,
+    private readonly playSound?: () => Promise<void>,
   ) {}
 
   start(): () => void {
@@ -52,15 +54,16 @@ export class NotificationManager {
           sessionId: state.selectedSessionId,
         });
       }
-      void this.reevaluateOnboardingState().catch((error: unknown) => {
-        console.error("[notification-manager] reevaluateOnboardingState failed", error);
-      });
+      const signature = onboardingStateSignature(state);
+      if (signature !== this.lastOnboardingSignature) {
+        this.lastOnboardingSignature = signature;
+        void this.reevaluateOnboardingState().catch((error: unknown) => {
+          console.error("[notification-manager] reevaluateOnboardingState failed", error);
+        });
+      }
     });
     const stopEvents = this.store.subscribeToSessionEvents((event, state) => {
       this.latestState = state;
-      void this.reevaluateOnboardingState().catch((error: unknown) => {
-        console.error("[notification-manager] reevaluateOnboardingState failed", error);
-      });
       void this.handleEvent(event).catch((error: unknown) => {
         console.error("[notification-manager] handleEvent failed", error);
       });
@@ -324,7 +327,7 @@ export class NotificationManager {
     const notification = new Notification({
       title,
       body,
-      silent: false,
+      silent: Boolean(this.playSound),
     });
     notification.on("click", () => {
       void this.openSession(sessionRef).catch((error: unknown) => {
@@ -336,6 +339,11 @@ export class NotificationManager {
     });
     this.activeBySession.set(sessionKey(sessionRef), notification);
     notification.show();
+    if (this.playSound) {
+      void this.playSound().catch((error: unknown) =>
+        console.warn("[notification-sound] Playback failed", error),
+      );
+    }
   }
 
   private async logNotification(
@@ -449,6 +457,28 @@ function hostUiBody(event: Extract<SessionDriverEvent, { type: "hostUiRequest" }
     return event.request.title;
   }
   return "Needs your input";
+}
+
+function onboardingStateSignature(state: DesktopAppState): string {
+  const preferences = state.notificationPreferences;
+  let sessionCount = 0;
+  const running: string[] = [];
+  for (const workspace of state.workspaces) {
+    for (const session of workspace.sessions) {
+      sessionCount += 1;
+      if (session.status === "running") running.push(`${workspace.id}:${session.id}`);
+    }
+  }
+  return [
+    state.activeView,
+    state.selectedWorkspaceId,
+    state.selectedSessionId,
+    preferences.backgroundCompletion,
+    preferences.backgroundFailure,
+    preferences.attentionNeeded,
+    sessionCount,
+    running.join(","),
+  ].join("\0");
 }
 
 function sameSessionRef(left: SessionRef | undefined, right: SessionRef | undefined): boolean {

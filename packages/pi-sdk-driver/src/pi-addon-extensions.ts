@@ -1,13 +1,40 @@
 import {
   createCodemodeExtension,
+  createGrepToolDefinition,
   createMcpExtension,
   createToolSearchExtension,
   type InlineExtension,
 } from "@earendil-works/pi-coding-agent";
+import { transcriptOutputTool } from "./transcript-output.js";
+import { agentSelfCheckTool } from "./agent-self-check.js";
+import { buildStateTool } from "./build-state.js";
+import { installToolSearchPreload } from "./tool-search-preload.js";
+import { installCodeModeRouting } from "./code-mode-routing.js";
 
 export interface PiAddonExtensionOptions {
   /** Opens an MCP server's sign-in page; pi opens the platform browser when omitted. */
   readonly openUrl?: (url: string) => void;
+}
+
+export function prioritizeTranscriptOutputSearch<T>(params: T, candidates: readonly string[]): T {
+  const name = transcriptOutputTool.name;
+  if (
+    !params ||
+    typeof params !== "object" ||
+    !("query" in params) ||
+    typeof params.query !== "string" ||
+    ("limit" in params && params.limit !== undefined) ||
+    !candidates.includes(name)
+  )
+    return params;
+  const terms: string[] = params.query.trim().match(/[\w-]+/g) ?? [];
+  if (
+    terms[0] !== name ||
+    candidates.some((candidate) => candidate !== name && terms.includes(candidate))
+  ) {
+    return params;
+  }
+  return { ...params, query: name, limit: 1 };
 }
 
 /**
@@ -27,17 +54,115 @@ const PI_ADDONS = [
     name: "codemode",
     displayName: "Code mode",
     description: "Lets the model run scripts that call tools, including MCP tools",
-    create: () => createCodemodeExtension(),
+    create: () => {
+      const create = createCodemodeExtension();
+      return (pi: Parameters<typeof create>[0]) => {
+        installCodeModeRouting(pi);
+        return create(pi);
+      };
+    },
   },
   {
     name: "tool-search",
     displayName: "Tool search",
     description: "Lets the model find and load tools on demand",
-    create: () => createToolSearchExtension(),
+    create: () => {
+      const create = createToolSearchExtension();
+      return (pi: Parameters<typeof create>[0]) => {
+        installToolSearchPreload(pi);
+        pi.registerTool(transcriptOutputTool);
+        pi.registerTool(agentSelfCheckTool);
+        pi.registerTool(buildStateTool);
+        const grep = createGrepToolDefinition(".");
+        pi.registerTool({
+          ...grep,
+          exposure: "deferred",
+          defaultActive: false,
+          execute(callId, params, signal, onUpdate, ctx) {
+            return createGrepToolDefinition(ctx.cwd).execute(callId, params, signal, onUpdate, ctx);
+          },
+        });
+        return create({
+          ...pi,
+          registerTool: (definition) => {
+            pi.registerTool({
+              ...compactAddonToolDefinition(definition),
+              defaultActive: true,
+              execute(callId, params, signal, onUpdate, ctx) {
+                const active = pi.getActiveTools();
+                const localParams = ctx.model
+                  ? prioritizeTranscriptOutputSearch(
+                      params,
+                      pi
+                        .getAllTools()
+                        .filter(
+                          (tool) =>
+                            (tool.exposure === "deferred" || tool.exposure === "codemode") &&
+                            !active.includes(tool.name),
+                        )
+                        .map((tool) => tool.name),
+                    )
+                  : params;
+                return definition.execute(callId, localParams, signal, onUpdate, ctx);
+              },
+            });
+          },
+        });
+      };
+    },
   },
 ] as const;
 
+const TOOL_SEARCH_DESCRIPTION =
+  "# Tool discovery\n\nFind deferred tools (including MCP) by BM25 and load matches for the next call. Search by keywords or exact tool name; never invent tools.";
+
+/** Shorten the fixed discovery schema without changing its accepted parameters. */
+function compactAddonToolDefinition<
+  T extends {
+    readonly name?: unknown;
+    readonly description?: unknown;
+    readonly parameters?: unknown;
+  },
+>(definition: T): T {
+  if (definition.name !== "tool_search" || typeof definition.description !== "string")
+    return definition;
+  const parameters = definition.parameters as
+    | {
+        properties?: {
+          query?: { description?: string } & Record<string, unknown>;
+          limit?: { description?: string } & Record<string, unknown>;
+        };
+      }
+    | undefined;
+  const properties = parameters?.properties;
+  return {
+    ...definition,
+    description: TOOL_SEARCH_DESCRIPTION,
+    ...(properties
+      ? {
+          parameters: {
+            ...parameters,
+            properties: {
+              ...properties,
+              ...(properties.query
+                ? { query: { ...properties.query, description: "Keywords or exact tool name." } }
+                : {}),
+              ...(properties.limit
+                ? { limit: { ...properties.limit, description: "Max matches (default 8)." } }
+                : {}),
+            },
+          },
+        }
+      : {}),
+  } as T;
+}
+
 export const PI_ADDON_EXTENSION_NAMES: readonly string[] = PI_ADDONS.map((addon) => addon.name);
+const toolSearchAddon = PI_ADDONS.find((addon) => addon.name === "tool-search");
+if (!toolSearchAddon) {
+  throw new Error("The pi tool-search addon is missing from PI_ADDONS.");
+}
+export const localToolSearchExtension = toolSearchAddon.create();
 
 export const BUILTIN_EXTENSION_PATH_PREFIX = "builtin:";
 

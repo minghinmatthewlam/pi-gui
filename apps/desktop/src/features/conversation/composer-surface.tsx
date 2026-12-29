@@ -1,3 +1,5 @@
+import { useTranslation } from "../../i18n";
+import { CompactErrorCard } from "./compact-error-card";
 import {
   useRef,
   useState,
@@ -7,7 +9,7 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
-import type { ComposerAttachment } from "../../../contracts/desktop-state";
+import type { ComposerAttachment, ComposerImageAttachment } from "../../../contracts/desktop-state";
 import type { MentionOption } from "./hooks/use-mention-menu";
 import type {
   ComposerSlashCommand,
@@ -28,7 +30,7 @@ import {
   StatusIcon,
 } from "../../ui/icons";
 import { ImageAttachmentThumb } from "./image-attachment-thumb";
-import { QueuedComposerMessages } from "./queued-composer-messages";
+import type { ComposerSuggestionContext } from "./composer-suggestion";
 
 type ExtensionMentionOption = Extract<MentionOption, { kind: "extension" }>;
 type FileMentionOption = Extract<MentionOption, { kind: "file" }>;
@@ -37,13 +39,12 @@ interface ComposerSurfaceProps {
   readonly lastError?: string;
   readonly activeSlashCommand?: ComposerSlashCommand;
   readonly activeSlashCommandMeta?: string;
+  readonly appliedSlashCommand?: ComposerSlashCommand;
   readonly topNotice?: ReactNode;
   readonly composerDraft: string;
   readonly setComposerDraft: (draft: string) => void;
   readonly composerRef: RefObject<HTMLTextAreaElement | null>;
   readonly attachments: readonly ComposerAttachment[];
-  readonly queuedMessages: readonly import("../../../contracts/desktop-state").QueuedComposerMessage[];
-  readonly editingQueuedMessageId?: string;
   readonly slashSections: readonly ComposerSlashCommandSection[];
   readonly slashOptions: readonly ComposerSlashOption[];
   readonly selectedSlashCommand?: ComposerSlashCommand;
@@ -56,10 +57,14 @@ interface ComposerSurfaceProps {
   readonly onComposerPaste: (event: ClipboardEvent<HTMLDivElement>) => void;
   readonly onComposerDrop: (event: DragEvent<HTMLDivElement>) => void;
   readonly onRemoveAttachment: (attachmentId: string) => void;
-  readonly onEditQueuedMessage: (messageId: string) => void;
-  readonly onCancelQueuedEdit: () => void;
-  readonly onRemoveQueuedMessage: (messageId: string) => void;
-  readonly onSteerQueuedMessage: (messageId: string) => void;
+  /** Replace a pending image with a cropped PNG. */
+  readonly onCropAttachment?: (attachmentId: string, attachment: ComposerImageAttachment) => void;
+  /** Replace a pending image with an annotated PNG and append its coordinate summary. */
+  readonly onAnnotateAttachment?: (
+    attachmentId: string,
+    attachment: ComposerImageAttachment,
+    summary: string,
+  ) => void;
   readonly onSelectSlashCommand: (command: ComposerSlashCommand) => void;
   readonly onSelectSlashOption: (option: ComposerSlashOption) => void;
   readonly showMentionMenu: boolean;
@@ -71,6 +76,7 @@ interface ComposerSurfaceProps {
   readonly textareaTestId: string;
   readonly textareaPlaceholder: string;
   readonly textareaClassName?: string;
+  readonly suggestionContext?: ComposerSuggestionContext;
   /** Cards extensions pinned above the composer, over the extension dock. */
   readonly pinnedCards?: ReactNode;
   readonly extensionDock?: ExtensionDockModel;
@@ -86,13 +92,12 @@ export function ComposerSurface({
   lastError,
   activeSlashCommand,
   activeSlashCommandMeta,
+  appliedSlashCommand,
   topNotice,
   composerDraft,
   setComposerDraft,
   composerRef,
   attachments,
-  queuedMessages,
-  editingQueuedMessageId,
   slashSections,
   slashOptions,
   selectedSlashCommand,
@@ -105,10 +110,8 @@ export function ComposerSurface({
   onComposerPaste,
   onComposerDrop,
   onRemoveAttachment,
-  onEditQueuedMessage,
-  onCancelQueuedEdit,
-  onRemoveQueuedMessage,
-  onSteerQueuedMessage,
+  onCropAttachment,
+  onAnnotateAttachment,
   onSelectSlashCommand,
   onSelectSlashOption,
   showMentionMenu,
@@ -120,6 +123,7 @@ export function ComposerSurface({
   textareaTestId,
   textareaPlaceholder,
   textareaClassName,
+  suggestionContext,
   pinnedCards,
   extensionDock,
   extensionDockExpanded = false,
@@ -128,8 +132,70 @@ export function ComposerSurface({
   footer,
   annotationChip,
 }: ComposerSurfaceProps) {
+  const { t } = useTranslation();
   const [isDragActive, setIsDragActive] = useState(false);
+  const [caretAtEnd, setCaretAtEnd] = useState(true);
+  const [composing, setComposing] = useState(false);
+  const [dismissedDraft, setDismissedDraft] = useState<string | null>(null);
   const dragDepthRef = useRef(0);
+
+  const rawSuggestion = suggestionContext?.nextStepSuggestion?.trim() || undefined;
+  const suggestion =
+    rawSuggestion &&
+    !showSlashMenu &&
+    !showSlashOptionMenu &&
+    !showMentionMenu &&
+    !activeSlashCommand &&
+    caretAtEnd &&
+    !composing &&
+    dismissedDraft !== composerDraft
+      ? rawSuggestion
+      : undefined;
+  const needsSuggestionSpace =
+    Boolean(suggestion) && composerDraft.length > 0 && !/\s$/.test(composerDraft);
+
+  const syncCaret = (element: HTMLTextAreaElement) => {
+    const atEnd =
+      element.selectionStart === element.value.length &&
+      element.selectionEnd === element.value.length;
+    setCaretAtEnd((current) => (current === atEnd ? current : atEnd));
+  };
+
+  const acceptSuggestion = () => {
+    if (!suggestion) return;
+    const next = `${composerDraft}${needsSuggestionSpace ? " " : ""}${suggestion}`;
+    setComposerDraft(next);
+    setDismissedDraft(next);
+    requestAnimationFrame(() => {
+      const input = composerRef.current;
+      if (!input) return;
+      input.focus();
+      input.setSelectionRange(next.length, next.length);
+      syncCaret(input);
+    });
+  };
+
+  const handleComposerKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (
+      suggestion &&
+      event.key === "Tab" &&
+      !event.shiftKey &&
+      !event.altKey &&
+      !event.ctrlKey &&
+      !event.metaKey &&
+      !event.nativeEvent.isComposing
+    ) {
+      event.preventDefault();
+      acceptSuggestion();
+      return;
+    }
+    if (suggestion && event.key === "Escape" && !event.nativeEvent.isComposing) {
+      event.preventDefault();
+      setDismissedDraft(composerDraft);
+      return;
+    }
+    onComposerKeyDown(event);
+  };
 
   const clearDragState = () => {
     dragDepthRef.current = 0;
@@ -183,8 +249,13 @@ export function ComposerSurface({
     >
       {isDragActive ? (
         <div className="composer__drop-indicator" data-testid="composer-drop-indicator">
-          Drop images or files to attach
+          {t("shell.drop.images.or.files.to.attach")}
         </div>
+      ) : null}
+      {appliedSlashCommand ? (
+        <span className="composer__slash-command-badge" data-testid="applied-slash-command">
+          {appliedSlashCommand.command}
+        </span>
       ) : null}
       {activeSlashCommand ? (
         <div className="composer__slash-intent">
@@ -207,14 +278,6 @@ export function ComposerSurface({
           </button>
         </div>
       ) : null}
-      <QueuedComposerMessages
-        messages={queuedMessages}
-        editingQueuedMessageId={editingQueuedMessageId}
-        onEditMessage={onEditQueuedMessage}
-        onCancelEdit={onCancelQueuedEdit}
-        onRemoveMessage={onRemoveQueuedMessage}
-        onSteerMessage={onSteerQueuedMessage}
-      />
       {annotationChip}
       {attachments.length > 0 ? (
         <div className="composer__attachments">
@@ -227,6 +290,34 @@ export function ComposerSurface({
                 <ImageAttachmentThumb
                   className="composer-attachment__preview"
                   name={attachment.name}
+                  onCrop={
+                    onCropAttachment
+                      ? (image) =>
+                          onCropAttachment(attachment.id, {
+                            id: crypto.randomUUID(),
+                            kind: "image",
+                            name: image.name,
+                            mimeType: image.mimeType,
+                            data: image.data,
+                          })
+                      : undefined
+                  }
+                  onAnnotate={
+                    onAnnotateAttachment
+                      ? ({ image, summary }) =>
+                          onAnnotateAttachment(
+                            attachment.id,
+                            {
+                              id: crypto.randomUUID(),
+                              kind: "image",
+                              name: image.name,
+                              mimeType: image.mimeType,
+                              data: image.data,
+                            },
+                            summary,
+                          )
+                      : undefined
+                  }
                   src={`data:${attachment.mimeType};base64,${attachment.data}`}
                 />
               ) : (
@@ -259,9 +350,13 @@ export function ComposerSurface({
         />
       ) : null}
       {lastError ? (
-        <div className="composer__error error-banner" data-testid="composer-error-banner">
-          {lastError}
-        </div>
+        <CompactErrorCard
+          key={lastError}
+          message={lastError}
+          className="composer__error error-banner"
+          testId="composer-error-banner"
+          legacyComposer
+        />
       ) : null}
       <div className="composer__editor">
         {topNotice}
@@ -322,7 +417,7 @@ export function ComposerSurface({
                               ) : null}
                               {command.compatibility?.status === "terminal-only" ? (
                                 <span className="slash-menu__skill-badge slash-menu__skill-badge--warning">
-                                  Terminal-only
+                                  {t("shell.terminal.only")}
                                 </span>
                               ) : null}
                             </span>
@@ -379,18 +474,50 @@ export function ComposerSurface({
             ) : null}
           </div>
         ) : null}
-        <textarea
-          aria-label={textareaLabel}
-          className={textareaClassName}
-          data-testid={textareaTestId}
-          ref={composerRef}
-          value={composerDraft}
-          onChange={(event) => {
-            setComposerDraft(event.target.value);
-          }}
-          onKeyDown={onComposerKeyDown}
-          placeholder={textareaPlaceholder}
-        />
+        <div
+          className={`composer__input${textareaClassName === "new-thread__textarea" ? " composer__input--new-thread" : ""}${suggestion ? " composer__input--with-ghost" : ""}`}
+        >
+          {suggestion ? (
+            <div
+              aria-hidden="true"
+              className="composer__ghost"
+              data-testid={`${textareaTestId}-suggestion`}
+            >
+              <span className="composer__ghost-typed">{composerDraft}</span>
+              <span
+                className={`composer__ghost-tail${needsSuggestionSpace ? " composer__ghost-tail--separated" : ""}`}
+                data-testid={`${textareaTestId}-suggestion-tail`}
+              >
+                {suggestion}
+              </span>
+            </div>
+          ) : null}
+          <textarea
+            aria-label={textareaLabel}
+            className={textareaClassName}
+            data-testid={textareaTestId}
+            ref={composerRef}
+            value={composerDraft}
+            onChange={(event) => {
+              const next = event.target.value;
+              setComposerDraft(next);
+              if (dismissedDraft !== null && next !== dismissedDraft) {
+                setDismissedDraft(null);
+              }
+              syncCaret(event.target);
+            }}
+            onKeyDown={handleComposerKeyDown}
+            onKeyUp={(event) => syncCaret(event.currentTarget)}
+            onClick={(event) => syncCaret(event.currentTarget)}
+            onSelect={(event) => syncCaret(event.currentTarget)}
+            onCompositionStart={() => setComposing(true)}
+            onCompositionEnd={(event) => {
+              setComposing(false);
+              syncCaret(event.currentTarget);
+            }}
+            placeholder={textareaPlaceholder}
+          />
+        </div>
         <div className="composer__bar">{footer}</div>
       </div>
     </div>
@@ -408,6 +535,7 @@ function MentionMenuSections({
   readonly onSelect: (option: MentionOption) => void;
   readonly onEnableExtension: (option: ExtensionMentionOption) => void;
 }) {
+  const { t } = useTranslation();
   const extensionOptions = options.filter(
     (option): option is ExtensionMentionOption => option.kind === "extension",
   );
@@ -419,7 +547,7 @@ function MentionMenuSections({
     <>
       {extensionOptions.length > 0 ? (
         <MentionMenuSection
-          title="Extensions"
+          title={t("shell.extensions")}
           options={extensionOptions}
           selectedIndex={selectedIndex}
           allOptions={options}
@@ -429,7 +557,7 @@ function MentionMenuSections({
       ) : null}
       {fileOptions.length > 0 ? (
         <MentionMenuSection
-          title="Files"
+          title={t("shell.files")}
           options={fileOptions}
           selectedIndex={selectedIndex}
           allOptions={options}
@@ -483,6 +611,7 @@ function MentionMenuItem({
   readonly onSelect: (option: MentionOption) => void;
   readonly onEnableExtension: (option: ExtensionMentionOption) => void;
 }) {
+  const { t } = useTranslation();
   if (option.kind === "extension") {
     return (
       <div
@@ -508,7 +637,7 @@ function MentionMenuItem({
               <span className="mention-menu__filename">{option.displayName}</span>
               {option.enabled ? null : (
                 <span className="mention-menu__badge">
-                  {option.enabling ? "Enabling" : "Disabled"}
+                  {t(option.enabling ? "shell.enabling" : "mcp.status.disabled")}
                 </span>
               )}
             </span>
@@ -517,13 +646,13 @@ function MentionMenuItem({
         </button>
         {option.enabled ? null : (
           <button
-            aria-label={`Enable ${option.displayName}`}
+            aria-label={t("ui.enableValue4", { name: option.displayName })}
             className="mention-menu__enable"
             disabled={option.enabling}
             type="button"
             onClick={() => onEnableExtension(option)}
           >
-            {option.enabling ? "Enabling" : "Enable"}
+            {t(option.enabling ? "shell.enabling" : "shell.enable")}
           </button>
         )}
       </div>

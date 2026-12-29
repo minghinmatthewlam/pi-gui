@@ -137,14 +137,14 @@ test("children nest under their parent; the archive tool archives only finished 
     await window.getByRole("button", { name: "Expand children of 主任务 A", exact: true }).click();
     await expect(group).toBeVisible();
     const doneRow = window.locator(`.session-row[data-session-id="${done.sessionId}"]`);
-    await doneRow.hover();
-    await doneRow.getByRole("button", { name: new RegExp(`^Pin ${done.title}`) }).click();
+    await doneRow.locator(".session-row__select").focus();
+    await doneRow.getByRole("button", { name: new RegExp(`^Pin ${done.title}`) }).press("Enter");
     await expect(
       window.locator(`.session-list--pinned .session-row[data-session-id="${done.sessionId}"]`),
     ).toBeVisible();
     await expect(group.locator(".session-row")).toHaveCount(2);
-    await doneRow.hover();
-    await doneRow.getByRole("button", { name: new RegExp(`^Unpin ${done.title}`) }).click();
+    await doneRow.locator(".session-row__select").focus();
+    await doneRow.getByRole("button", { name: new RegExp(`^Unpin ${done.title}`) }).press("Enter");
     await expect(group.locator(`.session-row[data-session-id="${done.sessionId}"]`)).toBeVisible();
     await selectSession(window, done.title);
     const history = await getSelectedTranscript(window);

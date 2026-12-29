@@ -11,6 +11,8 @@ export interface DiffPanelSelection {
   readonly workspaceId: string;
   readonly selectedPath: string | null;
   readonly scope: ReviewScope;
+  /** Show every checkout of the task grouped per repository, for working scopes. */
+  readonly allCheckouts?: boolean;
 }
 
 export interface FileWorkbenchContext {

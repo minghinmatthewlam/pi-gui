@@ -116,6 +116,20 @@ export interface ChangeReviewFileStageInput extends ReviewFileInput {
   readonly action: "stage" | "unstage";
 }
 
+/** Index and working-tree moves a review may perform on a file, a hunk or the whole comparison. */
+export type ReviewChangeAction = "stage" | "unstage" | "revert";
+
+export interface ChangeReviewHunkInput extends ReviewFileInput {
+  /** Zero-based index of the hunk inside the comparison's displayed patch. */
+  readonly hunkIndex: number;
+  readonly action: ReviewChangeAction;
+}
+
+export interface ChangeReviewWholeInput {
+  readonly reviewId: string;
+  readonly action: ReviewChangeAction;
+}
+
 export type SetReviewFileReviewedResult =
   | {
       readonly state: "available";
@@ -127,6 +141,9 @@ export type SetReviewFileReviewedResult =
 
 export type ChangeReviewFileStageResult = { readonly state: "applied" } | ReviewIssue;
 
+/** Hunk and whole-comparison actions report the same applied-or-issue shape. */
+export type ChangeReviewActionResult = ChangeReviewFileStageResult;
+
 export function isWorkingReviewScope(scope: ReviewScope): scope is WorkingReviewScope {
   return scope.kind === "uncommitted" || scope.kind === "staged" || scope.kind === "unstaged";
 }
@@ -136,6 +153,18 @@ export function reviewStageActions(scope: ReviewScope): readonly ("stage" | "uns
   if (scope.kind === "uncommitted") return ["stage", "unstage"];
   if (scope.kind === "staged") return ["unstage"];
   if (scope.kind === "unstaged") return ["stage"];
+  return [];
+}
+
+/**
+ * Hunk-level moves for a working scope. Revert discards the hunk's changes:
+ * from the index in Staged, from the working tree in Unstaged, and from both
+ * sides in Uncommitted.
+ */
+export function reviewHunkActions(scope: ReviewScope): readonly ReviewChangeAction[] {
+  if (scope.kind === "uncommitted") return ["stage", "unstage", "revert"];
+  if (scope.kind === "staged") return ["unstage", "revert"];
+  if (scope.kind === "unstaged") return ["stage", "revert"];
   return [];
 }
 
@@ -187,6 +216,30 @@ export function decodeChangeReviewFileStageInput(value: unknown): ChangeReviewFi
   const input = record(value, ["reviewId", "fileId", "action"]);
   if (input.action !== "stage" && input.action !== "unstage") fail("stage action");
   return { ...fileInput(input), action: input.action };
+}
+
+const REVIEW_CHANGE_ACTIONS: readonly unknown[] = ["stage", "unstage", "revert"];
+
+export function decodeChangeReviewHunkInput(value: unknown): ChangeReviewHunkInput {
+  const input = record(value, ["reviewId", "fileId", "hunkIndex", "action"]);
+  if (
+    typeof input.hunkIndex !== "number" ||
+    !Number.isSafeInteger(input.hunkIndex) ||
+    input.hunkIndex < 0
+  )
+    fail("hunkIndex");
+  if (!REVIEW_CHANGE_ACTIONS.includes(input.action)) fail("change action");
+  return {
+    ...fileInput(input),
+    hunkIndex: input.hunkIndex,
+    action: input.action as ReviewChangeAction,
+  };
+}
+
+export function decodeChangeReviewWholeInput(value: unknown): ChangeReviewWholeInput {
+  const input = record(value, ["reviewId", "action"]);
+  if (!REVIEW_CHANGE_ACTIONS.includes(input.action)) fail("change action");
+  return { reviewId: text(input.reviewId, "reviewId"), action: input.action as ReviewChangeAction };
 }
 
 function fileInput(input: Record<string, unknown>): ReviewFileInput {

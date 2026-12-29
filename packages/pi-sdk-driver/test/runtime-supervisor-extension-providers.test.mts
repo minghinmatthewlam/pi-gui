@@ -57,6 +57,40 @@ function providerIds(snapshot: { providers: readonly { id: string }[] }, prefix:
   return snapshot.providers.map((provider) => provider.id).filter((id) => id.startsWith(prefix));
 }
 
+await test("local-only keeps configured offline loopback providers visible without exposing cloud routes", async () => {
+  const { root, agentDir } = await createSharedAgentDir();
+  const workspace = { workspaceId: "offline", path: join(root, "workspace") };
+  await mkdir(workspace.path, { recursive: true });
+  await writeFile(
+    join(agentDir, "models.json"),
+    JSON.stringify({
+      providers: {
+        "offline-local": {
+          baseUrl: "http://127.0.0.1:9/v1",
+          api: "openai-completions",
+          models: [],
+        },
+        "offline-cloud": {
+          baseUrl: "https://example.invalid/v1",
+          api: "openai-completions",
+          models: [],
+        },
+      },
+    }),
+  );
+  const previous = process.env.PI_GUI_LOCAL_ONLY;
+  process.env.PI_GUI_LOCAL_ONLY = "1";
+  try {
+    const supervisor = new RuntimeSupervisor({ agentDir });
+    const snapshot = await supervisor.getRuntimeSnapshot(workspace);
+    assert.ok(snapshot.providers.some((provider) => provider.id === "offline-local"));
+    assert.ok(!snapshot.providers.some((provider) => provider.id === "offline-cloud"));
+  } finally {
+    if (previous === undefined) delete process.env.PI_GUI_LOCAL_ONLY;
+    else process.env.PI_GUI_LOCAL_ONLY = previous;
+  }
+});
+
 function modelKeys(
   snapshot: { models: readonly { providerId: string; modelId: string }[] },
   prefix: string,

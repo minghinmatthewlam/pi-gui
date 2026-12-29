@@ -37,22 +37,25 @@ test("changing model or thinking from the composer footer keeps the typed prompt
     // Wait until the draft is saved, so the picker's state update is not masked by a pending edit.
     await expect.poll(async () => (await getDesktopState(window)).composerDraft).toBe(prompt);
 
-    await footer.getByRole("button", { name: "openai:gpt-5" }).click();
-    await footer.getByRole("button", { name: "GPT-4o" }).click();
-    await expect(footer.getByRole("button", { name: "openai:gpt-4o" })).toBeVisible();
-    await expect(window.getByTestId("transcript")).toContainText("Model set to openai:gpt-4o");
-    await expect(composer).toHaveValue(prompt);
-    await expect(attachment).toHaveCount(1);
-
-    const thinkingBadge = footer.locator(".model-selector__badge").nth(1);
-    const initialThinking = (await thinkingBadge.textContent())?.trim();
-    const nextThinking = initialThinking === "high" ? "Low" : "High";
-    await thinkingBadge.click();
-    await footer.getByRole("button", { name: new RegExp(`^${nextThinking}`) }).click();
-    await expect(thinkingBadge).toHaveText(nextThinking.toLowerCase());
+    // The effort control only exists for a model that can reason; gpt-5 is the selected one.
+    const thinkingBadge = footer.getByTestId("effort-badge");
+    const initialThinking = (await thinkingBadge.textContent())?.trim() ?? "High";
+    const nextThinking = initialThinking.toLowerCase() === "high" ? "Low" : "High";
+    await footer.getByTestId("model-effort-selector").click();
+    await footer.getByRole("button", { name: new RegExp(`^${nextThinking}\\b`) }).click();
+    await expect(thinkingBadge).toHaveText(nextThinking);
     await expect(composer).toHaveValue(prompt);
     await expect(attachment).toHaveCount(1);
     await expect.poll(async () => (await getDesktopState(window)).composerDraft).toBe(prompt);
+
+    await footer.getByTestId("effort-panel-model").click();
+    await footer.getByRole("button", { name: "GPT-4o" }).click();
+    await expect(footer.getByRole("button", { name: "gpt-4o" })).toBeVisible();
+    await expect(window.getByTestId("transcript")).toContainText("Model set to openai:gpt-4o");
+    // gpt-4o cannot reason, so it offers no effort control.
+    await expect(footer.getByTestId("effort-badge")).toHaveCount(0);
+    await expect(composer).toHaveValue(prompt);
+    await expect(attachment).toHaveCount(1);
 
     // Picking from the /model menu consumes only the command text; the saved "/model" must not
     // return, and the attachment stays.
@@ -63,7 +66,7 @@ test("changing model or thinking from the composer footer keeps the typed prompt
     await expect(window.getByTestId("transcript")).toContainText("Model set to openai:gpt-5");
     // The cleared draft is saved before the model changes, not after the typing debounce.
     expect((await getDesktopState(window)).composerDraft).toBe("");
-    await expect(footer.getByRole("button", { name: "openai:gpt-5" })).toBeVisible();
+    await expect(footer.getByRole("button", { name: "gpt-5" })).toBeVisible();
     await expect(composer).toHaveValue("");
     await expect.poll(async () => (await getDesktopState(window)).composerDraft).toBe("");
     await expect(composer).toHaveValue("");

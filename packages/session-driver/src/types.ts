@@ -2,6 +2,7 @@ import type { SessionUsageSnapshot } from "./usage.js";
 import type {
   SessionTranscriptCard,
   SessionTranscriptCustomMessage,
+  SessionTranscriptMessage,
   SessionTranscriptPin,
 } from "./transcript.js";
 
@@ -41,11 +42,36 @@ export interface SessionQueuedMessage {
  */
 export type SessionRunOutcome = "completed" | "stopped" | "failed" | "incomplete";
 
+/** Why the runtime is reconnecting to a model provider, for status wording. */
+export type SessionRetryReason =
+  | "network"
+  | "timeout"
+  | "rate_limit"
+  | "overloaded"
+  | "server"
+  | "stream"
+  | "provider"
+  | "unknown";
+
+/** One scheduled reconnect attempt from Pi's native auto-retry loop. */
+export interface SessionRetryStatus {
+  readonly attempt: number;
+  readonly maxAttempts: number;
+  readonly delayMs: number;
+  readonly reason: SessionRetryReason;
+  /** Epoch ISO timestamp when the attempt was scheduled, for the UI countdown. */
+  readonly scheduledAt: Timestamp;
+}
+
 export interface SessionSnapshot {
   readonly ref: SessionRef;
   readonly workspace: WorkspaceRef;
   readonly title: string;
   readonly status: SessionStatus;
+  readonly activityPhase?: "compacting" | "retrying";
+  readonly retry?: SessionRetryStatus;
+  /** Transient self-learning status shown above the composer; cleared by the driver. */
+  readonly microSkill?: MicroSkillStatus;
   readonly updatedAt: Timestamp;
   readonly archivedAt?: Timestamp;
   readonly preview?: string;
@@ -55,6 +81,16 @@ export interface SessionSnapshot {
   readonly usage?: SessionUsageSnapshot;
   /** Absent until the session has an assistant reply. */
   readonly lastRunOutcome?: SessionRunOutcome;
+}
+
+export type MicroSkillPhase = "applying" | "recording" | "helped";
+
+export interface MicroSkillStatus {
+  readonly phase: MicroSkillPhase;
+  /** Short human-readable label, already formatted for display. */
+  readonly note: string;
+  /** Epoch ms; a newer status replaces an older one. */
+  readonly at: number;
 }
 
 export interface SessionImageAttachment {
@@ -73,6 +109,39 @@ export interface SessionFileAttachment {
 }
 
 export type SessionAttachment = SessionImageAttachment | SessionFileAttachment;
+
+export type AgentPermissionMode = "ask" | "auto" | "full";
+
+export type SubagentModelMode = "inherit" | "default" | "model";
+export const SUBAGENT_EFFORT_VALUES = [
+  "inherit",
+  "default",
+  "off",
+  "minimal",
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+  "max",
+] as const;
+export type SubagentEffort = (typeof SUBAGENT_EFFORT_VALUES)[number];
+export const SUBAGENT_MAX_PARALLEL_MIN = 1;
+export const SUBAGENT_MAX_PARALLEL_MAX = 8;
+
+/** Settings for agent-spawned subagents: research delegate and child threads. */
+export interface SubagentSettings {
+  readonly modelMode: SubagentModelMode;
+  readonly provider?: string;
+  readonly modelId?: string;
+  readonly effort: SubagentEffort;
+  readonly maxParallel: number;
+}
+
+export const DEFAULT_SUBAGENT_SETTINGS: SubagentSettings = {
+  modelMode: "default",
+  effort: "default",
+  maxParallel: 1,
+};
 
 export interface SessionConfig {
   readonly provider?: string;
@@ -117,6 +186,8 @@ export interface SessionTreeSnapshot {
 }
 
 export interface NavigateSessionTreeOptions {
+  /** Resolve a visible user message when its persisted entry ID has not reached the renderer yet. */
+  readonly sourceMessageIndex?: number;
   readonly summarize?: boolean;
   readonly customInstructions?: string;
 }
@@ -137,6 +208,11 @@ export interface SessionMessageInput {
   readonly text: string;
   readonly attachments?: readonly SessionAttachment[];
   readonly deliverAs?: SessionMessageDeliveryMode;
+  /**
+   * Optional client-chosen id, reused for the queued entry so an optimistic transcript row can
+   * match the later `queuedMessageStarted` event. Ignored when the message starts a turn itself.
+   */
+  readonly messageId?: string;
   /**
    * Refuse the message unless it runs a command an extension registered. Set for commands
    * that come from an extension's button, so a button can never start a model turn.
@@ -200,6 +276,11 @@ export interface SessionUpdatedEvent extends SessionEventBase {
   readonly snapshot: SessionSnapshot;
 }
 
+export interface AssistantThinkingEvent extends SessionEventBase {
+  readonly type: "assistantThinking";
+  readonly active: boolean;
+}
+
 export interface AssistantDeltaEvent extends SessionEventBase {
   readonly type: "assistantDelta";
   readonly text: string;
@@ -208,6 +289,7 @@ export interface AssistantDeltaEvent extends SessionEventBase {
 /** Finalizes one assistant message while the containing run may continue. */
 export interface AssistantMessageEndedEvent extends SessionEventBase {
   readonly type: "assistantMessageEnded";
+  readonly response?: import("./transcript.js").AssistantResponseDetails;
 }
 
 /** Identifies the immediately preceding ended assistant message after Pi persists it. */
@@ -222,12 +304,22 @@ export interface AssistantMessagePersistedEvent extends SessionEventBase {
  */
 export interface TranscriptItemAppendedEvent extends SessionEventBase {
   readonly type: "transcriptItemAppended";
-  readonly item: SessionTranscriptCustomMessage | SessionTranscriptCard | SessionTranscriptPin;
+  readonly item:
+    | SessionTranscriptCustomMessage
+    | SessionTranscriptCard
+    | SessionTranscriptPin
+    | SessionTranscriptMessage;
 }
 
 export interface QueuedMessageStartedEvent extends SessionEventBase {
   readonly type: "queuedMessageStarted";
   readonly message: SessionQueuedMessage;
+}
+
+export interface QueuedMessageFailedEvent extends SessionEventBase {
+  readonly type: "queuedMessageFailed";
+  readonly message: SessionQueuedMessage;
+  readonly error: SessionErrorInfo;
 }
 
 export interface ToolStartedEvent extends SessionEventBase {
@@ -378,10 +470,12 @@ export type SessionDriverEvent =
   | SessionOpenedEvent
   | SessionUpdatedEvent
   | AssistantDeltaEvent
+  | AssistantThinkingEvent
   | AssistantMessageEndedEvent
   | AssistantMessagePersistedEvent
   | TranscriptItemAppendedEvent
   | QueuedMessageStartedEvent
+  | QueuedMessageFailedEvent
   | ToolStartedEvent
   | ToolUpdatedEvent
   | ToolFinishedEvent
@@ -401,7 +495,8 @@ export interface SessionDriver {
   openSession(sessionRef: SessionRef): Promise<SessionSnapshot>;
   archiveSession(sessionRef: SessionRef): Promise<void>;
   unarchiveSession(sessionRef: SessionRef): Promise<void>;
-  sendUserMessage(sessionRef: SessionRef, input: SessionMessageInput): Promise<void>;
+  /** Resolves true when the message was queued onto a running turn, false when it started one. */
+  sendUserMessage(sessionRef: SessionRef, input: SessionMessageInput): Promise<boolean>;
   replaceQueuedMessages(
     sessionRef: SessionRef,
     messages: readonly SessionQueuedMessage[],
@@ -413,6 +508,7 @@ export interface SessionDriver {
   compactSession(sessionRef: SessionRef, customInstructions?: string): Promise<void>;
   reloadSession(sessionRef: SessionRef): Promise<void>;
   getSessionTree(sessionRef: SessionRef): Promise<SessionTreeSnapshot>;
+  deleteMessage(sessionRef: SessionRef, messageId: string): Promise<void>;
   navigateSessionTree(
     sessionRef: SessionRef,
     targetId: string,

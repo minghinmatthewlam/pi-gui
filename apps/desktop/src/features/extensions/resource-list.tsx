@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { SettingsSwitch } from "../settings/settings-controls";
+import { SearchIcon } from "../../ui/icons";
 
 export interface ResourceListItem {
   readonly id: string;
@@ -111,6 +112,7 @@ export function ResourceEmptyState({
 }) {
   return (
     <div className="settings-group resource-empty">
+      <SearchIcon />
       <div className="resource-empty__title">{title}</div>
       <p className="resource-empty__body">{body}</p>
     </div>

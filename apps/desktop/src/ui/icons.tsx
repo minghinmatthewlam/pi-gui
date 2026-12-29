@@ -21,6 +21,125 @@ export function PlusIcon() {
   );
 }
 
+export function ScreenCaptureIcon() {
+  return (
+    <Icon>
+      <rect
+        x="3.6"
+        y="4.9"
+        width="12.8"
+        height="9.2"
+        rx="1.6"
+        stroke="currentColor"
+        strokeWidth="1.4"
+      />
+      <path
+        d="M3.8 13.1 7.4 9.7l2.5 2.3 2.2-1.9 4.1 3.7"
+        stroke="currentColor"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        strokeWidth="1.3"
+      />
+      <circle cx="12.7" cy="7.8" r="1" fill="currentColor" />
+    </Icon>
+  );
+}
+
+export function PullRequestIcon() {
+  return (
+    <Icon>
+      <circle cx="5.4" cy="4.9" r="1.7" stroke="currentColor" strokeWidth="1.35" />
+      <circle cx="5.4" cy="15.1" r="1.7" stroke="currentColor" strokeWidth="1.35" />
+      <circle cx="14.6" cy="15.1" r="1.7" stroke="currentColor" strokeWidth="1.35" />
+      <path d="M5.4 6.6v6.8" stroke="currentColor" strokeLinecap="round" strokeWidth="1.35" />
+      <path
+        d="M14.6 13.4V8.2a3 3 0 0 0-3-3H9.4"
+        stroke="currentColor"
+        strokeLinecap="round"
+        strokeWidth="1.35"
+      />
+      <path
+        d="m10.9 3.6-1.7 1.6 1.7 1.6"
+        stroke="currentColor"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        strokeWidth="1.35"
+      />
+    </Icon>
+  );
+}
+
+export function CropIcon() {
+  return (
+    <Icon>
+      <path
+        d="M6.4 2.9v10.7h10.7M2.9 6.4h10.7v10.7"
+        stroke="currentColor"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        strokeWidth="1.35"
+      />
+    </Icon>
+  );
+}
+
+export function UndoIcon() {
+  return (
+    <Icon>
+      <path
+        d="m7.1 5.1-2.9 2.9 2.9 2.9"
+        stroke="currentColor"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        strokeWidth="1.35"
+      />
+      <path
+        d="M4.5 8h6.1a4.1 4.1 0 0 1 0 8.2H8.2"
+        stroke="currentColor"
+        strokeLinecap="round"
+        strokeWidth="1.35"
+      />
+    </Icon>
+  );
+}
+
+export function CommentIcon() {
+  return (
+    <Icon>
+      <path
+        d="M4.2 4.6h11.6v7.9H9.6L6.4 15v-2.5H4.2z"
+        stroke="currentColor"
+        strokeLinejoin="round"
+        strokeWidth="1.35"
+      />
+      <path d="M7 7.4h6M7 9.8h4" stroke="currentColor" strokeLinecap="round" strokeWidth="1.35" />
+    </Icon>
+  );
+}
+
+export function PauseIcon() {
+  return (
+    <Icon>
+      <rect x="6" y="5" width="2.7" height="10" rx="1" fill="currentColor" />
+      <rect x="11.3" y="5" width="2.7" height="10" rx="1" fill="currentColor" />
+    </Icon>
+  );
+}
+
+export function TargetIcon() {
+  return (
+    <Icon>
+      <circle cx="10" cy="10" r="4.9" stroke="currentColor" strokeWidth="1.35" />
+      <path
+        d="M10 2.6v3.1M10 14.3v3.1M2.6 10h3.1M14.3 10h3.1"
+        stroke="currentColor"
+        strokeLinecap="round"
+        strokeWidth="1.35"
+      />
+    </Icon>
+  );
+}
+
 export function TerminalIcon() {
   return (
     <Icon>
@@ -158,6 +277,20 @@ export function CloseIcon() {
   );
 }
 
+export function TrashIcon() {
+  return (
+    <Icon>
+      <path
+        d="M3.5 5.5h13M7.5 5.5v-2h5v2M5 5.5l.7 10a1 1 0 0 0 1 1h6.6a1 1 0 0 0 1-1l.7-10M8 8.5v5M12 8.5v5"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </Icon>
+  );
+}
+
 export function ArrowUpIcon() {
   return (
     <Icon>
@@ -176,17 +309,16 @@ export function ArrowUpIcon() {
 export function PiLogoMark() {
   return (
     <svg aria-hidden="true" viewBox="0 0 64 64" fill="none">
-      <rect width="64" height="64" rx="18" fill="#1f2638" />
       <text
         x="50%"
         y="54%"
         textAnchor="middle"
         dominantBaseline="middle"
         fontFamily="SF Pro Display, SF Pro Text, ui-sans-serif, system-ui, sans-serif"
-        fontSize="34"
+        fontSize="46"
         fontStyle="italic"
         fontWeight="700"
-        fill="#ffffff"
+        fill="currentColor"
       >
         π
       </text>
@@ -729,6 +861,36 @@ export function MinusIcon() {
   return (
     <Icon>
       <path d="M4.25 10h11.5" stroke="currentColor" strokeLinecap="round" strokeWidth="1.7" />
+    </Icon>
+  );
+}
+
+export function ChartIcon() {
+  return (
+    <Icon>
+      <path
+        d="M4 13.5V9.2M8 13.5V6.4M12 13.5V4.6M16 13.5V8.4"
+        stroke="currentColor"
+        strokeLinecap="round"
+        strokeWidth="1.6"
+      />
+      <path
+        d="M3.5 16h13"
+        stroke="currentColor"
+        strokeLinecap="round"
+        strokeWidth="1.2"
+        opacity="0.45"
+      />
+    </Icon>
+  );
+}
+
+export function InfoIcon() {
+  return (
+    <Icon>
+      <circle cx="10" cy="10" r="6.4" stroke="currentColor" strokeWidth="1.5" />
+      <path d="M10 9v4.2" stroke="currentColor" strokeLinecap="round" strokeWidth="1.6" />
+      <circle cx="10" cy="6.7" r="0.9" fill="currentColor" />
     </Icon>
   );
 }

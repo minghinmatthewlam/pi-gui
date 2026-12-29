@@ -5,6 +5,7 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { Type } from "@earendil-works/pi-ai";
 import {
   createLocalBashOperations,
+  createLocalPowerShellOperations,
   type ExtensionAPI,
   type ExtensionContext,
 } from "@earendil-works/pi-coding-agent";
@@ -14,7 +15,9 @@ import { TestRunOwner } from "./run-owner.ts";
 
 // The browser can select only these suites. It never supplies shell text or paths.
 function shellQuote(value: string): string {
-  return `'${value.replaceAll("'", "'\\''")}'`;
+  return process.platform === "win32"
+    ? `'${value.replaceAll("'", "''")}'`
+    : `'${value.replaceAll("'", "'\\''")}'`;
 }
 
 const fixtureCommand = (name: string) =>
@@ -44,9 +47,13 @@ export const suites: Suite[] = [
 
 export default function testRunsExtension(pi: ExtensionAPI): void {
   let context: ExtensionContext | null = null;
-  const owner = new TestRunOwner(suites, createLocalBashOperations(), (type, data) => {
-    pi.appendEntry(type, data);
-  });
+  const owner = new TestRunOwner(
+    suites,
+    process.platform === "win32" ? createLocalPowerShellOperations() : createLocalBashOperations(),
+    (type, data) => {
+      pi.appendEntry(type, data);
+    },
+  );
   const restore = (_event: unknown, ctx: ExtensionContext) => {
     context = ctx;
     owner.restore(ctx.cwd, ctx.sessionManager.getBranch());

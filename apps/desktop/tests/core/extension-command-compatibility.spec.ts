@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import {
+  openSecondarySurface,
   createSessionViaIpc,
   getDesktopState,
   getSelectedTranscript,
@@ -126,7 +127,7 @@ test("fails fast for unsupported handoff-like commands and learns terminal-only 
     await expect.poll(async () => composer.inputValue()).toBe("Safe draft");
     await expect(window.getByTestId("extension-notices")).toContainText("Safe command ran");
 
-    await window.getByRole("button", { name: "Extensions", exact: true }).click();
+    await openSecondarySurface(window, "Extensions");
     await expect(window.getByTestId("extensions-surface")).toBeVisible();
     await window
       .getByTestId("extensions-list")

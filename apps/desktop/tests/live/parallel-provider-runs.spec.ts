@@ -8,6 +8,7 @@ import {
   makeUserDataDir,
   makeWorkspace,
 } from "../helpers/electron-app";
+import { chooseAgentPermissionMode } from "../helpers/host-command-approval";
 import { selectSessionByTitle } from "../helpers/session-event-test-helpers";
 
 test("switches threads promptly while sessions are already running", async () => {
@@ -26,11 +27,12 @@ test("switches threads promptly while sessions are already running", async () =>
     const window = await harness.firstWindow();
     await createNamedThread(window, "Session A");
     await createNamedThread(window, "Session B");
+    await chooseAgentPermissionMode(window, "Full access");
 
     const promptA =
-      'Use your bash tool and run `python - <<\'PY\'\nimport time\nprint("A start")\ntime.sleep(12)\nprint("A done")\nPY` then reply with exactly `A complete`.';
+      "Use your bash or shell tool to run `python -c \"import time; print('A start'); time.sleep(12); print('A done')\"` then reply with exactly `A complete`.";
     const promptB =
-      'Use your bash tool and run `python - <<\'PY\'\nimport time\nprint("B start")\ntime.sleep(12)\nprint("B done")\nPY` then reply with exactly `B complete`.';
+      "Use your bash or shell tool to run `python -c \"import time; print('B start'); time.sleep(12); print('B done')\"` then reply with exactly `B complete`.";
 
     await selectSessionByTitle(window, "Session A");
     await window.getByTestId("composer").fill(promptA);

@@ -6,6 +6,7 @@ import { RendererErrorBoundary } from "./app/desktop-recovery";
 import { WindowFrame } from "./app/window-titlebar";
 import { I18nProvider } from "./i18n";
 import { applyLastTheme } from "./ui/active-theme";
+import { ActionFeedback } from "./ui/action-feedback";
 import "./dev-reload-hook";
 import "./styles.css";
 
@@ -47,6 +48,7 @@ ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
           }}
         >
           <App />
+          <ActionFeedback />
         </RendererErrorBoundary>
       </WindowFrame>
     </I18nProvider>

@@ -2,6 +2,7 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, test, type FrameLocator, type Page } from "@playwright/test";
 import {
+  openSecondarySurface,
   createNamedThread,
   launchDesktop,
   makeUserDataDir,
@@ -114,7 +115,7 @@ test("the actual Test Runs example streams real processes, retains closed-tab wo
     ).toHaveCount(4);
     const oldFrameUrl = await window.getByTestId("extension-view-frame").getAttribute("src");
     // Runtime refresh also works before a model has been configured.
-    await window.getByRole("button", { name: "Extensions", exact: true }).click();
+    await openSecondarySurface(window, "Extensions");
     await window.getByRole("button", { name: "Refresh", exact: true }).click();
     await window.getByRole("button", { name: "Back to app", exact: true }).click();
     await expect(window.getByTestId("extension-view-frame")).not.toHaveAttribute(

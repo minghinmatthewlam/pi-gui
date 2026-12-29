@@ -79,6 +79,7 @@ interface UseSlashMenuParams {
   readonly allowTreeCommand?: boolean;
   readonly immediateCommandMode?: "submit" | "prefill";
   readonly onRunTreeCommand?: () => void;
+  readonly onOpenReview?: () => void;
   readonly onSelectModelOption?: (provider: string, modelId: string) => void;
   readonly onSelectThinkingOption?: (level: string) => void;
   readonly onSelectLoginProvider?: (providerId: string) => void;
@@ -96,6 +97,8 @@ export interface SlashMenuState {
   readonly slashOptionEmptyState: ComposerSlashOptionEmptyState | undefined;
   readonly activeSlashFlow: ActiveSlashFlow | undefined;
   readonly activeSlashOptionCommand: ComposerSlashCommand | undefined;
+  /** The runtime command already applied in the composer draft, shown as a pill. */
+  readonly appliedSlashCommand: ComposerSlashCommand | undefined;
   readonly resetSlashUi: () => void;
   readonly applySlashCommandSelection: (
     command: ComposerSlashCommand,
@@ -126,6 +129,7 @@ export function useSlashMenu(params: UseSlashMenuParams): SlashMenuState {
     allowTreeCommand = true,
     immediateCommandMode = "submit",
     onRunTreeCommand,
+    onOpenReview,
     onSelectModelOption,
     onSelectThinkingOption,
     onSelectLoginProvider,
@@ -189,6 +193,21 @@ export function useSlashMenu(params: UseSlashMenuParams): SlashMenuState {
     !isRunning &&
     Boolean(activeSlashOptionCommand) &&
     (slashOptions.length > 0 || Boolean(modelSlashEmptyState ?? activeSlashOptionEmptyState));
+  const appliedSlashMatch = /^\s*(\/[^\s]+)(?:\s|$)/.exec(composerDraft);
+  const appliedSlashCommand = appliedSlashMatch?.[1]
+    ? flattenSlashSections(
+        buildSlashCommandSections(
+          appliedSlashMatch[1],
+          selectedRuntime,
+          sessionCommands,
+          commandCompatibility,
+          { allowTreeCommand },
+        ),
+      ).find(
+        (command) =>
+          command.section === "runtime" && isExactSlashCommand(appliedSlashMatch[1]!, command),
+      )
+    : undefined;
   const selectedSlashOption = showSlashOptionMenu
     ? slashOptions[slashOptionIndex % slashOptions.length]
     : undefined;
@@ -236,6 +255,19 @@ export function useSlashMenu(params: UseSlashMenuParams): SlashMenuState {
   const resetSlashUi = () => {
     closeSlashOptionMenu();
     setSlashMenuSuppressedDraft("");
+  };
+
+  const submitSlashCommand = (commandText: string) => {
+    if (!api) return;
+    resetSlashUi();
+    setComposerDraft(commandText);
+    void updateSnapshot(setSnapshot, () => api.submitComposer(commandText))
+      .then((state) => {
+        setComposerDraft(state.composerDraft);
+      })
+      .catch((error: unknown) => {
+        console.error("[renderer] submitComposer failed", error);
+      });
   };
 
   const fillComposerFromSlash = (draft: string, options?: { suppressMenu?: boolean }) => {
@@ -295,20 +327,16 @@ export function useSlashMenu(params: UseSlashMenuParams): SlashMenuState {
       return;
     }
 
+    if (command.kind === "review") {
+      resetSlashUi();
+      setComposerDraft("");
+      onOpenReview?.();
+      return;
+    }
+
     if (submitMode === "immediate") {
       if (mode === "enter" && immediateCommandMode === "submit") {
-        if (!api) {
-          return;
-        }
-        resetSlashUi();
-        setComposerDraft(command.command);
-        void updateSnapshot(setSnapshot, () => api.submitComposer(command.command))
-          .then((state) => {
-            setComposerDraft(state.composerDraft);
-          })
-          .catch((error: unknown) => {
-            console.error("[renderer] submitComposer failed", error);
-          });
+        submitSlashCommand(command.command);
         return;
       }
 
@@ -474,9 +502,17 @@ export function useSlashMenu(params: UseSlashMenuParams): SlashMenuState {
       showSlashMenu &&
       event.key === "Enter" &&
       selectedSlashCommand &&
+      activeSlashQuery?.isPrimary &&
       !slashQuery.includes(" ")
     ) {
       event.preventDefault();
+      if (
+        selectedSlashCommand.kind === "runtime" &&
+        selectedSlashCommand.runtimeCommand?.source === "extension"
+      ) {
+        submitSlashCommand(selectedSlashCommand.command);
+        return true;
+      }
       applySlashCommandSelection(selectedSlashCommand, "enter");
       return true;
     }
@@ -495,6 +531,7 @@ export function useSlashMenu(params: UseSlashMenuParams): SlashMenuState {
     slashOptionEmptyState: modelSlashEmptyState ?? activeSlashOptionEmptyState,
     activeSlashFlow,
     activeSlashOptionCommand,
+    appliedSlashCommand,
     resetSlashUi,
     applySlashCommandSelection,
     applySlashOptionSelection,

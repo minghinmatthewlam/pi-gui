@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   buildSnapshot,
   determineRunOutcome,
+  extractPreview,
   lastRunOutcome,
   sessionRunOutcome,
   messageText,
@@ -147,13 +148,13 @@ await test("transcriptFromMessages shows displayed custom messages the way termi
   ]);
 });
 
-await test("lastRunOutcome reports how the newest assistant reply ended", () => {
+await test("lastRunOutcome reports how the newest assistant reply ended, or an unanswered input", () => {
   const reply = (stopReason: string) => [
     { role: "user", content: "go" },
     { role: "assistant", stopReason, content: "partial" },
   ];
   assert.equal(lastRunOutcome([]), undefined);
-  assert.equal(lastRunOutcome([{ role: "user", content: "go" }]), undefined);
+  assert.equal(lastRunOutcome([{ role: "user", content: "go" }]), "incomplete");
   assert.equal(lastRunOutcome(reply("stop")), "completed");
   assert.equal(lastRunOutcome(reply("aborted")), "stopped");
   assert.equal(lastRunOutcome(reply("error")), "failed");
@@ -187,6 +188,35 @@ await test("a session stopped after partial text snapshots as stopped, not compl
   assert.equal(buildSnapshot(source).lastRunOutcome, undefined);
 });
 
+await test("a freshly opened session reads the outcome from its persisted context", () => {
+  const source = {
+    ref: { workspaceId: "workspace", sessionId: "session" },
+    workspace: { workspaceId: "workspace", path: "/synthetic/workspace" },
+    title: "Crash before reply",
+    status: "idle" as const,
+    updatedAt: new Date().toISOString(),
+    archivedAt: undefined,
+    preview: undefined,
+    config: undefined,
+    runningRunId: undefined,
+    queuedMessages: [],
+  };
+  const persisted = [{ role: "user", content: "prompt before the crash" }];
+  assert.equal(
+    buildSnapshot({
+      ...source,
+      session: {
+        messages: [],
+        sessionManager: {
+          getBranch: () => [],
+          buildSessionContext: () => ({ messages: persisted }),
+        },
+      },
+    }).lastRunOutcome,
+    "incomplete",
+  );
+});
+
 await test("a stopped reply reads as stopped only while it is still the newest reply", () => {
   const reply = { role: "assistant", stopReason: "stop", content: "Review in progress" };
   const branch: unknown[] = [
@@ -203,4 +233,39 @@ await test("a stopped reply reads as stopped only while it is still the newest r
   // A newer reply, from this app or pi run elsewhere, or another branch, decides on its own.
   branch.push({ type: "message", id: "a2", message: reply });
   assert.equal(sessionRunOutcome({ session, stoppedReplyId: "a1" }), "completed");
+});
+
+await test("a response truncated by the token budget is reported as a failed run", () => {
+  assert.deepEqual(determineRunOutcome([{ role: "assistant", stopReason: "length" }]), {
+    status: "failed",
+    error: {
+      message:
+        "The model reached its response token limit. Increase the output token budget or ask it to continue with a shorter response.",
+      code: "LENGTH",
+    },
+  });
+});
+
+await test("an aborted reply without text does not become the thread preview", () => {
+  // Session 01a245df ended in an empty aborted reply and the list showed "Request was aborted".
+  const aborted = {
+    role: "assistant",
+    content: [],
+    stopReason: "aborted",
+    errorMessage: "Request was aborted",
+  };
+  assert.equal(extractPreview(aborted), undefined);
+  assert.match(
+    extractPreview({ ...aborted, content: [{ type: "text", text: "Partial answer" }] })!,
+    /Partial answer/,
+  );
+  assert.match(
+    extractPreview({
+      role: "assistant",
+      content: [],
+      stopReason: "error",
+      errorMessage: "No route",
+    })!,
+    /No route/,
+  );
 });

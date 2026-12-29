@@ -1,0 +1,14 @@
+node_modules/
+dist/
+.vite/
+coverage/
+playwright-report/
+test-results/
+Library/
+__pycache__/
+*.pyc
+*.log
+debug-*.json
+GameDesign/**/*.mp4
+.DS_Store
+.pi/

@@ -5,7 +5,7 @@
       "producer": "marketing:media",
       "consumers": [
         {
-          "path": "apps/website/app/page.tsx",
+          "path": "apps/website/app/hero-video.tsx",
           "reference": "/media/hero.mp4"
         },
         {
@@ -19,7 +19,7 @@
       "producer": "marketing:media",
       "consumers": [
         {
-          "path": "apps/website/app/page.tsx",
+          "path": "apps/website/app/hero-video.tsx",
           "reference": "/media/hero.webm"
         }
       ]
@@ -39,7 +39,7 @@
       "producer": "marketing:media",
       "consumers": [
         {
-          "path": "apps/website/app/page.tsx",
+          "path": "apps/website/app/hero-video.tsx",
           "reference": "/media/hero-poster.webp"
         }
       ]

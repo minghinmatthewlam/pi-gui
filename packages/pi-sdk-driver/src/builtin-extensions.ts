@@ -6,6 +6,10 @@ export interface BuiltinExtension {
   readonly name: string;
   readonly displayName: string;
   readonly description?: string;
+  /** Explicit host capability allowed in local-only mode; off by default. */
+  readonly allowLocalOnly?: boolean;
+  /** Host-owned tools with a narrower authorization gate than generic external-tool approval. */
+  readonly permissionOwnedTools?: readonly string[];
   readonly factory: ExtensionFactory;
 }
 

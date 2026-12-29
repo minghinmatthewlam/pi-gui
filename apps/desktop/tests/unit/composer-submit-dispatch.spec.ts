@@ -1,6 +1,9 @@
 import { expect, test } from "@playwright/test";
 import type { RuntimeCommandRecord } from "@pi-gui/session-driver/runtime-types";
-import { composerSubmitNeedsSenderView } from "../../contracts/composer-commands";
+import {
+  composerSubmitNeedsSenderView,
+  resolveRuntimeSlashCommand,
+} from "../../contracts/composer-commands";
 
 function command(name: string, source: RuntimeCommandRecord["source"]): RuntimeCommandRecord {
   return {
@@ -35,4 +38,17 @@ test("extension and local commands keep the serialized sender view", () => {
 test("slash text stays serialized until the session's commands are known", () => {
   expect(composerSubmitNeedsSenderView("/skill:review", undefined, undefined)).toBe(true);
   expect(composerSubmitNeedsSenderView("plain text", undefined, undefined)).toBe(false);
+});
+
+test("runtime slash command resolution accepts tabs and newlines after the command", () => {
+  expect(resolveRuntimeSlashCommand("/spawn-child now", undefined, commands)?.name).toBe(
+    "spawn-child",
+  );
+  expect(resolveRuntimeSlashCommand("/spawn-child\nnow", undefined, commands)?.name).toBe(
+    "spawn-child",
+  );
+  expect(resolveRuntimeSlashCommand("/spawn-child\tnow", undefined, commands)?.name).toBe(
+    "spawn-child",
+  );
+  expect(resolveRuntimeSlashCommand("/spawn-childish", undefined, commands)).toBeUndefined();
 });

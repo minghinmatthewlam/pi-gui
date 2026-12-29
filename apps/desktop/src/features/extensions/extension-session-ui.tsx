@@ -163,17 +163,11 @@ export function ExtensionDialog({
   const cancelButtonRef = useRef<HTMLButtonElement | null>(null);
   const firstOptionButtonRef = useRef<HTMLButtonElement | null>(null);
 
+  const initialDraft =
+    dialog.kind === "input" || dialog.kind === "editor" ? (dialog.initialValue ?? "") : "";
   useEffect(() => {
-    if (dialog.kind === "input") {
-      setDraft(dialog.initialValue ?? "");
-      return;
-    }
-    if (dialog.kind === "editor") {
-      setDraft(dialog.initialValue ?? "");
-      return;
-    }
-    setDraft("");
-  }, [dialog]);
+    setDraft(initialDraft);
+  }, [dialog.kind, dialog.requestId, initialDraft]);
 
   useEffect(() => {
     if (dialog.kind === "confirm") {

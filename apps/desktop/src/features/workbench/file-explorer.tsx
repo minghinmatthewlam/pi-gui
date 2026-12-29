@@ -8,8 +8,12 @@ import {
 } from "../../ui/icons";
 import { ancestorDirectoryPaths } from "./file-workbench-state";
 import { buildFileTree, filterWorkspaceFiles, type FileTreeNode } from "./file-tree";
+import { WorkspaceFileIcon } from "./workspace-file-icon";
+import { AnimatedDisclosure } from "../../ui/animated-disclosure";
 
 interface FileExplorerProps {
+  readonly directoryPath?: string;
+  readonly navigationNonce?: number;
   readonly files: readonly string[] | null;
   readonly loading: boolean;
   readonly error: string | null;
@@ -19,6 +23,8 @@ interface FileExplorerProps {
 }
 
 export function FileExplorer({
+  directoryPath,
+  navigationNonce,
   files,
   loading,
   error,
@@ -28,12 +34,25 @@ export function FileExplorer({
 }: FileExplorerProps) {
   const [filter, setFilter] = useState("");
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
+  const [selectedDirectory, setSelectedDirectory] = useState<string | null>(null);
   const filterActive = filter.trim().length > 0;
   const visibleFiles = useMemo(
     () => (files ? filterWorkspaceFiles(files, filter) : []),
     [files, filter],
   );
-  const tree = useMemo(() => buildFileTree(visibleFiles), [visibleFiles]);
+  const tree = useMemo(
+    () => buildFileTree(visibleFiles, directoryPath ? [directoryPath] : []),
+    [visibleFiles, directoryPath],
+  );
+
+  useEffect(() => {
+    setSelectedDirectory(directoryPath ?? null);
+    if (!directoryPath) return;
+    setFilter("");
+    setExpanded(
+      (current) => new Set([...current, ...ancestorDirectoryPaths(directoryPath), directoryPath]),
+    );
+  }, [directoryPath, navigationNonce]);
 
   useEffect(() => {
     if (!selectedPath) {
@@ -56,14 +75,19 @@ export function FileExplorer({
     ? error
     : files === null
       ? "Loading files..."
-      : files.length === 0
+      : files.length === 0 && !directoryPath
         ? "No indexed files"
-        : visibleFiles.length === 0
+        : visibleFiles.length === 0 && !directoryPath
           ? "No matching files"
           : null;
 
   return (
-    <section className="file-explorer" data-testid="file-explorer" aria-label="File explorer">
+    <section
+      className="file-explorer"
+      data-testid="file-explorer"
+      aria-label="File explorer"
+      aria-busy={loading}
+    >
       <div className="file-explorer__toolbar">
         <input
           aria-label="Filter files"
@@ -85,7 +109,23 @@ export function FileExplorer({
         </button>
       </div>
       {emptyCopy ? (
-        <div className="diff-panel__empty">{emptyCopy}</div>
+        <div className="diff-panel__empty" role={error ? "alert" : "status"}>
+          {error ? (
+            <FileIcon />
+          ) : loading || files === null ? (
+            <RefreshIcon />
+          ) : filterActive ? (
+            <FileIcon />
+          ) : (
+            <FolderIcon />
+          )}
+          <span>{emptyCopy}</span>
+          {!loading && !error && filterActive && (
+            <button type="button" className="button" onClick={() => setFilter("")}>
+              Clear filter
+            </button>
+          )}
+        </div>
       ) : (
         <div className="file-workbench__tree" data-testid="file-workbench-tree">
           {tree.map((node) => (
@@ -94,8 +134,13 @@ export function FileExplorer({
               expandAll={filterActive}
               expanded={expanded}
               node={node}
-              selectedPath={selectedPath}
-              onSelect={onSelect}
+              selectedPath={selectedDirectory ? null : selectedPath}
+              selectedDirectory={selectedDirectory}
+              navigationNonce={navigationNonce}
+              onSelect={(path) => {
+                setSelectedDirectory(null);
+                onSelect(path);
+              }}
               onToggleDirectory={(path) => {
                 setExpanded((current) => {
                   const next = new Set(current);
@@ -120,6 +165,8 @@ function FileTreeRow({
   expandAll,
   expanded,
   selectedPath,
+  selectedDirectory,
+  navigationNonce,
   onSelect,
   onToggleDirectory,
 }: {
@@ -127,16 +174,22 @@ function FileTreeRow({
   readonly expandAll: boolean;
   readonly expanded: ReadonlySet<string>;
   readonly selectedPath: string | null;
+  readonly selectedDirectory: string | null;
+  readonly navigationNonce?: number;
   readonly onSelect: (path: string) => void;
   readonly onToggleDirectory: (path: string) => void;
 }) {
+  const selected = node.kind === "directory" && selectedDirectory === node.path;
+  const directoryRef = useSelectedTreeRow(selected, navigationNonce);
   if (node.kind === "directory") {
     const isExpanded = expandAll || expanded.has(node.path);
     return (
       <div>
         <button
           aria-expanded={isExpanded}
-          className="file-workbench__tree-row file-workbench__tree-row--dir"
+          ref={directoryRef}
+          data-directory-path={node.path}
+          className={`file-workbench__tree-row file-workbench__tree-row--dir${selected ? " file-workbench__tree-row--selected" : ""}`}
           style={{ "--depth": depthFromPath(node.path) } as CSSProperties}
           type="button"
           onClick={() => onToggleDirectory(node.path)}
@@ -149,19 +202,23 @@ function FileTreeRow({
           </span>
           <span>{node.name}</span>
         </button>
-        {isExpanded
-          ? node.children.map((child) => (
+        <AnimatedDisclosure open={isExpanded}>
+          {() =>
+            node.children.map((child) => (
               <FileTreeRow
                 key={child.path || child.name}
                 expandAll={expandAll}
                 expanded={expanded}
                 node={child}
                 selectedPath={selectedPath}
+                selectedDirectory={selectedDirectory}
+                navigationNonce={navigationNonce}
                 onSelect={onSelect}
                 onToggleDirectory={onToggleDirectory}
               />
             ))
-          : null}
+          }
+        </AnimatedDisclosure>
       </div>
     );
   }
@@ -187,12 +244,7 @@ function FileTreeFileRow({
   readonly selected: boolean;
   readonly onSelect: (path: string) => void;
 }) {
-  const rowRef = useRef<HTMLButtonElement | null>(null);
-  useEffect(() => {
-    if (selected && rowRef.current) {
-      scrollIntoContainer(rowRef.current, ".file-workbench__tree");
-    }
-  }, [selected]);
+  const rowRef = useSelectedTreeRow(selected);
   return (
     <button
       className={`file-workbench__tree-row file-workbench__tree-row--file ${selected ? "file-workbench__tree-row--selected" : ""}`}
@@ -203,11 +255,32 @@ function FileTreeFileRow({
       onClick={() => onSelect(path)}
     >
       <span className="file-workbench__tree-icon">
-        <FileIcon />
+        <WorkspaceFileIcon path={path} />
       </span>
       <span>{name}</span>
     </button>
   );
+}
+
+function useSelectedTreeRow(selected: boolean, nonce?: number) {
+  const rowRef = useRef<HTMLButtonElement | null>(null);
+  useEffect(() => {
+    const row = rowRef.current;
+    if (!selected || !row) return;
+    const reveal = () => scrollIntoContainer(row, ".file-workbench__tree");
+    reveal();
+    // Expanded folders grow after the row mounts. Keep the selection in view
+    // as their height settles, and when its pane is restored or resized.
+    const observer = new ResizeObserver(reveal);
+    let parent = row.parentElement;
+    while (parent) {
+      if (parent.matches(".motion-disclosure, .file-workbench__tree")) observer.observe(parent);
+      if (parent.matches(".file-workbench__tree")) break;
+      parent = parent.parentElement;
+    }
+    return () => observer.disconnect();
+  }, [selected, nonce]);
+  return rowRef;
 }
 
 function depthFromPath(path: string): number {

@@ -37,6 +37,7 @@ export interface WorkspaceStateView {
 
 type WorkspaceDriver = Pick<
   PiSdkDriver,
+  | "trashSession"
   | "archiveSession"
   | "archiveSessionIfIdle"
   | "createSession"
@@ -111,6 +112,10 @@ export interface WorkspaceOwner {
   selectSession(target: WorkspaceSessionTarget): Promise<DesktopAppState>;
   renameSession(target: WorkspaceSessionTarget, title: string): Promise<DesktopAppState>;
   archiveSession(target: WorkspaceSessionTarget): Promise<DesktopAppState>;
+  trashSession(
+    target: WorkspaceSessionTarget,
+    trash: (path: string) => Promise<void>,
+  ): Promise<DesktopAppState>;
   /**
    * Archives only if the driver confirms nothing is in flight and the last run outcome
    * is still the one the caller saw; throws instead of reporting.
@@ -125,6 +130,7 @@ export interface WorkspaceOwner {
   createWorktree(input: CreateWorktreeInput): Promise<DesktopAppState>;
   removeWorktree(input: RemoveWorktreeInput): Promise<DesktopAppState>;
   startThread(input: StartThreadInput): Promise<DesktopAppState>;
+  scheduleFirstMessageTitle(sessionRef: SessionRef, prompt: string): void;
   forkThread(input: ForkThreadInput): Promise<DesktopAppState>;
   reconcileWorktrees(): Promise<void>;
   syncAndListWorktrees(
@@ -141,6 +147,16 @@ export function createWorkspaceOwner(store: WorkspaceOwnerHost): WorkspaceOwner 
     selectSession: (target) => selectSession(store, target),
     renameSession: (target, title) => renameSession(store, target, title),
     archiveSession: (target) => archiveSession(store, target),
+    trashSession: async (target, trash) => {
+      await store.initialize();
+      return store.withErrorHandling(async () => {
+        const ref = toSessionRef(target);
+        await store.driver.trashSession(ref, trash);
+        store.clearPendingAutoTitle(ref);
+        store.unpinSession(ref);
+        return store.refreshState(selectionAfterArchiving(store.workspaceState(), target));
+      });
+    },
     archiveIdleSession: (sessionRef, expect) => archiveIdleSession(store, sessionRef, expect),
     unarchiveSession: (target) => unarchiveSession(store, target),
     createSession: (input) => createSession(store, input),
@@ -148,6 +164,8 @@ export function createWorkspaceOwner(store: WorkspaceOwnerHost): WorkspaceOwner 
     createWorktree: (input) => worktree.createWorktree(store, input),
     removeWorktree: (input) => worktree.removeWorktree(store, input),
     startThread: (input) => worktree.startThread(store, input),
+    scheduleFirstMessageTitle: (sessionRef, prompt) =>
+      worktree.scheduleFirstMessageTitle(store, sessionRef, prompt),
     forkThread: (input) => worktree.forkThread(store, input),
     reconcileWorktrees: () => worktree.reconcileWorktrees(store),
     syncAndListWorktrees: (workspaces) => worktree.syncAndListWorktrees(store, workspaces),

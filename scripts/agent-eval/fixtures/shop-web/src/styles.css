@@ -1,0 +1,42 @@
+body {
+  margin: 0;
+  font: 16px/1.4 system-ui, sans-serif;
+  background: #f6f7f9;
+}
+
+.shop {
+  max-width: 32rem;
+  margin: 2rem auto;
+  padding: 1rem 1.25rem;
+  background: #fff;
+  border-radius: 0.75rem;
+  box-shadow: 0 1px 3px rgb(0 0 0 / 12%);
+}
+
+.shop__title {
+  margin: 0 0 1rem;
+  font-size: 1.25rem;
+}
+
+.shop__lines {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.shop__lines li {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+  padding: 0.35rem 0;
+  border-bottom: 1px solid #eceef2;
+}
+
+.shop__empty {
+  color: #6b7280;
+}
+
+.shop__total {
+  margin: 1rem 0 0.5rem;
+  font-size: 1.1rem;
+}

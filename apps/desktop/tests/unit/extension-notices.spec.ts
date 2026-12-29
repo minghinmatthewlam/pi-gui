@@ -70,3 +70,20 @@ test("only error notices add a transcript row", () => {
   expect(rows).toHaveLength(1);
   expect(rows[0]).toMatchObject({ kind: "activity", label: "error notice", tone: "error" });
 });
+
+test("thinking is transient and ends before the assistant message settles", () => {
+  const transcript = new Map<string, readonly TranscriptMessage[]>();
+  const state: Parameters<typeof applyTimelineEvent>[2] = {
+    activeAssistantMessageBySession: new Map(),
+    pendingAssistantMessageBySession: new Map(),
+    extensionToolLabels: () => new Map(),
+    runningSinceBySession: new Map(),
+    runMetricsBySession: new Map(),
+  };
+  const thinking = { type: "assistantThinking", sessionRef, timestamp, active: true } as const;
+  applyTimelineEvent(transcript, thinking, state);
+  applyTimelineEvent(transcript, thinking, state);
+  expect(transcript.get(sessionKey(sessionRef))).toMatchObject([{ label: "Thinking…" }]);
+  applyTimelineEvent(transcript, { ...thinking, active: false }, state);
+  expect(transcript.get(sessionKey(sessionRef))).toEqual([]);
+});

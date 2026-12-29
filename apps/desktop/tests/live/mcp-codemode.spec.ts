@@ -1,4 +1,5 @@
 import { existsSync, readFileSync } from "node:fs";
+import { mkdir, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { expect, test } from "@playwright/test";
 import {
@@ -25,6 +26,9 @@ test("a real model calls an MCP tool added in Settings, through code mode", asyn
   const model = process.env.PI_GUI_MODEL?.trim() || "gpt-5.6-luna";
   const userDataDir = await makeUserDataDir();
   const workspacePath = await makeWorkspace("live-mcp-codemode");
+  const configDir = join(workspacePath, ".pi");
+  await mkdir(configDir, { recursive: true });
+  await writeFile(join(configDir, "code-mode.json"), '{"mode":"on"}');
   const markerDir = join(userDataDir, "mcp-markers");
   const harness = await launchDesktop(userDataDir, {
     initialWorkspaces: [workspacePath],
@@ -52,7 +56,7 @@ test("a real model calls an MCP tool added in Settings, through code mode", asyn
 
     const composer = window.getByTestId("composer");
     await composer.fill(
-      "Call the write_marker tool of the MCP server named fixture with text LIVE_MCP_MARKER. After it succeeds, reply with exactly MCP_DONE.",
+      "Use the codemode tool to call the MCP tool named mcp__fixture__write_marker with text LIVE_MCP_MARKER. After the script succeeds, reply with exactly MCP_DONE.",
     );
     await composer.press("Enter");
 

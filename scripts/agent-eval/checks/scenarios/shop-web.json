@@ -1,0 +1,23 @@
+{
+  "root": "../../fixtures/shop-web",
+  "viewport": { "width": 900, "height": 800 },
+  "steps": [
+    { "kind": "expectText", "selector": ".shop__title", "text": "Корзина", "label": "заголовок" },
+    { "kind": "expectCount", "selector": "[data-line]", "count": 0, "label": "пустая корзина" },
+    { "kind": "expectVisible", "selector": ".shop__empty", "label": "пустое состояние" },
+    { "kind": "expectText", "selector": "#total", "text": "0.00", "label": "нулевой итог" },
+    { "kind": "click", "selector": "[data-add=\"1\"]", "label": "добавили виджет" },
+    { "kind": "expectText", "selector": "#total", "text": "19.90", "label": "итог за одну штуку" },
+    { "kind": "expectCount", "selector": "[data-line]", "count": 1, "label": "одна строка" },
+    { "kind": "click", "selector": "[data-add=\"1\"]", "label": "вторая штука" },
+    { "kind": "expectText", "selector": "[data-qty=\"1\"]", "text": "2", "label": "количество 2" },
+    { "kind": "expectText", "selector": "#total", "text": "39.80", "label": "итог за две штуки" },
+    { "kind": "click", "selector": "[data-add=\"2\"]", "label": "добавили гаджет" },
+    { "kind": "expectCount", "selector": "[data-line]", "count": 2, "label": "две строки" },
+    { "kind": "expectText", "selector": "#total", "text": "44.80", "label": "итог за две позиции" },
+    { "kind": "click", "selector": "[data-remove=\"1\"]", "label": "убрали одну штуку" },
+    { "kind": "expectText", "selector": "#total", "text": "24.90", "label": "итог после удаления" },
+    { "kind": "expectConsoleClean", "label": "консоль" },
+    { "kind": "expectNoFailedRequests", "label": "запросы" }
+  ]
+}

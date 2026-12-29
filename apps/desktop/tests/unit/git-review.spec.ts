@@ -6,20 +6,25 @@ import {
   readFile,
   readdir,
   rename,
+  rm,
   stat,
   symlink,
   unlink,
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 import { expect, test } from "@playwright/test";
 import {
+  changeGitReviewFileRevert,
   changeGitReviewFileStage,
+  changeGitReviewHunk,
+  changeGitReviewWhole,
   checkGitReviewFileCurrent,
   createGitReview,
   readGitReviewFile,
+  splitGitReviewHunks,
   type GitReviewSnapshot,
 } from "../../electron/platform/files/git-review";
 
@@ -34,6 +39,7 @@ async function repository(unborn = false): Promise<string> {
   await git(cwd, "init", "-b", "trunk");
   await git(cwd, "config", "user.email", "review@example.invalid");
   await git(cwd, "config", "user.name", "Review fixture");
+  await git(cwd, "config", "core.autocrlf", "false");
   if (!unborn) {
     await writeFile(join(cwd, "file.txt"), "base\n");
     await git(cwd, "add", "--", "file.txt");
@@ -56,7 +62,7 @@ async function fileContent(review: GitReviewSnapshot, path: string) {
   const file = review.files.find((entry) => entry.path === path);
   expect(file).toBeDefined();
   const result = await readGitReviewFile(review, file!.id);
-  expect(result.state).toBe("available");
+  expect(result.state, result.state === "available" ? "" : result.message).toBe("available");
   if (result.state !== "available") throw new Error(result.message);
   return { file: file!, result };
 }
@@ -167,15 +173,20 @@ test("detects same-status byte and executable-mode changes before reading or sta
   expect(await changeGitReviewFileStage(first, file.id, "stage")).toMatchObject({ state: "stale" });
   expect(await git(cwd, "diff", "--cached")).toBe("");
   const second = await uncommitted(cwd);
-  await chmod(join(cwd, "file.txt"), 0o755);
-  expect(await checkGitReviewFileCurrent(second, second.files[0]!.id)).toMatchObject({
-    state: "stale",
-  });
+  if (process.platform !== "win32") {
+    await chmod(join(cwd, "file.txt"), 0o755);
+    expect(await checkGitReviewFileCurrent(second, second.files[0]!.id)).toMatchObject({
+      state: "stale",
+    });
+  }
 });
 
 test("stages and unstages exact pathological paths, rename pairs, and unborn additions", async () => {
   const cwd = await repository();
-  const odd = ' :(glob)* spaced\t"quoted"\nname.txt';
+  const odd =
+    process.platform === "win32"
+      ? " leading [glob] spaces файл.txt"
+      : ' :(glob)* spaced\t"quoted"\nname.txt';
   await writeFile(join(cwd, odd), "odd content\n");
   let review = await uncommitted(cwd);
   let file = review.files.find((entry) => entry.path === odd)!;
@@ -325,11 +336,20 @@ test("renders symlink text without following its target and reports oversized co
   const cwd = await repository();
   const secret = join(await mkdtemp(join(tmpdir(), "pi-review-outside-")), "secret.txt");
   await writeFile(secret, "outside-content-must-not-be-read");
-  await symlink(secret, join(cwd, "link"));
+  await symlink(
+    process.platform === "win32" ? dirname(secret) : secret,
+    join(cwd, "link"),
+    process.platform === "win32" ? "junction" : "file",
+  );
   await writeFile(join(cwd, "large.txt"), Buffer.alloc(8 * 1024 * 1024 + 1, 65));
   const review = await uncommitted(cwd);
-  const link = (await fileContent(review, "link")).result;
-  expect(link.patch).toContain(secret);
+  const linkPath =
+    process.platform === "win32"
+      ? review.files.find((file) => file.path.startsWith("link/"))!.path
+      : "link";
+  const link = (await fileContent(review, linkPath)).result;
+  if (process.platform !== "win32") expect(link.patch).toContain(secret);
+  else expect(link.coverage.state).toBe("partial");
   expect(link.patch).not.toContain("outside-content-must-not-be-read");
   const large = (await fileContent(review, "large.txt")).result;
   expect(large.coverage.state).toBe("partial");
@@ -446,7 +466,7 @@ test("repository ignore rules exclude generated evidence and caches, preserving 
     ".artifacts/tracked.txt",
     "new-source.ts",
   ]);
-  expect(review.coverage.state).toBe("complete");
+  expect(review.coverage.state, JSON.stringify(review.coverage)).toBe("complete");
 });
 
 test("inherited Git repository overrides cannot redirect review reads or staging", async () => {
@@ -535,4 +555,181 @@ test("Uncommitted counts staged additions before the first commit", async () => 
   expect(review.files.map((file) => [file.path, file.lines])).toEqual([
     ["first.txt", { added: 3, removed: 0 }],
   ]);
+});
+
+test("Stages, unstages and reverts single hunks", async () => {
+  const cwd = await repository();
+  const layout = Array.from({ length: 20 }, (_, index) => `line ${index + 1}`).join("\n");
+  await writeFile(join(cwd, "file.txt"), `${layout}\n`);
+  await git(cwd, "add", "--", "file.txt");
+  await git(cwd, "commit", "-m", "layout");
+  const edited = layout
+    .replace("line 3\n", "line three-edited\n")
+    .replace("line 17\n", "line seventeen-edited\n");
+  await writeFile(join(cwd, "file.txt"), `${edited}\n`);
+
+  const review = await uncommitted(cwd, "unstaged");
+  const file = review.files.find((entry) => entry.path === "file.txt")!;
+  const { result } = await fileContent(review, "file.txt");
+  expect(splitGitReviewHunks(result.patch).length).toBe(2);
+
+  // Staging hunk 0 moves only the first edit into the index.
+  expect((await changeGitReviewHunk(review, file.id, 0, "stage")).state).toBe("applied");
+  const stagedIndex = await git(cwd, "show", ":file.txt");
+  expect(stagedIndex).toContain("line three-edited");
+  expect(stagedIndex).not.toContain("line seventeen-edited");
+
+  // Unstaging the same hunk empties the index again while the worktree keeps both edits.
+  const afterStage = await uncommitted(cwd, "staged");
+  const stagedFile = afterStage.files.find((entry) => entry.path === "file.txt")!;
+  expect((await changeGitReviewHunk(afterStage, stagedFile.id, 0, "unstage")).state).toBe(
+    "applied",
+  );
+  expect(await git(cwd, "diff", "--cached")).toBe("");
+  expect(await git(cwd, "diff")).toContain("line three-edited");
+
+  // Reverting the remaining hunk restores that line and keeps the other edit.
+  const afterUnstage = await uncommitted(cwd, "unstaged");
+  const unstagedFile = afterUnstage.files.find((entry) => entry.path === "file.txt")!;
+  expect((await changeGitReviewHunk(afterUnstage, unstagedFile.id, 0, "revert")).state).toBe(
+    "applied",
+  );
+  const worktree = await readFile(join(cwd, "file.txt"), "utf8");
+  expect(worktree).toContain("line 3\n");
+  expect(worktree).toContain("line seventeen-edited");
+});
+
+test("Reverts a file to HEAD and removes reverted untracked files", async () => {
+  const cwd = await repository();
+  await writeFile(join(cwd, "file.txt"), "changed\n");
+  await writeFile(join(cwd, "notes.txt"), "new\n");
+  const review = await uncommitted(cwd);
+  const tracked = review.files.find((entry) => entry.path === "file.txt")!;
+  expect((await changeGitReviewFileRevert(review, tracked.id)).state).toBe("applied");
+  expect(await readFile(join(cwd, "file.txt"), "utf8")).toBe("base\n");
+
+  const after = await uncommitted(cwd);
+  const untracked = after.files.find((entry) => entry.path === "notes.txt")!;
+  expect(untracked.status).toBe("untracked");
+  expect((await changeGitReviewFileRevert(after, untracked.id)).state).toBe("applied");
+  expect(await readdir(cwd)).not.toContain("notes.txt");
+});
+
+test("Stages, unstages and reverts the whole comparison", async () => {
+  const cwd = await repository();
+  await writeFile(join(cwd, "a.txt"), "a\n");
+  await writeFile(join(cwd, "file.txt"), "changed\n");
+  const review = await uncommitted(cwd);
+  expect((await changeGitReviewWhole(review, "stage")).state).toBe("applied");
+  const staged = await uncommitted(cwd, "staged");
+  expect(staged.files.map((file) => file.path).sort()).toEqual(["a.txt", "file.txt"]);
+  expect(await git(cwd, "diff")).toBe("");
+
+  const afterStage = await uncommitted(cwd, "staged");
+  expect((await changeGitReviewWhole(afterStage, "unstage")).state).toBe("applied");
+  expect(await git(cwd, "diff", "--cached")).toBe("");
+
+  const afterUnstage = await uncommitted(cwd);
+  expect((await changeGitReviewWhole(afterUnstage, "revert")).state).toBe("applied");
+  expect(await git(cwd, "status", "--porcelain")).toBe("");
+});
+
+test("hunk actions stage, unstage and revert one hunk without touching the other", async () => {
+  const cwd = await repository();
+  await writeFile(
+    join(cwd, "file.txt"),
+    `base
+line2
+line3
+line4
+line5
+line6
+line7
+line8
+line9
+line10
+line11
+line12
+line13
+line14
+line15
+line16
+line17
+line18
+line19
+line20
+`,
+  );
+  await git(cwd, "add", "file.txt");
+  await git(cwd, "commit", "-m", "lines");
+  await writeFile(
+    join(cwd, "file.txt"),
+    `base
+CHANGED2
+line3
+line4
+line5
+line6
+line7
+line8
+line9
+line10
+line11
+line12
+line13
+line14
+line15
+line16
+line17
+line18
+CHANGED19
+line20
+`,
+  );
+
+  const review = await uncommitted(cwd);
+  const { file, result } = await fileContent(review, "file.txt");
+  expect(splitGitReviewHunks(result.patch)).toHaveLength(2);
+
+  expect(await changeGitReviewHunk(review, file.id, 1, "stage")).toEqual({ state: "applied" });
+  const staged = await git(cwd, "show", ":file.txt");
+  expect(staged).toContain("CHANGED19");
+  expect(staged).not.toContain("CHANGED2");
+
+  const combined = await uncommitted(cwd);
+  const combinedFile = combined.files.find((entry) => entry.path === "file.txt")!;
+  expect(await changeGitReviewHunk(combined, combinedFile.id, 1, "unstage")).toEqual({
+    state: "applied",
+  });
+  const unstaged = await git(cwd, "show", ":file.txt");
+  expect(unstaged).not.toContain("CHANGED19");
+  expect(unstaged).toContain("line8");
+
+  const working = await uncommitted(cwd);
+  const workingFile = working.files.find((entry) => entry.path === "file.txt")!;
+  expect(await changeGitReviewHunk(working, workingFile.id, 0, "revert")).toEqual({
+    state: "applied",
+  });
+  const content = await readFile(join(cwd, "file.txt"), "utf8");
+  expect(content).toContain("line2");
+  expect(content).not.toContain("CHANGED2");
+  expect(content).toContain("CHANGED19");
+});
+
+test("missing git reports an actionable issue instead of a raw spawn error", async () => {
+  const cwd = await mkdtemp(join(tmpdir(), "pi-gui-git-review-missing-"));
+  const emptyPath = join(cwd, "empty-path");
+  await mkdir(emptyPath);
+  const originalPath = process.env.PATH;
+  process.env.PATH = emptyPath;
+  try {
+    const review = await createGitReview(cwd, { kind: "uncommitted" });
+    expect(review.state).toBe("unavailable");
+    if (review.state === "available") throw new Error("Expected an unavailable review");
+    expect(review.message).toContain("Git is not available");
+    expect(review.message).not.toContain("spawn git ENOENT");
+  } finally {
+    process.env.PATH = originalPath;
+    await rm(cwd, { recursive: true, force: true });
+  }
 });

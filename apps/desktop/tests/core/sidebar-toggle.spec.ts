@@ -2,6 +2,7 @@ import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 import {
+  openSecondarySurface,
   desktopShortcut,
   getDesktopState,
   launchDesktop,
@@ -78,7 +79,7 @@ async function setElectronWindowSize(
       if (!window) {
         return false;
       }
-      window.setSize(size.width, size.height);
+      window.setContentSize(size.width, size.height);
       return true;
     },
     { width, height },
@@ -164,15 +165,15 @@ test("toggles and persists the primary sidebar from the button and keyboard shor
 
     await window.keyboard.press(desktopShortcut(","));
     await expectSecondaryTakeover(window, "settings-surface");
-    await window.getByRole("button", { name: "Appearance", exact: true }).click();
-    await window.getByRole("radio", { name: "Light", exact: true }).click();
+    await window.getByRole("button", { name: "General", exact: true }).click();
+    await expect(window.locator("html")).toHaveClass(/dark/);
     await writeTakeoverProof(window, "settings-light.png");
     await window.keyboard.press(desktopShortcut("B"));
     await expect.poll(async () => (await getDesktopState(window)).sidebarCollapsed).toBe(false);
     await window.getByRole("button", { name: "Back to app", exact: true }).click();
 
     await restoreSidebarIfNeeded(window);
-    await window.getByRole("button", { name: "Skills", exact: true }).click();
+    await openSecondarySurface(window, "Skills");
     await expectSecondaryTakeover(window, "skills-surface");
     await writeTakeoverProof(window, "skills-light.png");
     await window.keyboard.press(desktopShortcut("B"));
@@ -180,7 +181,7 @@ test("toggles and persists the primary sidebar from the button and keyboard shor
     await window.getByRole("button", { name: "Back to app", exact: true }).click();
 
     await restoreSidebarIfNeeded(window);
-    await window.getByRole("button", { name: "Extensions", exact: true }).click();
+    await openSecondarySurface(window, "Extensions");
     await expectSecondaryTakeover(window, "extensions-surface");
     await writeTakeoverProof(window, "extensions-light.png");
     await window.keyboard.press(desktopShortcut("B"));
@@ -189,16 +190,16 @@ test("toggles and persists the primary sidebar from the button and keyboard shor
 
     await window.keyboard.press(desktopShortcut(","));
     await expectSecondaryTakeover(window, "settings-surface");
-    await window.getByRole("radio", { name: "Dark", exact: true }).click();
+    await expect(window.locator("html")).toHaveClass(/dark/);
     await writeTakeoverProof(window, "settings-dark.png");
     await window.getByRole("button", { name: "Back to app", exact: true }).click();
 
-    await window.getByRole("button", { name: "Skills", exact: true }).click();
+    await openSecondarySurface(window, "Skills");
     await expectSecondaryTakeover(window, "skills-surface");
     await writeTakeoverProof(window, "skills-dark.png");
     await window.getByRole("button", { name: "Back to app", exact: true }).click();
 
-    await window.getByRole("button", { name: "Extensions", exact: true }).click();
+    await openSecondarySurface(window, "Extensions");
     await expectSecondaryTakeover(window, "extensions-surface");
     await writeTakeoverProof(window, "extensions-dark.png");
     await window.getByRole("button", { name: "Back to app", exact: true }).click();

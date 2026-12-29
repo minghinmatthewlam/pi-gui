@@ -63,6 +63,8 @@ The default `conversation.spec.ts` drives [conversations](features/conversations
 
 `proof.spec.ts`, selected only by `--smoke`, clicks Settings sections, opens Skills and New thread, and verifies a preference after restart. `--maintenance` (`maintenance.spec.ts`) drives the remaining mapped surfaces in a visible session: Skills Try and slash aliases, pin/unpin while a run is going, New thread until Show more Today, Grouping switched to Workspace so the folder actions menu is visible, a permanent worktree checked with `git worktree list`, and a real-provider Enter-queue / modified-Enter steer. It does not create those threads through session IPC. The model configuration and scratch workspace are launch fixtures; they do not prove account onboarding or native folder opening.
 
+`--kill` (`kill.spec.ts`) kills Electron mid-stream, relaunches the same profile, and requires the incomplete-run status plus a follow-up turn. `--compact` (`compaction-measure.spec.ts`) uses bounded compaction settings to measure summary usage and marker retention without changing the model. `--review-flicker` (`review-flicker.spec.ts`) keeps Review open during a streaming run, requires no repeated loading state, and captures the pi/3.14 status icon states.
+
 Playwright sends input to the real renderer; it does not move the desktop pointer. Native pickers, clipboard, permissions and OS switching need a native/Computer Use journey. The launcher uses the development Electron binary with freshly built app code, not a packaged installation. Read the feature map for other required entry points. [Queued follow-ups](features/follow-ups.md), worktrees, and native/package paths have separate coverage; do not imply they passed with the default proof.
 
 For product changes, use `apps/desktop/tests/AGENTS.md` and the current package scripts to choose additional regression lanes. Existing core/live specs may contain IPC fixtures or injected events; inspect them before treating them as real conversation proof.
@@ -83,7 +85,7 @@ Root `AGENTS.md` prohibits deleting temporary artifacts without approval. Retain
 
 ## Helpers
 
-- `scripts/prove.sh [--conversation|--smoke|--maintenance]`: executable CLI; default is conversation. Builds, allocates artifacts, runs the chosen recipe, preserves exit status, checks retained proof. `--maintenance` requires the same real-auth environment as conversation.
+- `scripts/prove.sh [--conversation|--smoke|--maintenance|--kill|--compact|--review-flicker]`: executable CLI; default is conversation. Builds, allocates artifacts, runs the chosen recipe, preserves exit status, checks retained proof. `--kill`, `--compact` and `--review-flicker` require the same real-auth environment as conversation.
 - `scripts/conversation.spec.ts`: default real-provider user journey.
 - `scripts/maintenance.spec.ts`: visible sweep of skills Try, pin while running, Show more Today, worktree plus Git, and queued follow-ups.
 - `scripts/proof.spec.ts`: secondary no-provider UI smoke.

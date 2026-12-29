@@ -1,0 +1,52 @@
+{
+  "name": "pigui-web-game",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:e2e": "playwright test",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "check:build": "node Tools/GamePipeline/check-web-build.mjs --dist dist",
+    "check:assets": "node Tools/GamePipeline/check-assets.mjs --project . --manifest GameDesign/asset-manifest.json --style GameDesign/style-bible.json",
+    "check:production-assets": "node Tools/GamePipeline/check-production-assets.mjs --project .",
+    "check:audio": "node Tools/GamePipeline/check-audio-contract.mjs --project .",
+    "check:ui-coherence": "node Tools/GamePipeline/check-ui-coherence.mjs --project .",
+    "check:ui": "node Tools/GamePipeline/check-ui-contract.mjs --project . && node Tools/GamePipeline/check-ui-coherence.mjs --project .",
+    "check:contracts": "node Tools/GamePipeline/check-game-contracts.mjs --project .",
+    "game:status": "node Tools/GamePipeline/gameflow.mjs status",
+    "game:next": "node Tools/GamePipeline/gameflow.mjs next",
+    "game:gate": "node Tools/GamePipeline/gameflow.mjs gate",
+    "game:apply-intake": "node Tools/GamePipeline/gameflow.mjs apply-intake",
+    "game:capture": "node Tools/GamePipeline/game-capture.mjs --project .",
+    "game:verify": "node Tools/GamePipeline/game-verify.mjs --project .",
+    "game:checkpoint": "node Tools/GamePipeline/gameflow.mjs checkpoint",
+    "game:final": "node Tools/GamePipeline/gameflow.mjs final",
+    "asset:search": "node Tools/GamePipeline/asset-broker.mjs search --project . --dest-root public/assets",
+    "asset:fetch": "node Tools/GamePipeline/asset-broker.mjs fetch --project . --dest-root public/assets",
+    "asset:register": "node Tools/GamePipeline/register-asset.mjs --project . --manifest GameDesign/asset-manifest.json --style GameDesign/style-bible.json",
+    "asset:convert-audio": "python Tools/GamePipeline/convert-audio.py",
+    "license:report": "node Tools/GamePipeline/license-report.mjs --manifest GameDesign/asset-manifest.json --out GameDesign/license-report.md --attribution ATTRIBUTION.md",
+    "check:final": "node Tools/GamePipeline/gameflow.mjs final",
+    "check": "npm run typecheck && npm run test && npm run build && npm run check:build"
+  },
+  "dependencies": {
+    "three": "0.188.0"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.66.1",
+    "@types/three": "0.188.0",
+    "prettier": "3.9.8",
+    "typescript": "5.9.3",
+    "vite": "8.4.5",
+    "vitest": "5.1.2"
+  }
+}

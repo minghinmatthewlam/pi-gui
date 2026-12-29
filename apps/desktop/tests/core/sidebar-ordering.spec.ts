@@ -2,6 +2,7 @@ import { basename } from "node:path";
 import { expect, test } from "@playwright/test";
 import type { Locator, Page } from "@playwright/test";
 import {
+  chooseThreadGrouping,
   createNamedThread,
   getDesktopState,
   launchDesktop,
@@ -20,6 +21,7 @@ test("sidebar thread order is stable after creation and does not flicker", async
   });
   try {
     const window = await harness.firstWindow();
+    await chooseThreadGrouping(window, "workspace");
     const workspace = await waitForWorkspaceByPath(window, workspacePath);
 
     // Create thread A — it should be at the top (most recent updatedAt).
@@ -92,6 +94,7 @@ test("pinned sidebar threads stay above history, persist across relaunch, and un
 
   try {
     const window = await harness.firstWindow();
+    await chooseThreadGrouping(window, "workspace");
     const workspace = await waitForWorkspaceByPath(window, workspacePath);
 
     await createNamedThread(window, "Thread A", { workspaceName: basename(workspacePath) });
@@ -161,6 +164,7 @@ test("pinned sidebar threads can be reordered and repinned threads return to the
 
   try {
     const window = await harness.firstWindow();
+    await chooseThreadGrouping(window, "workspace");
     const workspace = await waitForWorkspaceByPath(window, workspacePath);
 
     await createNamedThread(window, "Thread A", { workspaceName: basename(workspacePath) });
@@ -204,8 +208,8 @@ test("pinned sidebar threads can be reordered and repinned threads return to the
     await expect(reopenedPinnedSection.locator(".session-row__title")).toHaveText(["Thread B"]);
 
     const threadAHistoryRow = reopenedWindow.locator(".session-row", { hasText: "Thread A" });
-    await threadAHistoryRow.hover();
-    await reopenedWindow.getByRole("button", { name: /Pin Thread A/ }).click();
+    await threadAHistoryRow.locator(".session-row__select").focus();
+    await threadAHistoryRow.getByRole("button", { name: /Pin Thread A/ }).press("Enter");
     await expect(reopenedPinnedSection.locator(".session-row__title")).toHaveText([
       "Thread A",
       "Thread B",
@@ -234,9 +238,11 @@ async function dragPinnedThreadAfter(
   sourceTitle: string,
   targetTitle: string,
 ): Promise<void> {
-  const sourceBox = await pinnedSection
+  const source = pinnedSection
     .locator(".session-row", { hasText: sourceTitle })
-    .boundingBox();
+    .locator(".session-row__select");
+  await source.hover();
+  const sourceBox = await source.boundingBox();
   const targetBox = await pinnedSection
     .locator(".session-row", { hasText: targetTitle })
     .boundingBox();
@@ -251,5 +257,31 @@ async function dragPinnedThreadAfter(
   await window.mouse.move(targetBox.x + targetBox.width / 2, targetBox.y + targetBox.height / 2, {
     steps: 8,
   });
+  await expect(window.locator(".session-row--overlay")).toBeVisible();
   await window.mouse.up();
 }
+
+test("project-grouped chat rows do not repeat the project name", async () => {
+  const userDataDir = await makeUserDataDir();
+  const workspacePath = await makeWorkspace("project-row-context");
+  const harness = await launchDesktop(userDataDir, {
+    initialWorkspaces: [workspacePath],
+    testMode: "background",
+  });
+  try {
+    const window = await harness.firstWindow();
+    await chooseThreadGrouping(window, "projects");
+    await waitForWorkspaceByPath(window, workspacePath);
+    await createNamedThread(window, "Row without context", {
+      workspaceName: basename(workspacePath),
+    });
+    const row = window.locator(".session-row").first();
+    await expect(row).toBeVisible();
+    await expect(row.locator(".session-row__context")).toHaveCount(0);
+    const box = await row.boundingBox();
+    expect(box).not.toBeNull();
+    expect(box!.height).toBeLessThanOrEqual(34);
+  } finally {
+    await harness.close();
+  }
+});

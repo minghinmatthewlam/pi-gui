@@ -4,6 +4,20 @@
   display: flex;
   flex-direction: column;
   min-width: 0;
+  transition:
+    opacity 140ms var(--ease-out),
+    transform 180ms var(--ease-out);
+}
+
+.workbench[data-closing="true"] {
+  opacity: 0;
+  transform: translateX(16px);
+}
+@starting-style {
+  .workbench {
+    opacity: 0;
+    transform: translateX(16px);
+  }
 }
 
 .workbench__tabbar {

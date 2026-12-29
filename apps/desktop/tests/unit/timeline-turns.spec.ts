@@ -1,6 +1,69 @@
 import { expect, test } from "@playwright/test";
-import type { TranscriptMessage } from "../../contracts/timeline-types";
-import { buildDisplayTimelineItems } from "../../src/features/conversation/timeline-turns";
+import type { TimelineTranscriptItem, TranscriptMessage } from "../../contracts/timeline-types";
+import {
+  buildDisplayTimelineItems,
+  completedResponseMessageIds,
+} from "../../src/features/conversation/timeline-turns";
+
+test("compaction replaces stale thinking with an explicit live phase", () => {
+  const rows = buildDisplayTimelineItems(
+    [
+      {
+        kind: "activity",
+        id: "assistant-thinking",
+        label: "Thinking…",
+        createdAt: new Date().toISOString(),
+      },
+    ],
+    { lastTurnRunning: true, activityPhase: "compacting" } as never,
+  );
+  expect(rows.at(-1)).toMatchObject({ kind: "working", phase: "compacting" });
+  expect(rows.filter((item) => item.id === "assistant-thinking")).toHaveLength(0);
+});
+
+test("the working row carries reconnect attempt data", () => {
+  const retry = {
+    attempt: 1,
+    maxAttempts: 5,
+    delayMs: 2000,
+    reason: "network" as const,
+    scheduledAt: new Date().toISOString(),
+  };
+  const rows = buildDisplayTimelineItems([message("u1", "user", 0)], {
+    lastTurnRunning: true,
+    activityPhase: "retrying",
+    retry,
+  } as never);
+  expect(rows.at(-1)).toMatchObject({ kind: "working", phase: "retrying", retry });
+});
+
+test("an incomplete last run appends a warning status row", () => {
+  const transcript = [message("u1", "user", 0)];
+  const incomplete = buildDisplayTimelineItems(transcript, { lastRunOutcome: "incomplete" });
+  expect(incomplete.at(-1)).toMatchObject({
+    kind: "run-status",
+    tone: "warning",
+    label: "Last run did not finish",
+  });
+});
+
+test("a stopped or failed last run appends a run-status row after the transcript", () => {
+  const transcript = [message("u1", "user", 0), message("a1", "assistant", 2)];
+  const stopped = buildDisplayTimelineItems(transcript, { lastRunOutcome: "stopped" });
+  expect(stopped.at(-1)).toMatchObject({
+    kind: "run-status",
+    tone: "warning",
+    label: "Interrupted — stopped by user",
+  });
+  const failed = buildDisplayTimelineItems(transcript, { lastRunOutcome: "failed" });
+  expect(failed.at(-1)).toMatchObject({
+    kind: "run-status",
+    tone: "error",
+    label: "Last run failed",
+  });
+  const completed = buildDisplayTimelineItems(transcript, { lastRunOutcome: "completed" });
+  expect(completed.at(-1)?.kind).not.toBe("run-status");
+});
 
 const base = Date.parse("2026-09-24T12:00:00.000Z");
 const at = (seconds: number) => new Date(base + seconds * 1000).toISOString();
@@ -24,6 +87,61 @@ function tool(id: string, seconds: number): TranscriptMessage {
 const ids = (transcript: readonly TranscriptMessage[], lastTurnRunning = false) =>
   buildDisplayTimelineItems(transcript, { lastTurnRunning }).map((item) => item.id);
 
+test("response metadata belongs only to the final assistant reply after its turn settles", () => {
+  const reply = (id: string, stopReason: string): TranscriptMessage => ({
+    kind: "message",
+    id,
+    role: "assistant",
+    text: id,
+    createdAt: at(1),
+    response: { stopReason, output: 10 },
+  });
+  const transcript = [
+    message("u1", "user", 0),
+    reply("progress", "toolUse"),
+    tool("t1", 2),
+    reply("final", "stop"),
+  ];
+  expect([...completedResponseMessageIds(transcript, true)]).toEqual([]);
+  expect([...completedResponseMessageIds(transcript, false)]).toEqual(["final"]);
+  expect([
+    ...completedResponseMessageIds(
+      [...transcript, message("u2", "user", 3), reply("next", "stop")],
+      true,
+    ),
+  ]).toEqual(["final"]);
+  expect([...completedResponseMessageIds(transcript.slice(0, 2), false)]).toEqual([]);
+  expect([...completedResponseMessageIds([...transcript, tool("late-tool", 4)], false)]).toEqual(
+    [],
+  );
+});
+
+test("readiness cards are hidden from the displayed transcript while goal and generic cards remain", () => {
+  const card = (id: string, key: string): TimelineTranscriptItem => ({
+    kind: "card",
+    id,
+    createdAt: at(1),
+    card: {
+      key,
+      title: key,
+      subtitle: "",
+      tone: "neutral",
+      rows: [],
+      actions: [],
+    },
+  });
+  const transcript: TimelineTranscriptItem[] = [
+    message("u1", "user", 0),
+    card("goal-card", "pi-gui.goal"),
+    card("readiness-card", "readiness-task-only"),
+    card("generic-card", "deploy-result"),
+  ];
+  const ids = buildDisplayTimelineItems(transcript).map((item) => item.id);
+  expect(ids).toContain("goal-card");
+  expect(ids).toContain("generic-card");
+  expect(ids).not.toContain("readiness-card");
+});
+
 test("the marker sits directly above the turn's final assistant reply", () => {
   const transcript = [
     message("u1", "user", 0),
@@ -39,7 +157,6 @@ test("the marker sits directly above the turn's final assistant reply", () => {
     "u1",
     "a1",
     "t1",
-    "t2",
     "turn-marker:u1",
     "a2",
     "u2",
@@ -148,11 +265,62 @@ test("the working line follows the running turn's newest row and carries the run
     runningSince: at(1),
   });
   expect(items.map((item) => item.id)).toEqual(["u1", "a1", "t1", "working-indicator"]);
-  expect(items.at(-1)).toEqual({ kind: "working", id: "working-indicator", startedAt: at(1) });
+  // The phase is derived: the last assistant reply is already settled, so the
+  // run is waiting on the model again.
+  expect(items.at(-1)).toEqual({
+    kind: "working",
+    id: "working-indicator",
+    startedAt: at(1),
+    phase: "waiting",
+  });
 
   const grown = buildDisplayTimelineItems([...transcript, tool("t2", 8)], {
     lastTurnRunning: true,
   });
-  expect(grown.map((item) => item.id)).toEqual(["u1", "a1", "t1", "t2", "working-indicator"]);
+  expect(grown.map((item) => item.id)).toEqual(["u1", "a1", "t1", "working-indicator"]);
   expect(ids(transcript)).not.toContain("working-indicator");
+});
+
+test("live thinking and micro-skill activity share one working status row", () => {
+  const microSkill = { phase: "recording" as const, note: "verify.mjs", at: 123 };
+  const thinking = {
+    kind: "activity" as const,
+    id: "assistant-thinking",
+    label: "Thinking…",
+    createdAt: at(0),
+  };
+  const rows = buildDisplayTimelineItems([message("u1", "user", 0), thinking], {
+    lastTurnRunning: true,
+    runningSince: at(1),
+    microSkill,
+  });
+  expect(rows.filter((item) => item.id === "assistant-thinking")).toHaveLength(0);
+  expect(rows.at(-1)).toEqual({
+    kind: "working",
+    id: "working-indicator",
+    startedAt: at(1),
+    phase: "thinking",
+    microSkill,
+  });
+
+  const waiting = buildDisplayTimelineItems([message("u1", "user", 0), tool("t1", 5)], {
+    lastTurnRunning: true,
+    microSkill,
+  });
+  expect(waiting.at(-1)).toMatchObject({
+    kind: "working",
+    id: "working-indicator",
+    phase: "waiting",
+    microSkill,
+  });
+
+  const completed = buildDisplayTimelineItems(
+    [message("u1", "user", 0), message("a1", "assistant", 2)],
+    { lastTurnRunning: false, microSkill },
+  );
+  expect(completed.at(-1)).toMatchObject({
+    kind: "working",
+    id: "working-indicator",
+    microSkill,
+  });
 });

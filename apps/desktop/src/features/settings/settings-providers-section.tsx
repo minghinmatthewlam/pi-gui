@@ -10,6 +10,11 @@ interface SettingsProvidersSectionProps {
   readonly runtime?: RuntimeSnapshot;
   readonly onLoginProvider: (providerId: string) => void;
   readonly onLogoutProvider: (providerId: string) => void;
+  readonly providerAction?: {
+    readonly providerId: string;
+    readonly phase: "busy" | "error";
+    readonly message?: string;
+  };
   readonly onSetProviderApiKey: (providerId: string, apiKey: string) => Promise<string | undefined>;
   readonly onRemoveProviderApiKey: (providerId: string) => Promise<string | undefined>;
   readonly onSaveCustomProvider: (config: CustomProviderConfig) => Promise<string | undefined>;
@@ -29,6 +34,7 @@ export function SettingsProvidersSection({
   runtime,
   onLoginProvider,
   onLogoutProvider,
+  providerAction,
   onSetProviderApiKey,
   onRemoveProviderApiKey,
   onSaveCustomProvider,
@@ -117,25 +123,47 @@ export function SettingsProvidersSection({
         <SettingsGroup
           title={t("ui.needsAttention")}
           description={t("ui.yourDefaultModelUsesThisProviderButItIsNotConnected")}
+          icon="alert"
         >
           {attentionProviders.map((provider) => (
-            <ProviderRow key={provider.id} provider={provider} {...rowHandlers} />
+            <ProviderRow
+              key={provider.id}
+              provider={provider}
+              actionState={
+                providerAction?.providerId === provider.id
+                  ? { phase: providerAction.phase, message: providerAction.message }
+                  : undefined
+              }
+              {...rowHandlers}
+            />
           ))}
         </SettingsGroup>
       ) : null}
 
       <section className="settings-section">
-        <h3 className="settings-section__title">
-          {t("ui.connected")}{" "}
-          <span className="resource-list__count">{connectedProviders.length}</span>
-        </h3>
+        <span className="settings-section__title-row">
+          <span aria-hidden="true" className="codicon settings-section__icon codicon-check" />
+          <h3 className="settings-section__title">
+            {t("ui.connected")}{" "}
+            <span className="resource-list__count">{connectedProviders.length}</span>
+          </h3>
+        </span>
         <p className="settings-section__description">
           {t("ui.piPicksModelsFromConnectedProvidersFirst")}
         </p>
         <div className="settings-group">
           {connectedProviders.length > 0 ? (
             connectedProviders.map((provider) => (
-              <ProviderRow key={provider.id} provider={provider} {...rowHandlers} />
+              <ProviderRow
+                key={provider.id}
+                provider={provider}
+                actionState={
+                  providerAction?.providerId === provider.id
+                    ? { phase: providerAction.phase, message: providerAction.message }
+                    : undefined
+                }
+                {...rowHandlers}
+              />
             ))
           ) : (
             <div className="settings-row">
@@ -155,10 +183,13 @@ export function SettingsProvidersSection({
 
       <section className="settings-section">
         <div className="settings-section__header">
-          <h3 className="settings-section__title">
-            {t("ui.available")}{" "}
-            <span className="resource-list__count">{availableProviders.length}</span>
-          </h3>
+          <span className="settings-section__title-row">
+            <span aria-hidden="true" className="codicon settings-section__icon codicon-add" />
+            <h3 className="settings-section__title">
+              {t("ui.available")}{" "}
+              <span className="resource-list__count">{availableProviders.length}</span>
+            </h3>
+          </span>
           <label className="resource-search">
             <SearchIcon />
             <input
@@ -177,7 +208,16 @@ export function SettingsProvidersSection({
         <div className="settings-group" data-testid="settings-available-providers">
           {shownAvailable.length > 0 ? (
             shownAvailable.map((provider) => (
-              <ProviderRow key={provider.id} provider={provider} {...rowHandlers} />
+              <ProviderRow
+                key={provider.id}
+                provider={provider}
+                actionState={
+                  providerAction?.providerId === provider.id
+                    ? { phase: providerAction.phase, message: providerAction.message }
+                    : undefined
+                }
+                {...rowHandlers}
+              />
             ))
           ) : (
             <div className="settings-row">

@@ -22,6 +22,7 @@ export function usePersistedPaneWidth(
   // The latest width not yet written; flushed on a timer, on page hide and on unmount
   // (collapsing the sidebar or opening Settings right after a drag must keep it).
   const unsaved = useRef<{ readonly width: number | undefined } | null>(null);
+  const timer = useRef(0);
   const flush = useCallback(() => {
     const pending = unsaved.current;
     if (!pending) return;
@@ -34,23 +35,31 @@ export function usePersistedPaneWidth(
     }
   }, [storageKey]);
 
-  const setAndRemember = useCallback((next: number | undefined) => {
-    unsaved.current = { width: next };
-    setWidth(next);
-  }, []);
-
-  useEffect(() => {
-    const timer = window.setTimeout(flush, 150);
-    return () => window.clearTimeout(timer);
-  }, [flush, width]);
+  const remember = useCallback(
+    (next: number | undefined) => {
+      unsaved.current = { width: next };
+      window.clearTimeout(timer.current);
+      timer.current = window.setTimeout(flush, 150);
+    },
+    [flush],
+  );
+  const setAndRemember = useCallback(
+    (next: number | undefined) => {
+      remember(next);
+      setWidth(next);
+    },
+    [remember],
+  );
 
   useEffect(() => {
     window.addEventListener("pagehide", flush);
     return () => {
       window.removeEventListener("pagehide", flush);
+      window.clearTimeout(timer.current);
       flush();
     };
   }, [flush]);
 
-  return [width, setAndRemember] as const;
+  // Live DOM previews can persist their width without a React update on every pointer move.
+  return [width, setAndRemember, remember] as const;
 }

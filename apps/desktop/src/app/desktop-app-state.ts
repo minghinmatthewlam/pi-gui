@@ -13,6 +13,7 @@ import {
   type SessionExtensionUiUpdate,
 } from "../../contracts/desktop-state";
 import type { PiDesktopApi, PiDesktopStatePush } from "../../contracts/ipc";
+import { useNotificationAudio } from "../ui/notification-audio";
 
 export type HydrationOperation = "state" | "selected-transcript";
 
@@ -382,6 +383,7 @@ function createInitialHydrationModel(): DesktopHydrationModel {
 }
 
 export function useDesktopAppState(): DesktopAppSession {
+  useNotificationAudio(window.piApp);
   const [model, setModel] = useState<DesktopHydrationModel>(createInitialHydrationModel);
   const modelRef = useRef(model);
 

@@ -4,7 +4,7 @@
  * copy checks in tests/unit/i18n.spec.ts — derives from this list.
  */
 import { en, type Messages } from "./messages/en";
-import { zhCN } from "./messages/zh-CN";
+import { ru } from "./messages/ru";
 
 export type { MessageKey, Messages } from "./messages/en";
 
@@ -41,12 +41,10 @@ export const LOCALES = [
     matchesSystemTag: (languageTag) => languageTagParts(languageTag).primary === "en",
   },
   {
-    id: "zh-CN",
-    label: "简体中文",
-    messages: zhCN,
-    // Every Chinese tag lands on Simplified until a zh-Hant locale is registered
-    // ahead of this one and claims the traditional script.
-    matchesSystemTag: (languageTag) => languageTagParts(languageTag).primary === "zh",
+    id: "ru",
+    label: "Русский",
+    messages: ru,
+    matchesSystemTag: (languageTag) => languageTagParts(languageTag).primary === "ru",
   },
 ] as const satisfies readonly LocaleDefinition[];
 

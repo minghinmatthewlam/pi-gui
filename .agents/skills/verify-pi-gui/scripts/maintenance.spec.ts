@@ -12,6 +12,7 @@ import {
   type DesktopHarness,
 } from "../../../../apps/desktop/tests/helpers/electron-app";
 import { desktopShortcut } from "../../../../apps/desktop/tests/helpers/native-input";
+import { realProviderFixture } from "./provider-fixture";
 
 test("maintenance: skills, pin, thread list, worktree, queued follow-ups", async () => {
   test.setTimeout(600_000);
@@ -24,16 +25,20 @@ test("maintenance: skills, pin, thread list, worktree, queued follow-ups", async
       "BLOCKED: maintenance proof requires explicit real-auth source, provider and model; it never skips to a pass",
     );
   }
-  const auth = JSON.parse(await readFile(join(source, "auth.json"), "utf8"));
-  if (!auth[provider]) throw new Error(`BLOCKED: no saved credentials for ${provider}`);
+  const providerFixture = await realProviderFixture(source, provider);
   const privateRoot = await mkdtemp(join(tmpdir(), "pi-gui-maintenance-private-"));
   await chmod(privateRoot, 0o700);
   const profile = join(privateRoot, "profile");
   const agentDir = join(privateRoot, "agent");
   await mkdir(agentDir, { mode: 0o700 });
-  await writeFile(join(agentDir, "auth.json"), JSON.stringify({ [provider]: auth[provider] }), {
+  await writeFile(join(agentDir, "auth.json"), JSON.stringify(providerFixture.credentials), {
     mode: 0o600,
   });
+  if (providerFixture.models) {
+    await writeFile(join(agentDir, "models.json"), JSON.stringify(providerFixture.models), {
+      mode: 0o600,
+    });
+  }
   await writeFile(
     join(agentDir, "settings.json"),
     JSON.stringify({
@@ -148,11 +153,11 @@ test("maintenance: skills, pin, thread list, worktree, queued follow-ups", async
       await checkpoint("navigation-pin");
     });
     await test.step("Browse a workspace skill and insert it with Try", async () => {
-      await page.getByRole("button", { name: "Skills", exact: true }).click();
-      await expect(page.getByTestId("skills-surface")).toBeVisible();
+      await page.getByRole("button", { name: "Settings", exact: true }).click();
+      await page.getByRole("button", { name: "Skills and extensions", exact: true }).click();
       await expect(page.getByTestId("skills-list")).toContainText("Demo Skill");
       await page.getByRole("button", { name: /Demo Skill/i }).click();
-      await expect(page.locator(".skill-detail")).toContainText("/skill:demo-skill");
+      await expect(page.locator(".resource-detail")).toContainText("/skill:demo-skill");
       await page.getByRole("button", { name: "Try", exact: true }).click();
       await expect(page.getByTestId("composer")).toHaveValue("/skill:demo-skill ");
       await checkpoint("skills-try");
@@ -171,6 +176,10 @@ test("maintenance: skills, pin, thread list, worktree, queued follow-ups", async
       await checkpoint("skills-alias");
     });
     await test.step("Create threads from New thread until Today shows Show more", async () => {
+      // Projects is the default grouping now; the Today sections belong to Time.
+      await page.getByRole("button", { name: "Customize Sidebar" }).click();
+      await page.getByRole("menuitem", { name: "Grouping" }).click();
+      await page.getByRole("menuitemradio", { name: "Time", exact: true }).click();
       const showMore = page.getByRole("button", { name: "Show more Today" });
       for (let index = 2; index <= 6; index += 1) {
         if (await showMore.isVisible()) break;

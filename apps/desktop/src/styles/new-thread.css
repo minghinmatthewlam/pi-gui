@@ -9,6 +9,33 @@
   display: grid;
   align-content: center;
   gap: 20px;
+  position: relative;
+  isolation: isolate;
+  /* The aurora wash scales past the box; clip it so no scrollbar appears on the home screen. */
+  overflow: hidden;
+}
+
+/* A slow, very low-contrast accent wash: depth without competing with the composer. */
+.new-thread::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background:
+    radial-gradient(
+      44% 34% at 34% 34%,
+      color-mix(in srgb, var(--accent) 14%, transparent),
+      transparent 72%
+    ),
+    radial-gradient(
+      46% 40% at 66% 66%,
+      color-mix(in srgb, var(--accent) 10%, transparent),
+      transparent 74%
+    );
+  filter: blur(46px);
+  opacity: 0.65;
+  animation: motion-aurora 26s var(--ease-in-out) infinite alternate;
 }
 
 .new-thread__hero {
@@ -18,17 +45,63 @@
   text-align: center;
 }
 
+/* Entrance: one calm rise per element, hero first and the composer last. */
+.new-thread__logo,
+.new-thread__eyebrow,
+.new-thread__title,
+.new-thread__workspace-picker,
+.new-thread__composer {
+  animation: motion-rise-in 520ms var(--ease-out) backwards;
+}
+
+.new-thread__logo {
+  animation-delay: 0ms;
+}
+.new-thread__eyebrow {
+  animation-delay: 70ms;
+}
+.new-thread__title {
+  animation-delay: 130ms;
+}
+.new-thread__workspace-picker {
+  animation-delay: 190ms;
+}
+.new-thread__composer {
+  animation-delay: 250ms;
+}
+
 .new-thread__logo {
   width: 44px;
   height: 44px;
   display: grid;
   place-items: center;
+  position: relative;
+  isolation: isolate;
+  color: var(--text-strong);
+}
+
+/* A soft halo that breathes with the mark, never a hard ring. */
+.new-thread__logo::before {
+  content: "";
+  position: absolute;
+  inset: -13px;
+  z-index: -1;
+  border-radius: var(--radius-round);
+  background: radial-gradient(
+    circle,
+    color-mix(in srgb, var(--accent) 32%, transparent),
+    transparent 68%
+  );
+  filter: blur(8px);
+  animation: motion-halo 6s var(--ease-in-out) infinite;
 }
 
 .new-thread__logo svg {
   width: 44px;
   height: 44px;
   display: block;
+  transform-origin: center;
+  animation: motion-breathe 6s var(--ease-in-out) infinite;
 }
 
 .new-thread__eyebrow {
@@ -49,6 +122,13 @@
 
 .new-thread__title {
   margin: 0;
+  min-height: 1.25em;
+}
+
+/* Each phrase gets a short lift-and-unblur; the heading's accessible name stays fixed. */
+.new-thread__title-phrase {
+  display: inline-block;
+  animation: motion-title-in 460ms var(--ease-out);
 }
 
 .new-thread__workspace-picker {
@@ -63,11 +143,48 @@
   background: var(--surface);
   color: var(--text-strong);
   font: inherit;
+  transition:
+    border-color var(--motion-base) var(--ease-out),
+    box-shadow var(--motion-base) var(--ease-out),
+    background-color var(--motion-base) var(--ease-out);
+}
+
+.new-thread__workspace:hover {
+  border-color: var(--line-strong);
+}
+
+.new-thread__workspace:focus-visible {
+  outline: none;
+  border-color: var(--focus-ring-border);
+  box-shadow: 0 0 0 3px var(--focus-ring-color);
 }
 
 .new-thread__composer {
   width: min(820px, 100%);
   margin: 0 auto;
+  position: relative;
+  isolation: isolate;
+}
+
+/* The focus halo sits behind the surface and only blooms while the composer is active. */
+.new-thread__composer::before {
+  content: "";
+  position: absolute;
+  inset: 4% 3% -4%;
+  z-index: -1;
+  border-radius: var(--radius-composer);
+  background: radial-gradient(
+    58% 72% at 50% 52%,
+    color-mix(in srgb, var(--accent) 20%, transparent),
+    transparent 76%
+  );
+  filter: blur(26px);
+  opacity: 0;
+  transition: opacity 320ms var(--ease-out);
+}
+
+.new-thread__composer:focus-within::before {
+  opacity: 0.7;
 }
 
 .new-thread__composer.composer {
@@ -77,6 +194,21 @@
 
 .new-thread__composer .conversation--composer {
   width: 100%;
+}
+
+.new-thread__composer .composer__surface {
+  transition:
+    border-color 220ms var(--ease-out),
+    box-shadow 280ms var(--ease-out),
+    background-color 220ms var(--ease-out);
+}
+
+.new-thread__composer .composer__surface:focus-within {
+  border-color: var(--focus-ring-border);
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--accent) 30%, transparent),
+    0 10px 38px -14px color-mix(in srgb, var(--accent) 55%, transparent),
+    var(--shadow-sm);
 }
 
 .new-thread__environment-group {
@@ -115,6 +247,15 @@
   outline: none;
 }
 
+.new-thread__textarea::placeholder {
+  opacity: 0.85;
+  transition: opacity 220ms var(--ease-out);
+}
+
+.new-thread__textarea:focus::placeholder {
+  opacity: 0.55;
+}
+
 .new-thread__hint {
   display: flex;
   align-items: center;
@@ -124,4 +265,23 @@
 
 .new-thread__hint-separator {
   color: var(--muted-soft);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .new-thread::before,
+  .new-thread__logo,
+  .new-thread__logo::before,
+  .new-thread__logo svg,
+  .new-thread__eyebrow,
+  .new-thread__title,
+  .new-thread__title-phrase,
+  .new-thread__workspace-picker,
+  .new-thread__composer {
+    animation: none;
+  }
+
+  .new-thread__composer::before,
+  .new-thread__textarea::placeholder {
+    transition: none;
+  }
 }

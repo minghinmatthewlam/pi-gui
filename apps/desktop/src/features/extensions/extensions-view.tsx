@@ -26,6 +26,7 @@ interface ExtensionsTabProps {
   readonly selected?: RuntimeExtensionRecord;
   readonly onSelect: (path: string | undefined) => void;
   readonly onToggleExtension: (path: string, enabled: boolean) => void;
+  readonly toggleError?: { filePath: string; message: string } | null;
   readonly onOpenExtensionFolder: (path: string) => void;
 }
 
@@ -37,6 +38,7 @@ export function ExtensionsTab({
   selected,
   onSelect,
   onToggleExtension,
+  toggleError,
   onOpenExtensionFolder,
 }: ExtensionsTabProps) {
   // The list stays mounted under an open detail so expanded groups, scroll and focus survive.
@@ -83,6 +85,7 @@ function ExtensionDetail({
   commandCompatibility,
   onSelect,
   onToggleExtension,
+  toggleError,
   onOpenExtensionFolder,
 }: Omit<ExtensionsTabProps, "extensions" | "searching" | "selected"> & {
   readonly selected: RuntimeExtensionRecord;
@@ -118,6 +121,11 @@ function ExtensionDetail({
     >
       {selected.description ? (
         <p className="resource-detail__description">{selected.description}</p>
+      ) : null}
+      {toggleError && toggleError.filePath === selected.path ? (
+        <p className="resource-detail__toggle-error" role="alert">
+          {toggleError.message}
+        </p>
       ) : null}
       <SettingsGroup>
         <SettingsRow

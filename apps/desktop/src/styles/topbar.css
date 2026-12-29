@@ -50,6 +50,91 @@
   color: var(--muted-soft);
 }
 
+.topbar__health {
+  -webkit-app-region: no-drag;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  height: 24px;
+  margin-left: auto;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
+  background: var(--surface-muted);
+  color: var(--muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.topbar__health-divider {
+  width: 1px;
+  height: 12px;
+  background: var(--border-default);
+}
+
+.topbar__memory {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.topbar__memory span:not(:last-child) {
+  display: none;
+}
+
+.topbar__memory strong {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.topbar__memory[data-tone="elevated"] span:last-child strong {
+  color: #bc8d25;
+}
+.topbar__memory[data-tone="high"] span:last-child strong {
+  color: #d47b2e;
+}
+.topbar__memory[data-tone="critical"] span:last-child strong {
+  color: #df5757;
+}
+
+/* GPU temperature shares the compact health pill with RAM. */
+.topbar__temps {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.topbar__temps strong {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+@media (max-width: 680px) {
+  .topbar__health {
+    padding: 0 6px;
+  }
+
+  .topbar__temps {
+    display: none;
+  }
+
+  .topbar__health-divider {
+    display: none;
+  }
+}
+
 .topbar__actions,
 .empty-panel__actions {
   display: flex;
@@ -124,21 +209,10 @@
   transform: translateX(-50%);
 }
 
-.topbar__tooltip {
-  left: auto;
-  right: 0;
-  transform: translateY(-2px);
-}
-
-.topbar__tooltip-wrap:hover .topbar__tooltip,
-.topbar__tooltip-wrap:focus-within .topbar__tooltip {
-  transform: none;
-}
-
 .sidebar-toggle {
   -webkit-app-region: no-drag;
   position: absolute;
-  top: 11px;
+  top: 8px;
   left: var(--titlebar-toggle-left);
   z-index: 80;
 }
@@ -146,9 +220,194 @@
 .sidebar-toggle__button {
   width: var(--titlebar-toggle-size);
   height: var(--titlebar-toggle-size);
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-md);
   color: var(--muted-soft);
-  background: var(--surface-overlay-muted);
+  background: transparent;
+}
+
+/* Sidebar update action: appears only while a newer release is available. */
+.app-update {
+  -webkit-app-region: no-drag;
+  position: absolute;
+  top: 8px;
+  left: calc(var(--titlebar-toggle-left) + var(--titlebar-toggle-size) + 6px);
+  z-index: 80;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: var(--titlebar-toggle-size);
+  padding: 0 10px;
+  border-radius: var(--radius-md);
+  color: #fff;
+  background: #1f883d;
+  font-size: 12px;
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.28);
+  animation: app-update-in 160ms ease-out;
+}
+
+.app-update:hover {
+  background: #238636;
+}
+
+.app-update:disabled {
+  cursor: default;
+  background: #1a6f34;
+}
+
+.app-update--ready {
+  background: #2ea043;
+}
+
+.app-update__icon {
+  display: grid;
+  place-items: center;
+}
+
+.app-update__icon svg {
+  width: 14px;
+  height: 14px;
+}
+
+.app-update__icon--spinning svg {
+  animation: app-update-spin 900ms linear infinite;
+}
+
+@keyframes app-update-in {
+  from {
+    opacity: 0;
+    transform: translateY(-2px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes app-update-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.app-update-dialog {
+  position: fixed;
+  inset: 0;
+  z-index: 150;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  -webkit-app-region: no-drag;
+  background: rgba(8, 10, 14, 0.5);
+  backdrop-filter: blur(3px);
+  outline: none;
+}
+
+.app-update-dialog__card {
+  width: min(430px, 100%);
+  padding: 18px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  box-shadow: var(--shadow-xl);
+  animation: app-update-dialog-in 140ms ease-out;
+}
+
+@keyframes app-update-dialog-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.99);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.app-update-dialog__header {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.app-update-dialog__icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border: 1px solid rgba(46, 160, 67, 0.3);
+  border-radius: 9px;
+  color: #3fb950;
+  background: rgba(46, 160, 67, 0.12);
+}
+
+.app-update-dialog__icon svg {
+  width: 18px;
+  height: 18px;
+}
+
+.app-update-dialog__header h2 {
+  margin: 0 0 6px;
+  color: var(--text-strong);
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.app-update-dialog__header p {
+  margin: 0;
+  color: var(--muted-strong);
+  font-size: 12.5px;
+  line-height: 1.55;
+}
+
+.app-update-dialog__header strong {
+  color: var(--text-strong);
+  font-weight: 600;
+}
+
+.app-update-dialog__warning {
+  margin-top: 6px !important;
+  color: #d7935c !important;
+}
+
+.app-update-dialog__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 18px;
+}
+
+.app-update-dialog__cancel,
+.app-update-dialog__confirm {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 32px;
+  padding: 0 14px;
+  border-radius: 8px;
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
+.app-update-dialog__cancel {
+  color: var(--muted-strong);
+  background: transparent;
+  border: 1px solid var(--border);
+}
+
+.app-update-dialog__cancel:hover {
+  color: var(--text-strong);
+  background: var(--overlay-hover);
+}
+
+.app-update-dialog__confirm {
+  color: #fff;
+  background: #238636;
+}
+
+.app-update-dialog__confirm:hover {
+  background: #2ea043;
 }
 
 /* Split "open in editor" control in the topbar actions: the detected editor's

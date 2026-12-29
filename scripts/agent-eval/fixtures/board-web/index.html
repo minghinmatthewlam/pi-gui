@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Board fixture</title>
+    <link rel="stylesheet" href="src/styles.css" />
+  </head>
+  <body>
+    <header class="toolbar">
+      <input id="search" type="search" placeholder="Search tasks" aria-label="Search tasks" />
+      <select id="filter" aria-label="Filter tasks">
+        <option value="all">All</option>
+        <option value="todo">Todo</option>
+        <option value="done">Done</option>
+      </select>
+      <button id="open-modal" type="button">Delete selected</button>
+    </header>
+    <main>
+      <div id="list" class="list"></div>
+      <nav id="pagination" class="pagination" hidden>
+        <button id="prev" type="button">Back</button>
+        <span id="page"></span>
+        <button id="next" type="button">Next</button>
+      </nav>
+    </main>
+    <div id="modal" class="modal" hidden>
+      <div class="modal__card" role="dialog" aria-labelledby="modal-title">
+        <h2 id="modal-title">Delete selected tasks?</h2>
+        <p>This cannot be undone.</p>
+        <button id="close-modal" type="button">Cancel</button>
+      </div>
+    </div>
+    <script type="module" src="src/app.js"></script>
+  </body>
+</html>

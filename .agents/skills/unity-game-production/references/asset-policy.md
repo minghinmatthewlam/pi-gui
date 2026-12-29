@@ -1,0 +1,46 @@
+# Asset policy for free Unity game slices
+
+## Free-only sources and licenses
+
+- Downloaded licenses allowed by default: `CC0-1.0`; `CC-BY-4.0`, `CC-BY-3.0`, `OFL-1.1`, `MIT`, `ISC`, `Apache-2.0` only with a non-empty `license.attribution`. Reject `Unknown`, `NC`, `ND`, and `SA` in this pipeline.
+- Record for every downloaded asset: provider, URL, title, author, SPDX license, attribution (required for every non-CC0 license), SHA-256, bytes, and local path under `Assets/`.
+- Record for every generated asset: generator tool/version, source script path, SHA-256, bytes, license `Project-Internal`, and a preview image for generated models.
+- Allowed free sources with public APIs: Poly Haven (models, textures/materials, HDRI; CC0), ambientCG (materials, CC0), Kenney (CC0 ZIP packs via the site's signed download link). Sketchfab is optional and authenticated (`SKETCHFAB_API_TOKEN` from process env, CC0 filter only; never print or write it).
+- Local download cache: CLI uses `Library/AssetCache` keyed by URL hash (`--cache` or `createAssetBroker({ cacheDir })` overrides). Cache hits still produce manifest entries with hashes of the actual extracted/downloaded files.
+- Pak assets use `kind: "pack"` with the ZIP path in the manifest; extracted files stay under the destination folder inside `Assets/`.
+- Manifest budgets are hard failures: model `triangles`, sprite `width`/`height`, texture/material/HDRI dimensions, WAV `seconds` (matched to the real WAV data), non-silent peak, and peak ceiling. Never overwrite an existing manifest id with a different hash; record a conflict and resolve it explicitly.
+- Visual QA (`check-visuals.mjs`) requires non-empty distinct PNGs with minimum size, readable brightness, style palette coverage, no magenta/missing-shader pixels, and enough distinct colors. Compose previews with `contact-sheet.mjs` for human review.
+- Not allowed: Unity Asset Store scraping, paid API providers, unlicensed internet images, generated assets without previews, missing attribution, or storing secrets in manifest/decisions/logs.
+- The style bible is the visual authority; budget exceptions are failures unless explicitly recorded and justified.
+- For stack projects (see `agent-stack.md`) the asset pipeline stays mandatory, but import/build rules follow the optimized stack: textures ≤2048/ETC2/Read-Write off, UI sprites in Sprite Atlas, meshes readable off + High compression, mono SFX/stereo music with Vorbis/streaming rules, and release proof via High-stripping WebGL. Generated WAV files are source assets; import/compression is part of Unity setup.
+- Full approved free source catalog: `sources-catalog.md` (audio, UI/icons, fonts, references, shaders, VFX, 3D, 2D, PBR, tools). **Voice/dialogue is out of scope.** Audacity is available on the workstation for manual audio prep (trim/loop/loudness/export).
+- Reference-only sources (ArtStation, Behance, Game UI Database, museum collections, Shadertoy ideas, etc.) must never enter `Assets/` or the manifest as shippable assets; record references separately in `GameDesign/decisions.md`/`style-bible.json`.
+- `https://sounds.spriters-resource.com/` is a **user-approved manual-only exception**: free to access but fan-ripped game audio with rights held by original game owners, not CC0/CC-BY. Use only on explicit user instruction, never auto-download, record the source URL, and do not take voice/dialogue clips.
+
+## UI art-direction contract (anti-slop)
+
+- Before writing interface code load `game-ui-ux`, `create-game-assets`, and `game-visuals`. UI must not be improvised from system fonts, emoji/unicode icons, or generic dark panels.
+- Fill `style-bible.json -> uiContract`: `references` are structured `{ source, title, takeaway }` objects (at least 2 real reference screens, e.g. Game UI Database / Interface In Game; reference-only, stored in `GameDesign/references/`, never anchors), `fontAsset` (manifest id of a downloaded font), `iconPack`, `paletteRoles` (`background`, `surface`, `text`, `primary`, `accent`, `danger` mapped to `style.palette` hex colors and actually used in CSS/DOM), `layout` (`menu`, `hud`, `cards` concrete compositions), and `forbidden` anti-slop rules.
+- Register downloaded `font`/`icon`/`ui` assets in `asset-manifest.json` with provenance and `fit`; default production minimum is 4 downloaded assets including `audio`, `font`, `icon` and a visual/world asset.
+- Connect the downloaded font via `@font-face`/`font-family` and reference downloaded icon/UI asset filenames in `src/` or `index.html`; never leave downloaded UI assets unused. Capture real-resolution `GameDesign/previews/ui-menu.png` and `ui-hud.png` ONLY via `game-capture.mjs` (`npm run game:capture` on web): it writes a `GameDesign/captures.json` sidecar with file sha256, build hash, loaded font/icon flags and console/network status. Manual/Pillow PNGs without a matching sidecar are rejected by `check:ui`. Reference-only images must never be copied into `GameDesign/previews/style-anchors/`.
+- Run `node Tools/GamePipeline/check-ui-contract.mjs --project .` before release. It fails missing/weak references, invalid or off-palette roles, empty layout, unused font/icons, missing previews, or a missing `uiContract`.
+- Review UI screenshots side-by-side with references and anchors for typography, spacing, contrast, hierarchy, panel/button consistency, and theme fit.
+
+## Fit contract: style + theme + genre
+
+- Every final asset (UI, font, icon, sprite, model, texture, audio, VFX) must match the game's **style, theme, and genre simultaneously**. A free/CC0 asset from another theme, genre, or mood is rejected even if technically valid.
+- Before asset work fill `GameDesign/style-bible.json`: `styleId`, `traits`, `theme`, `genre`, `mood`, `motifs.allowed`, `motifs.forbidden`. Empty `theme`/`genre`/`mood` or empty `motifs.allowed` fail the production gate.
+- Search queries and candidate reviews must combine style + theme + genre keywords. In `GameDesign/asset-gaps.md` the required column is `Ограничения стиля / тематики / жанра`; candidate rejections must state the style/theme/genre mismatch.
+- Every asset entry in `GameDesign/asset-manifest.json` needs `fit: { "style": "...", "theme": "...", "genre": "..." }` explaining why it fits. `check-production-assets.mjs` rejects missing or empty fit fields; manual review still checks silhouette, mood, motifs, UI tone, and audio timbre against anchors.
+- Only explicit user-approved exceptions may skip fit metadata via `style-bible.json -> assetPolicy.approvedFitExceptions` plus a `decisions.md` record.
+
+## Mandatory search-first workflow (no placeholder shipping)
+
+- **Search before generating.** For every missing visual, UI, font, icon, model, or audio asset, search at least 2 approved free sources and evaluate at least 3 candidates/rejections against style + theme + genre before choosing `generate` or `substitute`. Record the sources, candidates, mismatch reasons, and decision in `GameDesign/asset-gaps.md` using `;` as the item separator.
+- A row whose status/solution is `generate` must list at least 2 real sources in `Что искали` and at least 3 candidates/rejections in `Кандидаты/отказы`. Generator scripts are not search results, and `внешние паки не требуются` / `not required` is invalid evidence.
+- `generate-sprites.mjs` and `generate-sfx.mjs` produce **placeholder assets only** and mark them `source.placeholder = true`. They may be used for early prototyping, but must not ship as final UI/SFX; replace them with downloaded external assets or restyled derivatives in the target style.
+- Before any UI/audio/model work, load the relevant craft skills (`game-ui-ux`, `audio-design`, `game-visuals`, `create-game-assets`). Use real fonts/icons/UI references from `sources-catalog.md` and approved free assets — do not improvise generic system-font panels as final interface art.
+- Store 4–8 approved anchors in `GameDesign/previews/style-anchors/` using real target-style captures/assets; never reuse legacy template icons or `legacy-template-anchors/`.
+- Run `node Tools/GamePipeline/check-production-assets.mjs --project .` before claiming release readiness. It fails generated-only/placeholder manifests, missing downloaded resources, weak search logs, and missing/legacy anchors. Defaults live in `style-bible.json -> assetPolicy`: at least 3 downloaded external assets (including `audio` and a visual/UI asset), forbidden placeholder generators `procedural-sprites`/`procedural-sfx`, search evidence in `asset-gaps.md`, at least 4 real anchors, complete style identity (`theme`/`genre`/`mood`/`motifs.allowed`), and `fit { style, theme, genre }` for every asset (`requireFitMetadata: true`, `approvedFitExceptions: []`). Explicit exceptions go only in `assetPolicy.approvedPlaceholderAssets` after user approval and a `decisions.md` record.
+- Missing style asset workflow: `style-continuity.md` — style lock, `GameDesign/asset-gaps.md`, search → restyle/derive compatible free assets → generate in style → substitute/scope cut → explicit exception. Never silently mix styles.
+- Imported third-party craft skills are Apache-2.0; keep their LICENSE/NOTICE and PIGUI adaptation override blocks; when upstream guidance conflicts with our stack/asset policy, PIGUI rules win (`docs/third-party/awesome-gamedev-agent-skills/UPSTREAM.md`).

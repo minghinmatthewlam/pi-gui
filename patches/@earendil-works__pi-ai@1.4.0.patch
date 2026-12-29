@@ -1,0 +1,240 @@
+--- a/dist/utils/validation.js
++++ b/dist/utils/validation.js
+@@ -256,6 +256,184 @@
+     const path = error.instancePath.replace(/^\//, "").replace(/\//g, ".");
+     return path || "root";
+ }
++function resolveLocalRef(schema, root) {
++    if (!schema || typeof schema !== "object") {
++        return schema;
++    }
++    if (typeof schema.$ref === "string" && schema.$ref.startsWith("#/")) {
++        const parts = schema.$ref
++            .slice(2)
++            .split("/")
++            .map((part) => part.replace(/~1/g, "/").replace(/~0/g, "~"));
++        let target = root;
++        for (const part of parts) {
++            target = target?.[part];
++        }
++        if (target && typeof target === "object") {
++            return resolveLocalRef(target, root);
++        }
++    }
++    return schema;
++}
++function dereferenceSchema(schema, root, seen = new Set()) {
++    if (Array.isArray(schema)) {
++        return schema.map((item) => dereferenceSchema(item, root, seen));
++    }
++    if (!schema || typeof schema !== "object") {
++        return schema;
++    }
++    if (typeof schema.$ref === "string" && schema.$ref.startsWith("#/")) {
++        if (seen.has(schema.$ref)) {
++            return schema;
++        }
++        const parts = schema.$ref
++            .slice(2)
++            .split("/")
++            .map((part) => part.replace(/~1/g, "/").replace(/~0/g, "~"));
++        let target = root;
++        for (const part of parts) {
++            target = target?.[part];
++        }
++        if (target && typeof target === "object") {
++            const nextSeen = new Set(seen);
++            nextSeen.add(schema.$ref);
++            const resolved = dereferenceSchema(target, root, nextSeen);
++            if (resolved && typeof resolved === "object" && !Array.isArray(resolved)) {
++                const siblings = Object.fromEntries(Object.entries(schema).filter(([key]) => key !== "$ref"));
++                return { ...resolved, ...dereferenceSchema(siblings, root, nextSeen) };
++            }
++            return resolved;
++        }
++    }
++    const out = {};
++    for (const [key, value] of Object.entries(schema)) {
++        out[key] = dereferenceSchema(value, root, seen);
++    }
++    return out;
++}
++function findDiscriminator(union, root) {
++    const branches = union.map((branch) => dereferenceSchema(branch, root));
++    if (branches.some((branch) => !branch || typeof branch !== "object" || !branch.properties)) {
++        return undefined;
++    }
++    const firstProperties = branches[0].properties;
++    if (!firstProperties || typeof firstProperties !== "object") {
++        return undefined;
++    }
++    let chosen;
++    for (const key of Object.keys(firstProperties)) {
++        const values = [];
++        let valid = true;
++        for (const branch of branches) {
++            const property = resolveLocalRef(branch.properties[key], root);
++            let value;
++            if (property && typeof property.const !== "undefined") {
++                value = property.const;
++            }
++            else if (property && Array.isArray(property.enum) && property.enum.length === 1) {
++                value = property.enum[0];
++            }
++            else {
++                valid = false;
++                break;
++            }
++            if (values.some((existing) => existing === value)) {
++                valid = false;
++                break;
++            }
++            values.push(value);
++        }
++        if (valid && values.length === branches.length) {
++            chosen = { key, values };
++            if (key === "kind" || key === "op" || key === "type") {
++                break;
++            }
++        }
++    }
++    return chosen;
++}
++function cleanValidationErrors(errors) {
++    const withoutUnion = errors.filter((error) => error.keyword !== "anyOf" && error.keyword !== "oneOf");
++    const candidates = withoutUnion.length > 0 ? withoutUnion : errors;
++    const cleaned = candidates.filter((error) => {
++        if (error.keyword !== "additionalProperties") {
++            return true;
++        }
++        const basePath = error.instancePath;
++        return !candidates.some(
++            (other) => other !== error && other.instancePath.startsWith(`${basePath}/`),
++        );
++    });
++    return cleaned.length > 0 ? cleaned : errors;
++}
++function combineValidationPath(basePath, relativePath) {
++    if (!relativePath || relativePath === "root") {
++        return basePath || "root";
++    }
++    return basePath ? `${basePath}.${relativePath}` : relativePath;
++}
++function collectDiscriminatedErrors(schema, value, root, basePath = "") {
++    if (!schema || typeof schema !== "object") {
++        return [];
++    }
++    const current = resolveLocalRef(schema, root);
++    const union = Array.isArray(current.anyOf) ? current.anyOf : Array.isArray(current.oneOf) ? current.oneOf : undefined;
++    if (union) {
++        const discriminator = findDiscriminator(union, root);
++        if (!discriminator) {
++            return [];
++        }
++        if (value === null || typeof value !== "object" || Array.isArray(value)) {
++            return [];
++        }
++        const tag = value[discriminator.key];
++        const branchIndex = discriminator.values.findIndex((candidate) => candidate === tag);
++        if (branchIndex < 0) {
++            return [
++                {
++                    path: combineValidationPath(basePath, discriminator.key),
++                    message: `must be one of: ${discriminator.values.map((candidate) => JSON.stringify(candidate)).join(", ")}`,
++                },
++            ];
++        }
++        const branch = dereferenceSchema(union[branchIndex], root);
++        const branchSchema = { ...current, ...branch };
++        delete branchSchema.anyOf;
++        delete branchSchema.oneOf;
++        const branchValidator = getSubSchemaValidator(branchSchema);
++        if (!branchValidator || branchValidator.Check(value)) {
++            return [];
++        }
++        const nested = collectDiscriminatedErrors(branchSchema, value, root, basePath);
++        if (nested.length > 0) {
++            return nested;
++        }
++        return cleanValidationErrors(branchValidator.Errors(value)).map((error) => ({
++            path: combineValidationPath(basePath, formatValidationPath(error)),
++            message: error.message,
++        }));
++    }
++    if (Array.isArray(value) && current.items && typeof current.items === "object" && !Array.isArray(current.items)) {
++        const errors = [];
++        value.forEach((item, index) => {
++            const childPath = basePath ? `${basePath}.${index}` : String(index);
++            errors.push(...collectDiscriminatedErrors(current.items, item, root, childPath));
++        });
++        return errors;
++    }
++    if (value && typeof value === "object" && !Array.isArray(value) && current.properties && typeof current.properties === "object") {
++        const errors = [];
++        for (const [key, childSchema] of Object.entries(current.properties)) {
++            if (!(key in value)) {
++                continue;
++            }
++            const childPath = basePath ? `${basePath}.${key}` : key;
++            errors.push(...collectDiscriminatedErrors(childSchema, value[key], root, childPath));
++        }
++        return errors;
++    }
++    return [];
++}
+ /**
+  * Finds a tool by name and validates the tool call arguments against its TypeBox schema
+  * @param tools Array of tool definitions
+@@ -302,10 +480,13 @@
+     if (validator.Check(args)) {
+         return args;
+     }
+-    const errors = validator
+-        .Errors(args)
+-        .map((error) => `  - ${formatValidationPath(error)}: ${error.message}`)
+-        .join("\n") || "Unknown validation error";
++    const discriminatedErrors = collectDiscriminatedErrors(tool.parameters, args, tool.parameters);
++    const errors =
++        (discriminatedErrors.length > 0
++            ? discriminatedErrors.map((error) => `  - ${error.path}: ${error.message}`).join("\n")
++            : cleanValidationErrors(validator.Errors(args))
++                  .map((error) => `  - ${formatValidationPath(error)}: ${error.message}`)
++                  .join("\n")) || "Unknown validation error";
+     const errorMessage = `Validation failed for tool "${toolCall.name}":\n${errors}\n\nReceived arguments:\n${JSON.stringify(toolCall.arguments, null, 2)}`;
+     throw new Error(errorMessage);
+ }
+--- a/dist/utils/retry.js
++++ b/dist/utils/retry.js
+@@ -51,6 +51,32 @@ const RETRYABLE_PROVIDER_ERROR_PATTERN = buildProviderErrorPattern([
+     "upstream_stream_read_error",
+     "stream was interrupted",
+     "http/?2 stream failed",
++    // Raw Node/Chromium transport errno codes and browser fetch failures.
++    "ECONNREFUSED",
++    "ECONNRESET",
++    "ETIMEDOUT",
++    "ENETUNREACH",
++    "EHOSTUNREACH",
++    "EPIPE",
++    "ECONNABORTED",
++    "ERR_NAME_NOT_RESOLVED",
++    "ERR_INTERNET_DISCONNECTED",
++    "ERR_CONNECTION_RESET",
++    "ERR_CONNECTION_REFUSED",
++    "ERR_CONNECTION_CLOSED",
++    "ERR_CONNECTION_TIMED_OUT",
++    "ERR_STREAM_PREMATURE_CLOSE",
++    "ERR_SOCKET_CLOSED",
++    "net::ERR_",
++    "premature close",
++    "connection closed",
++    "connection reset",
++    "broken pipe",
++    "network is unreachable",
++    "host is unreachable",
++    "unexpected eof",
++    "no such host",
++    "context deadline exceeded",
+     // Network, proxy, and fetch transport failures. This includes OpenAI Codex
+     // raw-fetch failures such as "upstream connect", "connection refused", and
+     // "reset before headers" (#733), plus OpenRouter connection drops (#3317).

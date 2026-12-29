@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
 import {
+  decodePersistedUiState,
   readPersistedUiState,
   writePersistedUiState,
 } from "../../electron/persistence/app-store-persistence";
@@ -16,11 +17,14 @@ for (const invalid of [
   { version: 15, appGlobalModelSettings: { defaultThinkingLevel: "unknown" } },
   { version: 15, futureData: "retain" },
   { version: 15, notificationPreferences: { futureSetting: true } },
+  { version: 19, notificationPreferences: { soundVolume: 4 } },
+  { version: 19, notificationPreferences: { soundVolume: "loud" } },
   { version: 16, lastInteractedAtBySession: { one: 42 } },
   { version: 17, threadGrouping: "priority" },
   { version: 19, extensionFlagsByWorkspace: { ws: { retries: 3 } } },
   { version: 19, extensionFlagsBySession: { "ws:sess": ["plan"] } },
   { version: 19, collapsedWorkspaceIds: ["alpha", 42] },
+  { version: 19, agentPermissionMode: "unrestricted-unknown" },
   [],
 ]) {
   test(`preserves invalid UI state ${JSON.stringify(invalid)}`, async () => {
@@ -34,6 +38,39 @@ for (const invalid of [
     expect(await readFile(path, "utf8")).toBe(original);
   });
 }
+
+test("agent permission modes survive restart without silently accepting an unknown mode", async () => {
+  const path = join(await mkdtemp(join(tmpdir(), "ui-permissions-")), "ui-state.json");
+  for (const agentPermissionMode of ["ask", "auto", "full"] as const) {
+    await writePersistedUiState(path, { agentPermissionMode });
+    expect((await readPersistedUiState(path)).agentPermissionMode).toBe(agentPermissionMode);
+  }
+});
+
+test("subagent settings round-trip and malformed model, effort and maxParallel values are rejected", async () => {
+  const path = join(await mkdtemp(join(tmpdir(), "ui-subagents-")), "ui-state.json");
+  const settings = {
+    modelMode: "model" as const,
+    provider: "strata",
+    modelId: "qwen4-35b-a3b-ud-q6_k_xl",
+    effort: "high" as const,
+    maxParallel: 3,
+  };
+  await writePersistedUiState(path, { subagentSettings: settings });
+  expect((await readPersistedUiState(path)).subagentSettings).toEqual(settings);
+  expect(decodePersistedUiState({ version: 20 }).subagentSettings).toBeUndefined();
+  for (const invalid of [
+    { modelMode: "model", effort: "high", maxParallel: 1 },
+    { modelMode: "inherit", effort: "bogus", maxParallel: 1 },
+    { modelMode: "inherit", effort: "default", maxParallel: 0 },
+    { modelMode: "inherit", effort: "default", maxParallel: 9 },
+    { modelMode: "inherit", effort: "default", maxParallel: 1, extra: true },
+  ]) {
+    expect(() => decodePersistedUiState({ version: 20, subagentSettings: invalid })).toThrow(
+      /Invalid ui-state field subagentSettings/,
+    );
+  }
+});
 
 test("reads v15 ui-state without lastInteractedAt and writes v18", async () => {
   const path = join(await mkdtemp(join(tmpdir(), "ui-state-recency-")), "ui-state.json");
@@ -49,7 +86,7 @@ test("reads v15 ui-state without lastInteractedAt and writes v18", async () => {
     version: number;
     lastInteractedAtBySession: Record<string, string>;
   };
-  expect(written.version).toBe(19);
+  expect(written.version).toBe(20);
   expect(written.lastInteractedAtBySession).toEqual({ "ws:sess": "2026-09-21T12:00:00.000Z" });
 });
 
@@ -67,7 +104,7 @@ test("reads v16 ui-state without threadGrouping and writes the saved choice as v
     version: number;
     threadGrouping: string;
   };
-  expect(written.version).toBe(19);
+  expect(written.version).toBe(20);
   expect(written.threadGrouping).toBe("workspace");
 });
 
@@ -84,6 +121,25 @@ test("extension flag defaults and per-thread flags round-trip through ui-state",
   expect(decoded.extensionFlagsBySession).toEqual({ "ws:sess": { plan: true } });
 });
 
+test("auto-compaction threshold round-trips and clamps into the 50-95 band", async () => {
+  const path = join(await mkdtemp(join(tmpdir(), "ui-state-autocompact-")), "ui-state.json");
+  await writePersistedUiState(path, { autoCompactThresholdPercent: 75 });
+  expect((await readPersistedUiState(path)).autoCompactThresholdPercent).toBe(75);
+
+  expect(
+    decodePersistedUiState({ version: 20, autoCompactThresholdPercent: 10 })
+      .autoCompactThresholdPercent,
+  ).toBe(50);
+  expect(
+    decodePersistedUiState({ version: 20, autoCompactThresholdPercent: 99 })
+      .autoCompactThresholdPercent,
+  ).toBe(95);
+  expect(() =>
+    decodePersistedUiState({ version: 20, autoCompactThresholdPercent: "loud" }),
+  ).toThrow(/Invalid ui-state field autoCompactThresholdPercent/);
+  expect(decodePersistedUiState({ version: 20 }).autoCompactThresholdPercent).toBeUndefined();
+});
+
 test("reads ui-state without folded folders and writes the collapsed ids", async () => {
   const path = join(await mkdtemp(join(tmpdir(), "ui-state-collapsed-")), "ui-state.json");
   await writeFile(path, JSON.stringify({ version: 15, composerDraft: "kept" }));
@@ -93,7 +149,7 @@ test("reads ui-state without folded folders and writes the collapsed ids", async
     version: number;
     collapsedWorkspaceIds: readonly string[];
   };
-  expect(written.version).toBe(19);
+  expect(written.version).toBe(20);
   expect(written.collapsedWorkspaceIds).toEqual(["alpha"]);
   expect((await readPersistedUiState(path)).collapsedWorkspaceIds).toEqual(["alpha"]);
 });

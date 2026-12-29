@@ -18,7 +18,12 @@ test("root e2e delegates to the built, isolated desktop core lane", async () => 
   assert.match(desktop.scripts["test:e2e:core"], /PI_APP_TEST_MODE=background/);
   assert.match(
     desktop.scripts["test:e2e:core"],
-    /playwright test -c apps\/desktop\/playwright\.config\.ts apps\/desktop\/tests\/core$/,
+    /node \.\.\/\.\.\/node_modules\/@playwright\/test\/cli\.js test -c playwright\.config\.ts tests\/core$/,
+  );
+  assert.doesNotMatch(
+    desktop.scripts["test:e2e:core"],
+    /pnpm --dir \.\.\/\.\. exec/,
+    "core e2e must not nest pnpm under cross-env on Windows",
   );
 });
 
@@ -95,7 +100,14 @@ test("the public Electron helper loads through Playwright and the marketing scri
   const smokeSpec = path.join(root, "apps/desktop/tests/core/smoke.spec.ts");
   const result = spawnSync(
     process.execPath,
-    [require.resolve("@playwright/test/cli"), "test", "-c", desktopConfig, smokeSpec, "--list"],
+    [
+      require.resolve("@playwright/test/cli"),
+      "test",
+      "-c",
+      desktopConfig,
+      smokeSpec.split(path.sep).join("/"),
+      "--list",
+    ],
     {
       cwd: root,
       env: { ...process.env, PI_APP_TEST_MODE: "background" },
@@ -178,15 +190,17 @@ test("every desktop spec has a known lane and lane commands cannot mix suites", 
     await readFile(path.join(root, "apps/desktop/package.json"), "utf8"),
   );
   for (const lane of ["core", "live", "native"]) {
-    assert.ok(scripts[`test:e2e:${lane}`].includes(`apps/desktop/tests/${lane}`));
+    assert.ok(
+      scripts[`test:e2e:${lane}`].includes(`apps/desktop/tests/${lane}`) ||
+        scripts[`test:e2e:${lane}`].includes(`tests/${lane}`),
+    );
   }
   assert.match(scripts["test:e2e:core"], /PI_APP_TEST_LANE=core/);
-  assert.equal(scripts["test:e2e:ci:mac"], "pnpm run test:e2e:core");
   for (const [name, command] of Object.entries(scripts)) {
     const match = name.match(/^test:(core|live|native|prod):/);
     if (match) {
       const lane = match[1] === "prod" ? "production" : match[1];
-      for (const pathMatch of command.matchAll(/apps\/desktop\/tests\/(\w+)/g)) {
+      for (const pathMatch of command.matchAll(/(?:apps\/desktop\/)?tests\/(\w+)/g)) {
         assert.equal(pathMatch[1], lane, `${name} selects the wrong lane`);
       }
     }

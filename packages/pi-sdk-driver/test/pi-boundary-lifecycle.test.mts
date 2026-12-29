@@ -10,7 +10,7 @@ import type {
   AgentSessionRuntime,
   ExtensionFactory,
 } from "@earendil-works/pi-coding-agent";
-import type { SessionDriverEvent } from "@pi-gui/session-driver";
+import type { SessionDriverEvent, SessionSnapshot } from "@pi-gui/session-driver";
 import type { SessionFileCatalogStorage } from "@pi-gui/catalogs";
 import { JsonCatalogStore } from "@pi-gui/catalogs/node";
 import { PiSdkDriver } from "../dist/pi-sdk-driver.js";
@@ -63,6 +63,10 @@ async function fixture(
   streamFunction: StreamFunction,
   extension?: ExtensionFactory,
   wrapCatalog?: (catalog: JsonCatalogStore) => SessionFileCatalogStorage,
+  providerBaseUrl = "http://127.0.0.1:9/never-contact",
+  settingsOverrides: Record<string, unknown> = {
+    retry: { enabled: true, maxRetries: 1, baseDelayMs: 1 },
+  },
 ) {
   const root = await mkdtemp(join(tmpdir(), "pi-gui-boundary-lifecycle-"));
   const agentDir = join(root, "agent");
@@ -70,12 +74,18 @@ async function fixture(
   await mkdir(agentDir);
   await mkdir(cwd);
   const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
+  const previousLocalOnly = process.env.PI_GUI_LOCAL_ONLY;
   // SessionSupervisor creates the SessionManager before invoking its factory.
   // Keep that default session-directory resolution inside this test's temp dir.
   process.env.PI_CODING_AGENT_DIR = agentDir;
+  // Lifecycle tests are deterministic under both local-only and mixed fleets;
+  // the cloud goal case must not fail when the launching service exports the toggle.
+  delete process.env.PI_GUI_LOCAL_ONLY;
   t.after(() => {
     if (previousAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
     else process.env.PI_CODING_AGENT_DIR = previousAgentDir;
+    if (previousLocalOnly === undefined) delete process.env.PI_GUI_LOCAL_ONLY;
+    else process.env.PI_GUI_LOCAL_ONLY = previousLocalOnly;
   });
   const fetch = t.mock.method(globalThis, "fetch", async () => {
     throw new Error("Lifecycle regression tests must never use the network");
@@ -88,7 +98,7 @@ async function fixture(
       packages: [],
       compaction: { enabled: false },
       cacheWarming: "off",
-      retry: { enabled: true, maxRetries: 1, baseDelayMs: 1 },
+      ...settingsOverrides,
     }),
   );
   await writeFile(
@@ -96,7 +106,7 @@ async function fixture(
     JSON.stringify({
       providers: {
         "boundary-test": {
-          baseUrl: "http://127.0.0.1:9/never-contact",
+          baseUrl: providerBaseUrl,
           apiKey: "LOCAL_TEST_CANARY",
           api: "openai-completions",
           models: [{ id: "scripted", input: ["text"], contextWindow: 128000, maxTokens: 4096 }],
@@ -346,6 +356,72 @@ await test(
     const final = await h.driver.openSession(h.ref);
     assert.equal(final.status, "idle");
     assert.equal(final.runningRunId, undefined);
+  },
+);
+
+async function assertRetrySnapshot(t: TestContext, providerBaseUrl: string): Promise<void> {
+  let requests = 0;
+  const h = await fixture(
+    t,
+    async (model) => {
+      requests += 1;
+      if (requests === 1) return response(model, "", "503 temporarily unavailable");
+      return response(model, "Recovered after reconnect");
+    },
+    undefined,
+    undefined,
+    providerBaseUrl,
+    { retry: { enabled: true, maxRetries: 5, baseDelayMs: 20, maxAgentDelayMs: 40 } },
+  );
+  await h.driver.sendUserMessage(h.ref, { text: "Retry once" });
+  await h.until(() => h.completions().length > 0);
+  let retrySnapshot: SessionSnapshot | undefined;
+  let retryTimestamp: string | undefined;
+  for (const event of h.events) {
+    if (event.type === "sessionUpdated" && event.snapshot.retry !== undefined) {
+      retrySnapshot = event.snapshot;
+      retryTimestamp = event.timestamp;
+    }
+  }
+  assert.ok(retrySnapshot, "session snapshot carries structured retry status");
+  const retry = retrySnapshot.retry;
+  assert.ok(retry, "retry status is present");
+  assert.equal(retrySnapshot.activityPhase, "retrying");
+  assert.equal(retrySnapshot.status, "running");
+  assert.equal(retry.attempt, 1);
+  assert.equal(retry.maxAttempts, 5);
+  assert.equal(retry.delayMs, 20);
+  assert.equal(retry.reason, "server");
+  assert.equal(retry.scheduledAt, retryTimestamp);
+  assert.equal(
+    h.events.some(
+      (event) =>
+        event.type === "sessionUpdated" &&
+        event.snapshot.retry === undefined &&
+        event.snapshot.status === "running",
+    ),
+    true,
+    "retry status clears after recovery",
+  );
+  const completion = h.completions()[0];
+  assert.ok(completion);
+  assert.equal(completion.snapshot.retry, undefined);
+  assert.equal(completion.snapshot.activityPhase, undefined);
+}
+
+await test(
+  "retry status reports attempt and clears after success for a loopback provider",
+  { timeout: 15000 },
+  async (t) => {
+    await assertRetrySnapshot(t, "http://127.0.0.1:9/never-contact");
+  },
+);
+
+await test(
+  "retry status reports attempt and clears after success for a non-loopback provider",
+  { timeout: 15000 },
+  async (t) => {
+    await assertRetrySnapshot(t, "https://api.example.test/v1");
   },
 );
 
@@ -689,5 +765,105 @@ await test(
       h.driver.archiveSessionIfIdle(h.ref, { lastRunOutcome: "completed" }),
       /last run changed/,
     );
+  },
+);
+
+await test(
+  "a completed run settles with canContinue=false while a settle message still continues",
+  { timeout: 15000 },
+  async (t) => {
+    // The assistant owns the last message of every completed run, so Pi reports
+    // canContinue=false there. A settle gate that requires the flag never fires; a gate
+    // that returns a message continues once.
+    let canContinueAtSettle: boolean | undefined;
+    let requests = 0;
+    const contexts: string[] = [];
+    const h = await fixture(
+      t,
+      (model, context) => {
+        contexts.push(JSON.stringify(context.messages));
+        requests += 1;
+        return response(model, requests === 1 ? "First response" : "Reviewed response");
+      },
+      (pi) => {
+        let nudged = false;
+        pi.on("agent_before_settle", (event) => {
+          if (nudged) return;
+          nudged = true;
+          canContinueAtSettle = event.context.canContinue;
+          return {
+            entries: [
+              {
+                type: "custom_message",
+                customType: "lifecycle-test",
+                content: "Review note",
+                display: false,
+              },
+            ],
+            continue: true,
+          };
+        });
+      },
+    );
+    await h.driver.sendUserMessage(h.ref, { text: "Start" });
+    await h.until(() => h.completions().length > 0);
+    assert.equal(canContinueAtSettle, false);
+    assert.equal(requests, 2, "the settle message still earns one more request");
+    assert.match(contexts[1]!, /Review note/);
+  },
+);
+
+/** The status of the newest goal entry on the session branch. */
+function goalStatus(h: Awaited<ReturnType<typeof fixture>>) {
+  const goals = h.runtime.session.sessionManager
+    .getBranch()
+    .filter((entry) => entry.type === "custom" && entry.customType === "pi-gui.goal.v1");
+  return String((goals.at(-1)?.data as { status?: string } | undefined)?.status);
+}
+
+/** A /goal whose model only ever answers "Done.": nothing in the run counts as progress. */
+async function finishedGoal(t: TestContext, providerBaseUrl?: string) {
+  let requests = 0;
+  const contexts: string[] = [];
+  const h = await fixture(
+    t,
+    (model, context) => {
+      requests += 1;
+      contexts.push(JSON.stringify(context.messages));
+      return response(model, "Done.");
+    },
+    undefined,
+    undefined,
+    providerBaseUrl,
+  );
+  await h.driver.sendUserMessage(h.ref, { text: "/goal Verify the marker." });
+  await h.until(() => h.completions().length > 0);
+  return {
+    requests,
+    continued: contexts.some((context) => context.includes("Goal remains active:")),
+    status: goalStatus(h),
+  };
+}
+
+await test(
+  "a goal continues a finished run on a local model until the progress budget blocks it",
+  { timeout: 20000 },
+  async (t) => {
+    // Three finished turns without a change or a check: two continuations, then the blocker.
+    const goal = await finishedGoal(t);
+    assert.equal(goal.requests, 3);
+    assert.equal(goal.continued, true);
+    assert.equal(goal.status, "blocked");
+  },
+);
+
+await test(
+  "a goal continues a finished run on a cloud model with the same budget",
+  { timeout: 20000 },
+  async (t) => {
+    const goal = await finishedGoal(t, "https://models.example.invalid/v1");
+    assert.equal(goal.requests, 3);
+    assert.equal(goal.continued, true);
+    assert.equal(goal.status, "blocked");
   },
 );

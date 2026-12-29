@@ -16,6 +16,7 @@ export function useExtensionCardActions({
   composerDraftRef,
   setComposerDraft,
   focusComposer,
+  onMessageSent,
 }: {
   readonly api: PiDesktopApi | undefined;
   readonly target: SessionRef | null;
@@ -23,12 +24,16 @@ export function useExtensionCardActions({
   readonly composerDraftRef: RefObject<string>;
   readonly setComposerDraft: (draft: string) => void;
   readonly focusComposer: () => void;
+  /** Called once a card's answer was accepted for sending, so the chat can follow it. */
+  readonly onMessageSent?: () => void;
 }): RunExtensionAction {
   const targetRef = useRef(target);
   targetRef.current = target;
   // App's helper changes identity every render; a ref keeps the returned callback stable.
   const focusComposerRef = useRef(focusComposer);
   focusComposerRef.current = focusComposer;
+  const onMessageSentRef = useRef(onMessageSent);
+  onMessageSentRef.current = onMessageSent;
   return useCallback(
     (action: ExtensionAction) => {
       const clickedTarget = targetRef.current;
@@ -40,6 +45,14 @@ export function useExtensionCardActions({
           if (effect.kind === "openFile") {
             const line = effect.line ?? 1;
             openWorkspaceFileLine({ path: effect.path, line, endLine: line });
+            return;
+          }
+          if (effect.kind === "send") {
+            // The message is accepted; move the transcript to the end so the user sees it.
+            onMessageSentRef.current?.();
+            void api.submitComposer(effect.text).catch((error: unknown) => {
+              console.error("[renderer] card send failed", error);
+            });
             return;
           }
           const draft = composerDraftRef.current ?? "";

@@ -6,7 +6,6 @@ import { BUILTIN_TOOL_ENTRIES } from "../workbench/builtin-tools";
 import type { SettingsSection } from "../settings/settings-view";
 import { sectionTitle } from "../settings/settings-sections";
 import {
-  ClockIcon,
   ExtensionIcon,
   FileIcon,
   FolderIcon,
@@ -33,7 +32,6 @@ export interface PaletteAction {
 
 /** "Settings" itself opens General. */
 const SETTINGS_SECTIONS: readonly SettingsSection[] = [
-  "appearance",
   "notifications",
   "shortcuts",
   "providers",
@@ -56,7 +54,6 @@ export interface PaletteActionContext {
   readonly openSettings: (section: SettingsSection) => void;
   readonly openSkills: () => void;
   readonly openExtensions: () => void;
-  readonly openScheduledTasks: () => void;
   readonly toggleSidebar: () => void;
   /** Shows the tool in the side panel, or hides the panel when that tool is already showing. */
   readonly toggleTool: (kind: BuiltinToolKind) => void;
@@ -151,12 +148,6 @@ export function buildPaletteActions(context: PaletteActionContext): readonly Pal
       run: context.toggleSidebar,
     });
   }
-  actions.push({
-    id: "scheduled-tasks",
-    title: "Scheduled tasks",
-    icon: <ClockIcon />,
-    run: context.openScheduledTasks,
-  });
   if (context.hasWorkspace) {
     actions.push(
       { id: "skills", title: "Skills", icon: <SkillIcon />, run: context.openSkills },

@@ -99,6 +99,72 @@ export default function ciCards(pi) {
       });
     },
   });
+  pi.registerCommand("checklist-card", {
+    description: "Show task-checklist criteria as a card",
+    handler: async () => {
+      pi.appendEntry("pi-gui.card", {
+        key: "readiness-demo",
+        title: "Task checks",
+        subtitle: "1/2 verified",
+        tone: "neutral",
+        rows: [
+          { label: "The build passes", value: "verified" },
+          { label: "The tests pass", value: "pending · waiting for CI" },
+        ],
+      });
+    },
+  });
+  pi.registerCommand("long-checklist-card", {
+    description: "Show task-checklist criteria with very long text",
+    handler: async () => {
+      pi.appendEntry("pi-gui.card", {
+        key: "readiness-long-text-demo",
+        title: "Long text checks",
+        subtitle: "layout stress test",
+        tone: "neutral",
+        rows: [
+          {
+            label: "Verify that the build passes on every supported platform and architecture including Windows x64, Windows ARM64, macOS x64, macOS ARM64, Linux x64 and Linux ARM64 without regressing the bundle size budget",
+            value: "pending · The CI pipeline is still running the full test suite across all platforms and architectures and this criterion cannot be marked as verified until every single job completes successfully and the coverage threshold is met",
+          },
+          {
+            label: "SupercalifragilisticexpialidociousAntidisestablishmentarianismPneumonoultramicroscopicsilicovolcanoconiosis",
+            value: "blocked · waiting",
+          },
+        ],
+      });
+    },
+  });
+  pi.registerCommand("meta-rows-card", {
+    description: "A checklist with localized stage/next rows",
+    handler: async () => {
+      pi.appendEntry("pi-gui.card", {
+        key: "readiness-meta-demo",
+        title: "Task checks",
+        subtitle: "Meta rows",
+        tone: "neutral",
+        rows: [
+          { label: "The build passes", value: "verified", kind: "criterion" },
+          { label: "Следующий шаг", value: "Run task-readiness", kind: "next" },
+        ],
+      });
+    },
+  });
+  pi.registerCommand("meta-rows-blocked-card", {
+    description: "A checklist with a problem and localized stage/next rows",
+    handler: async () => {
+      pi.appendEntry("pi-gui.card", {
+        key: "readiness-meta-blocked-demo",
+        title: "Task checks",
+        subtitle: "Meta rows with a problem",
+        tone: "neutral",
+        rows: [
+          { label: "The tests pass", value: "blocked · flaky", kind: "criterion" },
+          { label: "Следующий шаг", value: "Rerun the flaky test", kind: "next" },
+        ],
+      });
+    },
+  });
   pi.registerCommand("broken-card", {
     description: "Append a card with no title",
     handler: async () => {

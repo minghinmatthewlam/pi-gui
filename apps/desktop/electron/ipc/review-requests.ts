@@ -5,6 +5,8 @@ import {
   decodeReviewFileInput,
   decodeSetReviewFileReviewedInput,
   decodeChangeReviewFileStageInput,
+  decodeChangeReviewHunkInput,
+  decodeChangeReviewWholeInput,
 } from "../../contracts/review";
 import type { ReviewOwner } from "../workbench/review-owner";
 import type { MainFrameHandler } from "./main-frame-ipc";
@@ -16,6 +18,9 @@ export type ReviewRequestsOwner = Pick<
   | "getReviewFile"
   | "setReviewFileReviewed"
   | "changeReviewFileStage"
+  | "changeReviewHunk"
+  | "revertReviewFile"
+  | "changeReviewWhole"
 >;
 
 export function registerReviewRequests(handle: MainFrameHandler, owner: ReviewRequestsOwner): void {
@@ -27,5 +32,14 @@ export function registerReviewRequests(handle: MainFrameHandler, owner: ReviewRe
   );
   handle(desktopIpc.changeReviewFileStage, decodeChangeReviewFileStageInput, (input) =>
     owner.changeReviewFileStage(input),
+  );
+  handle(desktopIpc.changeReviewHunk, decodeChangeReviewHunkInput, (input) =>
+    owner.changeReviewHunk(input),
+  );
+  handle(desktopIpc.revertReviewFile, decodeReviewFileInput, (input) =>
+    owner.revertReviewFile(input),
+  );
+  handle(desktopIpc.changeReviewWhole, decodeChangeReviewWholeInput, (input) =>
+    owner.changeReviewWhole(input),
   );
 }

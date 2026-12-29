@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { desktopIpc } from "../../contracts/ipc";
 import {
+  openSecondarySurface,
   HYDRATE_TEST_SENTINEL,
   createNamedThread,
   desktopShortcut,
@@ -82,12 +83,12 @@ test("every screen has window controls on Linux and none elsewhere", async () =>
     await expectWindowControls(window);
     await window.getByRole("button", { name: "Back to app" }).click();
 
-    await window.getByRole("button", { name: "Skills", exact: true }).click();
+    await openSecondarySurface(window, "Skills");
     await expect(window.getByTestId("skills-surface")).toBeVisible();
     await expectWindowControls(window);
     await window.getByRole("button", { name: "Back to app" }).click();
 
-    await window.getByRole("button", { name: "Extensions", exact: true }).click();
+    await openSecondarySurface(window, "Extensions");
     await expect(window.getByTestId("extensions-surface")).toBeVisible();
     await expectWindowControls(window);
     await window.getByRole("button", { name: "Back to app" }).click();

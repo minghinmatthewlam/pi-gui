@@ -2,7 +2,9 @@ import { randomUUID } from "node:crypto";
 import type {
   ExtensionFlagValues,
   SessionConfig,
+  SessionRetryStatus,
   SessionRunOutcome,
+  SessionSnapshot,
   SessionUsageSnapshot,
 } from "@pi-gui/session-driver";
 import {
@@ -31,10 +33,9 @@ export interface PendingAutoTitle {
   readonly cancel: () => void;
 }
 
-export interface QueuedComposerEditState {
-  readonly messageId: string;
-  readonly restoreDraft: string;
-  readonly restoreAttachments: readonly ComposerAttachment[];
+export interface PendingComposerSuggestion {
+  readonly requestToken: string;
+  readonly cancel: () => void;
 }
 
 /**
@@ -45,10 +46,12 @@ export interface QueuedComposerEditState {
  */
 export class SessionStateMap {
   readonly transcriptCache = new Map<string, readonly TranscriptMessage[]>();
+  readonly transcriptAccessAtBySession = new Map<string, number>();
   readonly composerDraftsBySession = new Map<string, string>();
   readonly composerAttachmentsBySession = new Map<string, ComposerAttachment[]>();
   readonly queuedComposerMessagesBySession = new Map<string, QueuedComposerMessage[]>();
-  readonly queuedComposerEditsBySession = new Map<string, QueuedComposerEditState>();
+  /** Steer messages shown optimistically before pi confirms their start (or Stop drops them). */
+  readonly optimisticQueuedComposerMessagesBySession = new Map<string, QueuedComposerMessage[]>();
   readonly sessionConfigBySession = new Map<string, SessionConfig>();
   readonly lastViewedAtBySession = new Map<string, string>();
   readonly lastInteractedAtBySession = new Map<string, string>();
@@ -64,8 +67,16 @@ export class SessionStateMap {
   readonly runMetricsBySession = new Map<string, RunMetrics>();
   readonly sessionCommandsBySession = new Map<string, RuntimeCommandRecord[]>();
   readonly sessionUsageBySession = new Map<string, SessionUsageSnapshot>();
+  /** One contextual next-step ghost hint per session; ephemeral, never persisted. */
+  readonly composerSuggestionBySession = new Map<string, string>();
+  readonly pendingComposerSuggestionBySession = new Map<string, PendingComposerSuggestion>();
   /** The driver's lastRunOutcome from the newest snapshot seen for each session. */
   readonly lastRunOutcomeBySession = new Map<string, SessionRunOutcome>();
+  readonly activityPhaseBySession = new Map<
+    string,
+    NonNullable<SessionSnapshot["activityPhase"]>
+  >();
+  readonly retryBySession = new Map<string, SessionRetryStatus>();
   readonly extensionUiBySession = new Map<string, MutableSessionExtensionUiState>();
   readonly pendingAutoTitleBySession = new Map<string, PendingAutoTitle>();
   readonly loadedTranscriptKeys = new Set<string>();
@@ -97,7 +108,7 @@ export class SessionStateMap {
       this.composerDraftsBySession,
       this.composerAttachmentsBySession,
       this.queuedComposerMessagesBySession,
-      this.queuedComposerEditsBySession,
+      this.optimisticQueuedComposerMessagesBySession,
       this.sessionConfigBySession,
       this.lastViewedAtBySession,
       this.lastInteractedAtBySession,
@@ -111,7 +122,11 @@ export class SessionStateMap {
       this.runMetricsBySession,
       this.sessionCommandsBySession,
       this.sessionUsageBySession,
+      this.composerSuggestionBySession,
+      this.pendingComposerSuggestionBySession,
       this.lastRunOutcomeBySession,
+      this.activityPhaseBySession,
+      this.retryBySession,
       this.extensionUiBySession,
       this.pendingAutoTitleBySession,
     ];
@@ -165,7 +180,7 @@ export class SessionStateMap {
     this.composerDraftsBySession.delete(key);
     this.composerAttachmentsBySession.delete(key);
     this.queuedComposerMessagesBySession.delete(key);
-    this.queuedComposerEditsBySession.delete(key);
+    this.optimisticQueuedComposerMessagesBySession.delete(key);
     this.sessionConfigBySession.delete(key);
     this.lastViewedAtBySession.delete(key);
     this.lastInteractedAtBySession.delete(key);
@@ -175,12 +190,50 @@ export class SessionStateMap {
     this.sessionErrorsBySession.delete(key);
     this.sessionCommandsBySession.delete(key);
     this.sessionUsageBySession.delete(key);
+    const pendingComposerSuggestion = this.pendingComposerSuggestionBySession.get(key);
+    this.pendingComposerSuggestionBySession.delete(key);
+    pendingComposerSuggestion?.cancel();
+    this.composerSuggestionBySession.delete(key);
     this.lastRunOutcomeBySession.delete(key);
+    this.activityPhaseBySession.delete(key);
+    this.retryBySession.delete(key);
     this.extensionUiBySession.delete(key);
     this.pendingAutoTitleBySession.delete(key);
     pendingAutoTitle?.cancel();
+    this.transcriptAccessAtBySession.delete(key);
     this.loadedTranscriptKeys.delete(key);
     this.transcriptCache.delete(key);
+  }
+
+  /** Touch the resident-transcript clock used by evictIdleTranscripts. */
+  touchTranscript(key: string): void {
+    this.transcriptAccessAtBySession.set(key, Date.now());
+  }
+
+  /** Drop the heavy transcript payload only; light per-session state stays. */
+  evictTranscript(key: string): void {
+    this.transcriptAccessAtBySession.delete(key);
+    this.loadedTranscriptKeys.delete(key);
+    this.transcriptCache.delete(key);
+  }
+
+  /**
+   * Resident-memory guard: transcripts for sessions that were not viewed or run
+   * recently are dropped; they reload from the driver on next view. `keep` holds
+   * keys that must stay resident (selected session, running sessions).
+   */
+  evictIdleTranscripts(activeKeys: Set<string>, keep: Set<string>, maxIdleMs: number): string[] {
+    const evicted: string[] = [];
+    const now = Date.now();
+    for (const key of this.loadedTranscriptKeys) {
+      if (keep.has(key) || !activeKeys.has(key)) continue;
+      const at = this.transcriptAccessAtBySession.get(key) ?? 0;
+      if (now - at >= maxIdleMs) {
+        this.evictTranscript(key);
+        evicted.push(key);
+      }
+    }
+    return evicted;
   }
 }
 

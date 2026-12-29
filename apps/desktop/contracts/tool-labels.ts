@@ -94,3 +94,55 @@ export function truncate(value: string, limit = 160): string {
   }
   return `${normalized.slice(0, limit - 1)}…`;
 }
+
+/** A call that uses a skill or an MCP server rather than ordinary file work. */
+export interface ToolUsageLabel {
+  readonly kind: "skill" | "mcp";
+  /** The row's whole label, always English so these rows read the same in every locale. */
+  readonly label: string;
+}
+
+/** `<skills>/<name>/SKILL.md`, as pi, Claude and Codex lay skills out. */
+const SKILL_FILE = /(?:^|\/)skills\/([^/]+)\/SKILL\.md$/i;
+
+/** MCP resource tools pi registers beside the `mcp__<server>__<tool>` calls. */
+const MCP_RESOURCE_TOOLS = new Set([
+  "list_mcp_resources",
+  "list_mcp_resource_templates",
+  "read_mcp_resource",
+]);
+
+/**
+ * The skill a `read` call loads, or the server and tool an MCP call reaches, as its own row label.
+ * The transcript draws these calls apart from grouped commands, so the user can see that a skill
+ * or MCP server was used rather than a plain file read. Undefined for every other call.
+ */
+export function toolUsageLabel(toolName: string, input: unknown): ToolUsageLabel | undefined {
+  if (toolName === "read") {
+    const path = toolInputPath(input).replaceAll("\\", "/");
+    const skill = SKILL_FILE.exec(path)?.[1];
+    return skill ? { kind: "skill", label: `Using skill: ${skill}` } : undefined;
+  }
+  const mcp = mcpUsageTarget(toolName);
+  return mcp ? { kind: "mcp", label: `Using MCP: ${mcp}` } : undefined;
+}
+
+function toolInputPath(input: unknown): string {
+  if (typeof input !== "object" || input === null) return "";
+  const record = input as Record<string, unknown>;
+  for (const key of ["file_path", "filePath", "path", "filename"]) {
+    const value = record[key];
+    if (typeof value === "string" && value.trim()) return value.trim();
+  }
+  return "";
+}
+
+/** `<server>/<tool>` for a pi MCP tool name, or the resource tool's own name. */
+function mcpUsageTarget(toolName: string): string | undefined {
+  if (MCP_RESOURCE_TOOLS.has(toolName)) return toolName;
+  if (!toolName.startsWith("mcp__")) return undefined;
+  const rest = toolName.slice("mcp__".length);
+  if (!rest) return undefined;
+  const separator = rest.indexOf("__");
+  return separator > 0 ? `${rest.slice(0, separator)}/${rest.slice(separator + 2)}` : rest;
+}

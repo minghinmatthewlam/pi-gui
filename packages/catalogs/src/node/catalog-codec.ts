@@ -1,4 +1,4 @@
-import { sessionKey } from "@pi-gui/session-driver";
+import { sessionKey, type SessionQueuedMessage } from "@pi-gui/session-driver";
 import type { WorkspaceCatalogEntry, SessionCatalogEntry, WorktreeCatalogEntry } from "../types.js";
 
 export type CatalogFileState = {
@@ -101,7 +101,19 @@ function isSessionEntry(value: unknown): value is SessionCatalogEntry {
     isRecord(value.sessionRef) &&
     hasStrings(value.sessionRef, ["workspaceId", "sessionId"]) &&
     value.sessionRef.workspaceId === value.workspaceId &&
-    (value.status === "idle" || value.status === "running" || value.status === "failed")
+    (value.status === "idle" || value.status === "running" || value.status === "failed") &&
+    (value.queuedMessages === undefined ||
+      (Array.isArray(value.queuedMessages) && value.queuedMessages.every(isQueuedMessage)))
+  );
+}
+
+function isQueuedMessage(value: unknown): value is SessionQueuedMessage {
+  return (
+    isRecord(value) &&
+    hasStrings(value, ["id", "text", "createdAt", "updatedAt"]) &&
+    (value.mode === "steer" || value.mode === "followUp") &&
+    (value.attachments === undefined ||
+      (Array.isArray(value.attachments) && value.attachments.every(isRecord)))
   );
 }
 
@@ -131,6 +143,16 @@ export function cloneSessionEntry(entry: SessionCatalogEntry): SessionCatalogEnt
   return {
     ...entry,
     sessionRef: { ...entry.sessionRef },
+    ...(entry.queuedMessages
+      ? {
+          queuedMessages: entry.queuedMessages.map((message) => ({
+            ...message,
+            ...(message.attachments
+              ? { attachments: message.attachments.map((attachment) => ({ ...attachment })) }
+              : {}),
+          })),
+        }
+      : {}),
   };
 }
 

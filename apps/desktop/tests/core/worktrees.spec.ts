@@ -134,7 +134,8 @@ test("scopes worktree creation and startup collection to the active profile", as
       const rootWorkspace = await waitForWorkspaceByPath(window, workspacePath);
       await addWorkspaceViaIpc(window, legacyWorktree);
       const legacyWorkspace = await waitForWorkspaceByPath(window, canonicalLegacyWorktree);
-      expect(legacyWorkspace.kind).toBe("worktree");
+      expect(legacyWorkspace.kind).toBe("primary");
+      await chooseThreadGrouping(window, "workspace");
 
       await window
         .getByRole("button", { name: `Workspace actions for ${rootWorkspace.name}` })
@@ -190,7 +191,7 @@ test("scopes worktree creation and startup collection to the active profile", as
       const legacyWorkspace = await waitForWorkspaceByPath(window, canonicalLegacyWorktree);
       expect(rememberedProfileAWorktree.kind).toBe("worktree");
       expect(await pathExists(rememberedProfileAWorktree.path)).toBe(true);
-      expect(legacyWorkspace.kind).toBe("worktree");
+      expect(legacyWorkspace.kind).toBe("primary");
       await window.evaluate(async (workspaceId) => {
         await globalThis.window.piApp.selectWorkspace(workspaceId);
       }, legacyWorkspace.id);
@@ -351,6 +352,7 @@ test("a git worktree the user opens is its own folder and nests the worktrees ma
     const root = await waitForWorkspaceByPath(window, workspacePath);
     const checkout = await waitForWorkspaceByPath(window, checkoutPath);
     expect(checkout.kind).toBe("primary");
+    await chooseThreadGrouping(window, "workspace");
     for (const folder of [root, checkout]) {
       await expect(
         window

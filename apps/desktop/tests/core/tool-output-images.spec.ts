@@ -91,8 +91,8 @@ test("shows images a tool returned in its row, not their base64 text", async () 
     expect(requests).toEqual([]);
 
     await tool.locator(".timeline-tool__header").click();
-    const body = tool.locator(".timeline-tool__pre");
-    await expect(body).toContainText("[image/png image]");
+    const body = tool.getByTestId("timeline-tool-output");
+    await expect(body).toContainText("Read image file [image/png]");
     await expect(body).not.toContainText(PNG_BASE64.slice(0, 24));
 
     await thumb.click();

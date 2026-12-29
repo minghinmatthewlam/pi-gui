@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { SessionRef } from "@pi-gui/session-driver/types";
 import type { PiDesktopApi } from "../../../../contracts/ipc";
 import type { TurnChangeSummary } from "../../../../contracts/review";
+
+export type LoadTurnFileDiff = (turn: TurnChangeSummary, path: string) => Promise<string | null>;
 import type { useWorkbench } from "../../workbench/use-workbench";
 
 const NO_TURNS: readonly TurnChangeSummary[] = [];
@@ -52,9 +54,33 @@ export function useTurnChanges({
     workbenchRef.current.openTool({ kind: "changes" });
   }, []);
 
+  // Same two-step the Changes panel uses (getReview for the turn scope, then the
+  // file patch), so the card can expand a file's diff inline without opening it.
+  const loadTurnFileDiff = useCallback(
+    async (turn: TurnChangeSummary, path: string): Promise<string | null> => {
+      if (!api || !target) return null;
+      try {
+        const review = await api.getReview({
+          target,
+          checkoutId: turn.checkoutId,
+          scope: { kind: "turn", checkpointId: turn.checkpointId },
+        });
+        if (review.state !== "available") return null;
+        const file = review.files.find((entry) => entry.path === path);
+        if (!file) return null;
+        const fileResult = await api.getReviewFile({ reviewId: review.reviewId, fileId: file.id });
+        return fileResult.state === "available" ? fileResult.patch || null : null;
+      } catch {
+        return null;
+      }
+    },
+    [api, target],
+  );
+
   return {
     turns: loaded && target && sameTarget(loaded.target, target) ? loaded.turns : NO_TURNS,
     openTurnChange,
+    loadTurnFileDiff,
   };
 }
 

@@ -32,6 +32,7 @@ test("caps each time bucket at five and hides workspace headers", async () => {
 
   try {
     const window = await harness.firstWindow();
+    await chooseThreadGrouping(window, "time");
     const workspaceA = await waitForWorkspaceByPath(window, workspaceAPath);
     const workspaceB = await waitForWorkspaceByPath(window, workspaceBPath);
     await createHistoryThreads(window, workspaceA.id, numberedThreadTitles("A", 6));
@@ -68,6 +69,7 @@ test("does not bump Today when a thread is opened", async () => {
 
   try {
     const window = await harness.firstWindow();
+    await chooseThreadGrouping(window, "time");
     const workspace = await waitForWorkspaceByPath(window, workspacePath);
     await createHistoryThreads(window, workspace.id, ["Older today", "Newest today"]);
 
@@ -102,6 +104,7 @@ test("bumps a sent thread to the top of Today", async () => {
 
   try {
     const window = await harness.firstWindow();
+    await chooseThreadGrouping(window, "time");
     const workspace = await waitForWorkspaceByPath(window, workspacePath);
     await createHistoryThreads(window, workspace.id, ["Older today", "Newest today"]);
     await expectTodayTitles(window, ["Newest today", "Older today"]);
@@ -141,6 +144,7 @@ test("selects pinned threads first with 1-9 and paints badges while the modifier
 
   try {
     const window = await harness.firstWindow();
+    await chooseThreadGrouping(window, "time");
     const workspace = await waitForWorkspaceByPath(window, workspacePath);
     await createHistoryThreads(window, workspace.id, ["Alpha", "Bravo", "Charlie"]);
     await expectShortcutBadges(window, ["Charlie", "Bravo", "Alpha"]);
@@ -237,6 +241,7 @@ test("groups seeded Last 7 Days, Last 30 Days, and Older threads", async () => {
 
   try {
     const window = await firstRun.firstWindow();
+    await chooseThreadGrouping(window, "time");
     const workspaceA = await waitForWorkspaceByPath(window, workspaceAPath);
     const workspaceB = await waitForWorkspaceByPath(window, workspaceBPath);
     await createHistoryThreads(window, workspaceA.id, ["Today thread", "Week thread"]);
@@ -282,6 +287,7 @@ test("groups seeded Last 7 Days, Last 30 Days, and Older threads", async () => {
   const secondRun = await launchDesktop(userDataDir, { testMode: "background" });
   try {
     const window = await secondRun.firstWindow();
+    await chooseThreadGrouping(window, "time");
     await waitForWorkspaceByPath(window, workspaceAPath);
     await expect(recencySection(window, "Today").locator(".session-row__title")).toHaveText([
       "Today thread",
@@ -347,6 +353,7 @@ test("caps a long Last 7 Days bucket and sorts the folder by last send", async (
 
   try {
     const window = await firstRun.firstWindow();
+    await chooseThreadGrouping(window, "time");
     const workspace = await waitForWorkspaceByPath(window, workspacePath);
     workspaceName = workspace.name;
     await createHistoryThreads(window, workspace.id, titles);
@@ -396,6 +403,7 @@ test("caps a long Last 7 Days bucket and sorts the folder by last send", async (
   const secondRun = await launchDesktop(userDataDir, { testMode: "background" });
   try {
     const window = await secondRun.firstWindow();
+    await chooseThreadGrouping(window, "time");
     await waitForWorkspaceByPath(window, workspacePath);
     const week = recencySection(window, "Last 7 Days");
     await expect(week.locator(".session-row__title")).toHaveText([

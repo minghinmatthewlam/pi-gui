@@ -137,7 +137,11 @@ test("adds singleton tool tabs, closes to a neighbor, and keeps an empty chooser
     const terminal = window.getByTestId("integrated-terminal");
     await expect(terminal).toBeVisible();
     await terminal.locator(".xterm").click();
-    await window.keyboard.type("printf 'WORKBENCH_'\"READY\\n\"; pwd");
+    await window.keyboard.type(
+      process.platform === "win32"
+        ? "Write-Output ('WORKBENCH_' + 'READY'); Get-Location"
+        : "printf 'WORKBENCH_'\"READY\\n\"; pwd",
+    );
     await window.keyboard.press("Enter");
     await expect(terminal.locator(".xterm-rows")).toContainText("WORKBENCH_READY");
     await captureToolWidths(harness, window, testInfo, "Terminal");
@@ -425,7 +429,9 @@ test("closing the Terminal view preserves its live shell", async () => {
     const terminal = window.getByTestId("integrated-terminal");
     await terminal.locator(".xterm").click();
     await window.keyboard.type(
-      "export PI_GUI_WORKBENCH_CANARY=retained; printf 'SHELL_'\"READY\\n\"",
+      process.platform === "win32"
+        ? "$env:PI_GUI_WORKBENCH_CANARY='retained'; Write-Output ('SHELL_' + 'READY')"
+        : "export PI_GUI_WORKBENCH_CANARY=retained; printf 'SHELL_'\"READY\\n\"",
     );
     await window.keyboard.press("Enter");
     await expect(terminal.locator(".xterm-rows")).toContainText("SHELL_READY");
@@ -434,7 +440,11 @@ test("closing the Terminal view preserves its live shell", async () => {
     await expectActiveTool(window, "Review");
     await addTool(window, "Terminal");
     await terminal.locator(".xterm").click();
-    await window.keyboard.type("printf 'SHELL_%s\\n' \"$PI_GUI_WORKBENCH_CANARY\"");
+    await window.keyboard.type(
+      process.platform === "win32"
+        ? "Write-Output ('SHELL_' + $env:PI_GUI_WORKBENCH_CANARY)"
+        : "printf 'SHELL_%s\\n' \"$PI_GUI_WORKBENCH_CANARY\"",
+    );
     await window.keyboard.press("Enter");
     await expect(terminal.locator(".xterm-rows")).toContainText("SHELL_retained");
     await expect(window.getByTestId("terminal-tab")).toHaveCount(1);
@@ -494,9 +504,11 @@ test("keeps one resizable width across tools, chooser, tasks, and restart", asyn
       Math.round((await window.getByTestId("workbench").boundingBox())!.width);
     await expect.poll(panelWidth).toBe(440);
     const handle = window.getByRole("separator", { name: "Side panel width" });
+    await handle.hover();
     const start = (await handle.boundingBox())!;
     await window.mouse.move(start.x + 3, start.y + 160);
     await window.mouse.down();
+    await expect(handle).toHaveAttribute("data-resizing", "true");
     await window.mouse.move(start.x - 97, start.y + 160, { steps: 10 });
     await window.mouse.up();
     await expect.poll(panelWidth).toBe(540);
@@ -517,9 +529,9 @@ test("keeps one resizable width across tools, chooser, tasks, and restart", asyn
     expect(title.y).toBeLessThan(48);
     expect(toggle.x).toBeGreaterThan(add.x);
     await expect(window.getByTestId("topbar").getByRole("heading", { name: TASK_A })).toBeVisible();
-    await window.getByTestId("thread-header-menu").click();
-    await expect(window.locator('[data-thread-action="scheduled-task"]')).toBeVisible();
-    await window.getByTestId("thread-header-menu").click();
+    await window.locator(".session-row--active").click({ button: "right" });
+    await expect(window.locator('[data-thread-action="copy-session-id"]')).toBeVisible();
+    await window.keyboard.press("Escape");
     await window.getByTestId("toggle-side-panel").click();
     await expect(window.getByTestId("workbench")).toHaveCount(0);
     await window.getByTestId("toggle-side-panel").click();
@@ -583,14 +595,16 @@ test("shows and selects GPT-6 Sol from the upgraded Pi model catalog", async ({}
     await selectSession(window, TASK_A);
     const badge = window.locator(".composer__bar .model-selector__badge").first();
     await badge.click();
-    const dropdown = window.locator(".composer__bar .model-selector__dropdown").first();
+    const panelModel = window.locator(".composer__bar").getByTestId("effort-panel-model");
+    if ((await panelModel.count()) > 0) await panelModel.click();
+    const dropdown = window
+      .locator(".composer__bar .model-selector__dropdown:not(.effort-panel)")
+      .first();
     await expect(dropdown).toContainText("GPT-6 Sol");
     await expect(dropdown).toContainText("GPT-6 Luna");
     await dropdown.getByRole("button", { name: /GPT-6 Sol/ }).click();
-    await expect(badge).toHaveText("openai:gpt-6-sol");
-    await expect(
-      window.locator(".composer").getByRole("button", { name: "medium", exact: true }),
-    ).toBeVisible();
+    await expect(badge).toContainText("gpt-6-sol");
+    await expect(window.locator(".composer").getByTestId("effort-badge")).toHaveText("Medium");
     await window.screenshot({ path: testInfo.outputPath("gpt-6-sol-selected.png") });
   } finally {
     await harness.close();

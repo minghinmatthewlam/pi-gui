@@ -1,15 +1,32 @@
-// Turns assistant text into a workspace file plus a line span. This module does
-// not read the disk; a click later asks readWorkspaceFile whether the file exists.
+// Links workspace files and directories, with optional line spans. This module
+// does not read disk; a click later asks the host to validate the target.
 
 export interface WorkspaceFileLine {
   readonly path: string;
-  readonly line: number;
-  readonly endLine: number;
+  readonly line?: number;
+  readonly endLine?: number;
 }
 
 const FILE_LINE_PATTERN = /^(.*?)(?::(\d+)(?:-(\d+)|:(\d+))?|#L(\d+))$/;
 const PATH_START = /^[\p{L}\p{N}./_~@]$/u;
 const LINE_NUMBER = /^[1-9]\d{0,6}$/;
+
+// Bare website names must not become file buttons. Keep source/document
+// extensions (.md, .rs, .cs, etc.) as files; ./ forces a local interpretation.
+function webDomainUrl(raw: string): string | null {
+  if (
+    !/^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+(?:com|org|net|io|dev|ai|app|edu|gov|ru|co|uk|de|fr|us|me|info|biz|online|site|tech|cloud|tools)(?:[/?#]|$)/i.test(
+      raw,
+    )
+  )
+    return null;
+  try {
+    const url = new URL(`https://${raw}`);
+    return url.username || url.password ? null : url.href;
+  } catch {
+    return null;
+  }
+}
 
 interface MarkdownNode {
   type: string;
@@ -24,9 +41,16 @@ interface MarkdownNode {
 export function parseWorkspaceFileLine(
   raw: string,
   workspacePath: string | null,
+  allowSpaces = false,
 ): WorkspaceFileLine | null {
   const trimmed = raw.trim();
-  if (!trimmed || /\s/.test(trimmed) || trimmed.includes("\\") || trimmed.includes("://")) {
+  if (webDomainUrl(trimmed)) return null;
+  if (
+    !trimmed ||
+    (!allowSpaces && /\s/.test(trimmed)) ||
+    /[\u0000-\u001f\u007f]/.test(trimmed) ||
+    trimmed.includes("://")
+  ) {
     return null;
   }
   if (/^(https?|mailto|file):/i.test(trimmed)) {
@@ -40,7 +64,7 @@ export function parseWorkspaceFileLine(
   const rawPath = match[1];
   const lineText = match[5] ?? match[2];
   const endText = match[3];
-  if (!rawPath || rawPath.includes(":")) {
+  if (!rawPath || rawPath.replace(/^[a-z]:/i, "").includes(":")) {
     return null;
   }
   const line = parseLineNumber(lineText);
@@ -60,7 +84,37 @@ export function parseWorkspaceFileLine(
 }
 
 export function encodeWorkspaceFileLine(file: WorkspaceFileLine): string {
-  return `${file.line}:${file.endLine}:${encodeURIComponent(file.path)}`;
+  return `${file.line ?? 0}:${file.endLine ?? file.line ?? 0}:${encodeURIComponent(file.path)}`;
+}
+
+/** Path-only references use the same narrow, host-validated navigation as line links. */
+export function parseWorkspacePath(
+  raw: string,
+  workspacePath: string | null,
+  context: "prose" | "explicit" = "prose",
+): WorkspaceFileLine | null {
+  const withLine = parseWorkspaceFileLine(raw, workspacePath, context === "explicit");
+  if (withLine) return withLine;
+  const trimmed = raw.trim();
+  if (webDomainUrl(trimmed)) return null;
+  if (
+    !trimmed ||
+    (context !== "explicit" && /\s/.test(trimmed)) ||
+    /[\u0000-\u001f\u007f]/.test(trimmed) ||
+    trimmed.includes("://")
+  )
+    return null;
+  const relative = toWorkspaceRelative(trimmed, workspacePath)?.replace(/\/$/, "");
+  if (!relative || !isSafeRelativePath(relative, /[\\/]$/.test(trimmed))) return null;
+  // A slash alone also appears in ordinary prose ("model/provider"). Require
+  // a filename or an explicit path marker unless Markdown marks the reference.
+  const name = relative.split("/").at(-1) ?? "";
+  // An extension alone (".unity", "scenes/.cs") has no filename before the dot.
+  // Explicit Markdown/code references can still name dotfiles such as .gitignore.
+  const filename = /[^.]\.[a-z][a-z0-9]*$/i.test(name);
+  const pathMarker = /[\\/]$/.test(trimmed) || /^(?:\.[\\/]|[\\/]|[a-z]:[\\/])/i.test(trimmed);
+  if (context === "prose" && !filename && !pathMarker) return null;
+  return { path: relative };
 }
 
 export function workspaceFileLineFromAnchorProps(props: object): WorkspaceFileLine | null {
@@ -77,8 +131,9 @@ export function decodeWorkspaceFileLine(value: string | undefined): WorkspaceFil
   if (!match) {
     return null;
   }
-  const line = parseLineNumber(match[1]);
-  const endLine = parseLineNumber(match[2]);
+  const noLine = match[1] === "0" && match[2] === "0";
+  const line = noLine ? 0 : parseLineNumber(match[1]);
+  const endLine = noLine ? 0 : parseLineNumber(match[2]);
   if (line === null || endLine === null || endLine < line) {
     return null;
   }
@@ -88,10 +143,10 @@ export function decodeWorkspaceFileLine(value: string | undefined): WorkspaceFil
   } catch {
     return null;
   }
-  if (!isSafeRelativePath(path)) {
+  if (!isSafeRelativePath(path, noLine)) {
     return null;
   }
-  return { path, line, endLine };
+  return noLine ? { path } : { path, line, endLine };
 }
 
 export function remarkWorkspaceFileLines(workspacePath: string | null) {
@@ -107,17 +162,37 @@ function annotateFileLines(node: MarkdownNode, workspacePath: string | null): vo
   const next: MarkdownNode[] = [];
   for (const child of node.children) {
     if (child.type === "text" && typeof child.value === "string") {
-      next.push(...splitProse(child.value, workspacePath));
+      const parts = splitProse(child.value, workspacePath);
+      // Keep source positions when no file link was added (streaming uses these offsets).
+      if (parts.length === 1 && parts[0]?.type === "text") next.push(child);
+      else next.push(...parts);
       continue;
     }
     if (child.type === "inlineCode" && typeof child.value === "string") {
       const label = child.value.trim();
-      const file = parseWorkspaceFileLine(label, workspacePath);
-      next.push(file ? fileLineNode(file, label) : child);
+      const website = webDomainUrl(label);
+      if (website) {
+        next.push({ type: "link", url: website, children: [child] });
+        continue;
+      }
+      const file = parseWorkspacePath(label, workspacePath, "explicit");
+      if (file) {
+        const link = fileLineNode(file, label);
+        link.children = [child];
+        next.push(link);
+      } else {
+        next.push(child);
+      }
       continue;
     }
     if (child.type === "link" && typeof child.url === "string") {
-      const file = parseWorkspaceFileLine(decodeLinkDestination(child.url), workspacePath);
+      const website = webDomainUrl(decodeLinkDestination(child.url));
+      if (website) {
+        child.url = website;
+        next.push(child);
+        continue;
+      }
+      const file = parseWorkspacePath(decodeLinkDestination(child.url), workspacePath, "explicit");
       if (file) {
         child.url = "";
         child.data = {
@@ -150,15 +225,20 @@ function splitProse(value: string, workspacePath: string | null): MarkdownNode[]
     }
     const end = scanTokenEnd(value, index);
     const token = value.slice(index, end);
-    const file = parseWorkspaceFileLine(token, workspacePath);
-    if (!file) {
+    const website = webDomainUrl(token);
+    const file = parseWorkspacePath(token, workspacePath);
+    if (!file && !website) {
       index = Math.max(end, index + 1);
       continue;
     }
     if (index > cursor) {
       nodes.push({ type: "text", value: value.slice(cursor, index) });
     }
-    nodes.push(fileLineNode(file, token));
+    nodes.push(
+      website
+        ? { type: "link", url: website, children: [{ type: "text", value: token }] }
+        : fileLineNode(file!, token),
+    );
     cursor = end;
     index = end;
   }
@@ -194,23 +274,32 @@ function decodeLinkDestination(url: string): string {
 }
 
 function toWorkspaceRelative(rawPath: string, workspacePath: string | null): string | null {
-  let path = rawPath.startsWith("./") ? rawPath.slice(2) : rawPath;
-  if (!path.startsWith("/")) {
+  const normalized = rawPath.replace(/\\/g, "/");
+  let path = normalized.startsWith("./") ? normalized.slice(2) : normalized;
+  if (!path.startsWith("/") && !/^[a-z]:\//i.test(path)) {
     return path;
   }
   if (!workspacePath) {
     return null;
   }
-  const root = workspacePath.replace(/\/+$/, "");
-  if (!root.startsWith("/") || path === root || !path.startsWith(`${root}/`)) {
+  const root = workspacePath.replace(/\\/g, "/").replace(/\/+$/, "");
+  const windows = /^[a-z]:\//i.test(root);
+  const comparable = windows ? path.toLowerCase() : path;
+  const rootComparable = windows ? root.toLowerCase() : root;
+  if ((!windows && !root.startsWith("/")) || !comparable.startsWith(`${rootComparable}/`)) {
     return null;
   }
   path = path.slice(root.length + 1);
   return path.startsWith("./") ? path.slice(2) : path;
 }
 
-function isSafeRelativePath(relative: string): boolean {
-  if (!relative || relative.startsWith("/") || relative.includes("//") || relative.includes("\\")) {
+function isSafeRelativePath(relative: string, directory = false): boolean {
+  if (
+    !relative ||
+    relative.startsWith("/") ||
+    relative.includes("//") ||
+    /[\\:*?<>|#\u0000]/.test(relative)
+  ) {
     return false;
   }
   const segments = relative.split("/");
@@ -222,7 +311,7 @@ function isSafeRelativePath(relative: string): boolean {
   const extension = dot > 0 ? fileName.slice(dot + 1) : "";
   const hasDirectory = segments.length > 1;
   const extensionOk = /^[A-Za-z][A-Za-z0-9]*$/.test(extension);
-  return hasDirectory || extensionOk;
+  return directory || hasDirectory || extensionOk || /^\.[\w-]+$/.test(fileName);
 }
 
 function parseLineNumber(text: string | undefined): number | null {

@@ -458,7 +458,6 @@ export function useDesktopCommands(input: DesktopCommandsInput) {
           openSettings: (section) => input.openSettings(selectedRootWorkspaceId, section),
           openSkills: () => input.openSkills(selectedRootWorkspaceId),
           openExtensions: () => input.openExtensions(selectedRootWorkspaceId),
-          openScheduledTasks: () => input.setActiveView("scheduled"),
           toggleSidebar: togglePrimarySidebar,
           toggleTool: toggleWorkbenchTool,
           toggleSidePanel,

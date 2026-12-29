@@ -22,6 +22,8 @@ function model(
     reasoning: false,
     supportsImages: false,
     scope,
+    thinkingLevels: ["off"],
+    local: false,
   };
 }
 

@@ -11,6 +11,8 @@ const packageFilters = ["@pi-gui/session-driver", "@pi-gui/pi-sdk-driver", "@pi-
 const extensionUiPackage = "@pi-gui/extension-ui";
 
 async function main() {
+  await run("node", ["scripts/build-sandbox-helper.mjs"], desktopDir);
+  await run("node", ["scripts/build-computer-use-helper.mjs"], desktopDir);
   await run(
     "pnpm",
     [

@@ -85,10 +85,11 @@ export function resolveRuntimeSlashCommand(
     return undefined;
   }
 
-  const spaceIndex = trimmed.indexOf(" ");
-  const commandName = normalizeRuntimeCommandName(
-    spaceIndex === -1 ? trimmed : trimmed.slice(0, spaceIndex),
-  );
+  const match = /^\/([^\s]+)/.exec(trimmed);
+  if (!match) {
+    return undefined;
+  }
+  const commandName = normalizeRuntimeCommandName(match[1] ?? "");
   return resolveRuntimeCommands(runtime, sessionCommands).find(
     (command) => command.name === commandName,
   );

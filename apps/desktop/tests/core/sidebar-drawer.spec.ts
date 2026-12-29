@@ -19,7 +19,7 @@ const NARROW_WIDTHS = [560, 760] as const;
 async function resizeWindow(harness: DesktopHarness, window: Page, width: number): Promise<void> {
   await harness.electronApp.evaluate(
     ({ BrowserWindow }, size) => {
-      BrowserWindow.getAllWindows()[0]?.setSize(size.width, size.height);
+      BrowserWindow.getAllWindows()[0]?.setContentSize(size.width, size.height);
     },
     { width, height: WINDOW_HEIGHT },
   );

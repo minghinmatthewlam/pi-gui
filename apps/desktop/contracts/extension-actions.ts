@@ -12,4 +12,6 @@ export interface ExtensionActionRequest {
  */
 export type ExtensionActionEffect =
   | { readonly kind: "openFile"; readonly path: string; readonly line?: number }
-  | { readonly kind: "composer"; readonly text: string };
+  | { readonly kind: "composer"; readonly text: string }
+  /** The renderer sends this text as a user message in the card's thread. */
+  | { readonly kind: "send"; readonly text: string };

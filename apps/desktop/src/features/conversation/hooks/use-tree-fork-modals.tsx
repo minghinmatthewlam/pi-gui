@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useState, type Dispatch, type SetStateAction } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type Dispatch,
+  type SetStateAction,
+} from "react";
 import type { SessionTreeSnapshot } from "@pi-gui/session-driver/types";
 import {
   type AppView,
@@ -8,7 +15,8 @@ import {
   type SessionRecord,
   type WorkspaceRecord,
 } from "../../../../contracts/desktop-state";
-import { applySnapshotIfNewer } from "../../../app/desktop-app-state";
+import type { ReplayMessageAction } from "../timeline-item";
+import { applySnapshotIfNewer, updateSnapshot } from "../../../app/desktop-app-state";
 import type { PiDesktopApi } from "../../../../contracts/ipc";
 import { resolveRepoWorkspaceId } from "../../../../contracts/workspace-roots";
 
@@ -28,6 +36,19 @@ interface ForkModalState {
   readonly error?: string;
 }
 
+/**
+ * Composer draft after a tree navigation: an empty local composer adopts the
+ * editor text from the replayed message, otherwise the target session's
+ * persisted draft wins.
+ */
+export function resolvedNavigateComposerDraft(
+  currentDraft: string,
+  editorText: string | undefined,
+  persistedDraft: string,
+): string {
+  return !currentDraft.trim() && editorText ? editorText : persistedDraft;
+}
+
 interface UseTreeForkModalsParams {
   readonly api: PiDesktopApi | undefined;
   readonly snapshot: DesktopAppState | null;
@@ -37,6 +58,8 @@ interface UseTreeForkModalsParams {
   readonly selectedSessionKey: string;
   readonly rootWorkspace: WorkspaceRecord | undefined;
   readonly activeView: AppView | undefined;
+  readonly composerDraft: string;
+  readonly flushComposerDraft: () => void;
   readonly setComposerDraft: Dispatch<SetStateAction<string>>;
   readonly focusComposer: () => void;
 }
@@ -51,6 +74,8 @@ export function useTreeForkModals(params: UseTreeForkModalsParams) {
     selectedSessionKey,
     rootWorkspace,
     activeView,
+    composerDraft,
+    flushComposerDraft,
     setComposerDraft,
     focusComposer,
   } = params;
@@ -60,6 +85,10 @@ export function useTreeForkModals(params: UseTreeForkModalsParams) {
     loading: false,
     submitting: false,
   });
+  // The composer draft is held while the tree modal is open and restored on cancel,
+  // so opening the modal cannot lose an in-progress draft.
+  const draftBeforeTreeModalRef = useRef("");
+  const replayInFlightRef = useRef(false);
   const [forkModalState, setForkModalState] = useState<ForkModalState>({
     open: false,
     submitting: false,
@@ -76,8 +105,10 @@ export function useTreeForkModals(params: UseTreeForkModalsParams) {
             submitting: false,
           },
     );
+    setComposerDraft(draftBeforeTreeModalRef.current);
+    draftBeforeTreeModalRef.current = "";
     focusComposer();
-  }, [focusComposer]);
+  }, [focusComposer, setComposerDraft]);
 
   const openTreeModal = useCallback(() => {
     if (!api || !selectedWorkspace || !selectedSession) {
@@ -89,6 +120,9 @@ export function useTreeForkModals(params: UseTreeForkModalsParams) {
       loading: true,
       submitting: false,
     });
+    // Land the debounced write first, then hold the text for the cancel path.
+    flushComposerDraft();
+    draftBeforeTreeModalRef.current = composerDraft;
     setComposerDraft("");
 
     void api
@@ -112,7 +146,14 @@ export function useTreeForkModals(params: UseTreeForkModalsParams) {
           error: error instanceof Error ? error.message : String(error),
         });
       });
-  }, [api, selectedSession, selectedWorkspace, setComposerDraft]);
+  }, [
+    api,
+    selectedSession,
+    selectedWorkspace,
+    setComposerDraft,
+    composerDraft,
+    flushComposerDraft,
+  ]);
 
   const navigateTreeSelection = useCallback(
     (
@@ -141,8 +182,9 @@ export function useTreeForkModals(params: UseTreeForkModalsParams) {
             submitting: false,
           });
           setComposerDraft((current) =>
-            !current.trim() && result.editorText ? result.editorText : state.composerDraft,
+            resolvedNavigateComposerDraft(current, result.editorText, state.composerDraft),
           );
+          draftBeforeTreeModalRef.current = "";
           focusComposer();
         })
         .catch((error) => {
@@ -232,6 +274,77 @@ export function useTreeForkModals(params: UseTreeForkModalsParams) {
     ],
   );
 
+  const replayMessage = useCallback<ReplayMessageAction>(
+    async ({ index, message }, regenerate) => {
+      if (
+        !api ||
+        !selectedWorkspace ||
+        !selectedSession ||
+        selectedSession.status === "running" ||
+        replayInFlightRef.current
+      ) {
+        return;
+      }
+      replayInFlightRef.current = true;
+      try {
+        const { state, result } = await api.navigateSessionTree(
+          { workspaceId: selectedWorkspace.id, sessionId: selectedSession.id },
+          message.sourceMessageId ?? "",
+          { summarize: false, ...(message.sourceMessageId ? {} : { sourceMessageIndex: index }) },
+        );
+        if (state.lastError) throw new Error(state.lastError);
+        if (result.cancelled || result.aborted) return;
+        applySnapshotIfNewer(setSnapshot, state);
+        setComposerDraft(regenerate ? "" : (result.editorText ?? message.text));
+
+        for (const attachment of state.composerAttachments) {
+          const detached = await updateSnapshot(setSnapshot, () =>
+            api.removeComposerAttachment(attachment.id),
+          );
+          if (detached.lastError) throw new Error(detached.lastError);
+        }
+
+        const attachments = message.attachments;
+        if (attachments?.length) {
+          const attached = await updateSnapshot(setSnapshot, () =>
+            api.addComposerAttachments(
+              attachments.map((attachment, index) => ({
+                ...attachment,
+                id: `replay-${message.id}-${index}`,
+                name: attachment.name ?? `Attachment ${index + 1}`,
+              })),
+            ),
+          );
+          if (attached.lastError) throw new Error(attached.lastError);
+        }
+        if (regenerate) {
+          const result = await updateSnapshot(setSnapshot, () => api.submitComposer(message.text));
+          if (result.lastError) throw new Error(result.lastError);
+        } else {
+          focusComposer();
+        }
+      } finally {
+        replayInFlightRef.current = false;
+      }
+    },
+    [api, selectedWorkspace, selectedSession, setSnapshot, setComposerDraft, focusComposer],
+  );
+
+  const deleteMessage = useCallback(
+    async (messageId: string) => {
+      if (!api || !selectedWorkspace || !selectedSession || selectedSession.status === "running")
+        return;
+      const state = await updateSnapshot(setSnapshot, () =>
+        api.deleteMessage(
+          { workspaceId: selectedWorkspace.id, sessionId: selectedSession.id },
+          messageId,
+        ),
+      );
+      if (state.lastError) throw new Error(state.lastError);
+    },
+    [api, selectedWorkspace, selectedSession, setSnapshot],
+  );
+
   useEffect(() => {
     setTreeModalState((current) =>
       current.open
@@ -253,6 +366,8 @@ export function useTreeForkModals(params: UseTreeForkModalsParams) {
     closeForkModal,
     openForkModal,
     handleForkSubmit,
+    replayMessage: selectedSession?.status === "running" ? undefined : replayMessage,
+    deleteMessage: selectedSession?.status === "running" ? undefined : deleteMessage,
     canUseWorktree: Boolean(rootWorkspace),
   };
 }

@@ -4,8 +4,22 @@ import {
   type HostUiResponse,
 } from "@pi-gui/session-driver";
 import type { ExtensionActionRequest } from "../../contracts/extension-actions";
+import type {
+  CreateProjectInput,
+  RenameProjectInput,
+  SetProjectFoldersInput,
+} from "../../contracts/projects";
 import type { NavigateSessionTreeOptions } from "@pi-gui/session-driver/types";
-import type { RuntimeSettingsSnapshot } from "@pi-gui/session-driver/runtime-types";
+import type {
+  RuntimeSettingsSnapshot,
+  RuntimeSkillExposure,
+} from "@pi-gui/session-driver/runtime-types";
+import {
+  SUBAGENT_EFFORT_VALUES,
+  SUBAGENT_MAX_PARALLEL_MAX,
+  SUBAGENT_MAX_PARALLEL_MIN,
+  type SubagentSettings,
+} from "@pi-gui/session-driver";
 import {
   isThemeMode,
   isThemePresetId,
@@ -24,21 +38,19 @@ import {
   type ThemePresetId,
   type ThreadGrouping,
   type WorkspaceSessionTarget,
+  clampUiScalePercent,
+  clampAutoCompactThresholdPercent,
   isThreadGrouping,
 } from "../../contracts/desktop-state";
+import { isTextColor } from "../../contracts/theme";
 import type {
   CustomProviderConfig,
   CustomProviderProbeInput,
+  McpServerExposure,
   McpServerScope,
   NewMcpServerInput,
   TerminalSize,
 } from "../../contracts/ipc";
-import {
-  assertScheduledTaskSchedule,
-  assertScheduledTaskTarget,
-  type CreateScheduledTaskInput,
-  type UpdateScheduledTaskInput,
-} from "../../contracts/scheduled-tasks";
 import { assertComposerAttachmentsAccepted } from "../../contracts/composer-attachments";
 import {
   decodeTaskWorkbenchTemplate,
@@ -71,6 +83,13 @@ export function expectString(value: unknown, name: string): string {
     throw new TypeError(`${name} must be a string`);
   }
   return value;
+}
+
+function expectInputRecord(value: unknown): Record<string, unknown> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    throw new Error("Expected an object payload");
+  }
+  return value as Record<string, unknown>;
 }
 
 export function expectNonEmptyString(value: unknown, name: string): string {
@@ -124,6 +143,37 @@ export function expectRecord(value: unknown, name: string): Record<string, unkno
   return value as Record<string, unknown>;
 }
 
+export function expectSkillExposure(
+  value: unknown,
+  name = "exposure",
+  nullable = false,
+): RuntimeSkillExposure | null {
+  if (nullable && value === null) return null;
+  if (value !== "catalog" && value !== "deferred" && value !== "off") {
+    throw new TypeError(`${name} must be catalog, deferred, off${nullable ? ", or null" : ""}`);
+  }
+  return value;
+}
+
+export function expectSkillSetPatch(value: unknown): {
+  readonly name?: string;
+  readonly mode?: RuntimeSkillExposure;
+} {
+  const record = expectRecord(value, "patch");
+  if (Object.keys(record).some((key) => key !== "name" && key !== "mode")) {
+    throw new TypeError("patch contains an unsupported field");
+  }
+  const name = record.name === undefined ? undefined : expectNonEmptyString(record.name, "name");
+  const mode =
+    record.mode === undefined
+      ? undefined
+      : (expectSkillExposure(record.mode, "mode") as RuntimeSkillExposure);
+  if (name === undefined && mode === undefined) {
+    throw new TypeError("patch must include name or mode");
+  }
+  return { ...(name !== undefined ? { name } : {}), ...(mode !== undefined ? { mode } : {}) };
+}
+
 export function expectSessionTarget(value: unknown, name = "target"): WorkspaceSessionTarget {
   const record = expectRecord(value, name);
   return {
@@ -136,7 +186,6 @@ export function expectAppView(value: unknown, name = "view"): AppView {
   if (
     value !== "threads" &&
     value !== "new-thread" &&
-    value !== "scheduled" &&
     value !== "skills" &&
     value !== "extensions" &&
     value !== "settings"
@@ -165,6 +214,34 @@ export function expectThemePresetId(value: unknown, name = "presetId"): ThemePre
     throw new TypeError(`${name} must be a supported theme preset`);
   }
   return value;
+}
+
+export function expectUiScalePercent(value: unknown, name = "uiScalePercent"): number {
+  if (typeof value !== "number" || !Number.isFinite(value)) {
+    throw new TypeError(`${name} must be a number`);
+  }
+  return clampUiScalePercent(value);
+}
+
+/** `null` clears the override; a string must be a plain `#rrggbb` colour. */
+export function expectTextColor(value: unknown, name = "textColor"): string | null {
+  if (value === null) return null;
+  if (!isTextColor(value)) {
+    throw new TypeError(`${name} must be a #rrggbb colour or null`);
+  }
+  return value;
+}
+
+/** `null` clears the threshold (follow pi's settings); otherwise an integer percent in the 50–95 band. */
+export function expectAutoCompactThresholdPercent(
+  value: unknown,
+  name = "autoCompactThresholdPercent",
+): number | null {
+  if (value === null) return null;
+  if (typeof value !== "number" || !Number.isFinite(value)) {
+    throw new TypeError(`${name} must be a number or null`);
+  }
+  return clampAutoCompactThresholdPercent(value);
 }
 
 export function expectModelSettingsScopeMode(
@@ -327,6 +404,13 @@ export function expectNotificationPreferences(value: unknown): Partial<Notificat
       preferences = { ...preferences, [key]: expectBoolean(record[key], `preferences.${key}`) };
     }
   }
+  if (Object.hasOwn(record, "soundVolume")) {
+    const volume = record.soundVolume;
+    if (typeof volume !== "number" || !Number.isFinite(volume) || volume < 0 || volume > 1) {
+      throw new TypeError("Sound volume must be between 0 and 1.");
+    }
+    preferences = { ...preferences, soundVolume: volume };
+  }
   return preferences;
 }
 
@@ -358,11 +442,68 @@ export function expectCustomProviderConfig(value: unknown): CustomProviderConfig
   };
 }
 
+export function expectSubagentSettings(value: unknown): SubagentSettings {
+  const record = expectRecord(value, "subagentSettings");
+  const modelMode = record.modelMode;
+  if (modelMode !== "inherit" && modelMode !== "default" && modelMode !== "model") {
+    throw new TypeError("modelMode must be inherit, default or model");
+  }
+  const effort = record.effort;
+  if (
+    typeof effort !== "string" ||
+    !(SUBAGENT_EFFORT_VALUES as readonly string[]).includes(effort)
+  ) {
+    throw new TypeError("effort must be inherit, default or a thinking level");
+  }
+  const maxParallel = record.maxParallel;
+  if (
+    typeof maxParallel !== "number" ||
+    !Number.isInteger(maxParallel) ||
+    maxParallel < SUBAGENT_MAX_PARALLEL_MIN ||
+    maxParallel > SUBAGENT_MAX_PARALLEL_MAX
+  ) {
+    throw new TypeError(
+      `maxParallel must be an integer from ${SUBAGENT_MAX_PARALLEL_MIN} to ${SUBAGENT_MAX_PARALLEL_MAX}`,
+    );
+  }
+  const provider = expectOptionalString(record.provider, "provider")?.trim();
+  const modelId = expectOptionalString(record.modelId, "modelId")?.trim();
+  if (modelMode === "model" && (!provider || !modelId)) {
+    throw new TypeError("model provider and modelId are required for model mode");
+  }
+  return {
+    modelMode,
+    ...(modelMode === "model" ? { provider: provider!, modelId: modelId! } : {}),
+    effort: effort as SubagentSettings["effort"],
+    maxParallel,
+  };
+}
+
 export function expectMcpServerScope(value: unknown): McpServerScope {
   if (value !== "global" && value !== "project") {
     throw new TypeError("scope must be global or project");
   }
   return value;
+}
+
+export function expectMcpServerExposure(value: unknown): McpServerExposure {
+  if (value !== "codemode" && value !== "deferred" && value !== "direct" && value !== "hidden") {
+    throw new TypeError("exposure must be codemode, deferred, direct or hidden");
+  }
+  return value;
+}
+
+export function expectMcpToolExposure(value: unknown): McpServerExposure | null {
+  return value === null ? null : expectMcpServerExposure(value);
+}
+
+/** MCP tool names (or `*` patterns) as they appear in pi's `toolExposure` map. */
+export function expectMcpToolName(value: unknown): string {
+  const tool = expectNonEmptyString(value, "tool");
+  if (tool.length > 128 || /[\u0000-\u001f\u007f]/.test(tool)) {
+    throw new TypeError("tool must be 1-128 characters without control characters");
+  }
+  return tool;
 }
 
 /** pi's rule for MCP server names (`validateMcpServerConfig` in pi's `core/mcp-servers.js`). */
@@ -422,6 +563,10 @@ export function expectNavigateSessionTreeOptions(value: unknown): NavigateSessio
   const record = expectRecord(value, "options");
   return {
     summarize: expectOptionalBoolean(record.summarize, "options.summarize"),
+    sourceMessageIndex: expectOptionalNonNegativeInteger(
+      record.sourceMessageIndex,
+      "options.sourceMessageIndex",
+    ),
     customInstructions: expectOptionalString(
       record.customInstructions,
       "options.customInstructions",
@@ -504,45 +649,44 @@ export function expectOptionalDeliverOptions(
   return { deliverAs: record.deliverAs };
 }
 
-export function expectCreateScheduledTaskInput(value: unknown): CreateScheduledTaskInput {
-  const record = expectRecord(value, "input");
-  return {
-    title: expectNonEmptyString(record.title, "input.title"),
-    instruction: expectNonEmptyString(record.instruction, "input.instruction"),
-    schedule: assertScheduledTaskSchedule(record.schedule, "input.schedule"),
-    target: assertScheduledTaskTarget(record.target, "input.target"),
-    originSessionId: expectOptionalNonEmptyString(record.originSessionId, "input.originSessionId"),
-  };
-}
-
-export function expectUpdateScheduledTaskInput(value: unknown): UpdateScheduledTaskInput {
-  const record = expectRecord(value, "patch");
-  const status = record.status;
-  if (
-    status !== undefined &&
-    status !== "active" &&
-    status !== "paused" &&
-    status !== "completed"
-  ) {
-    throw new TypeError("patch.status must be active, paused, or completed");
-  }
-  return {
-    title: expectOptionalNonEmptyString(record.title, "patch.title"),
-    instruction: expectOptionalNonEmptyString(record.instruction, "patch.instruction"),
-    ...(record.schedule === undefined
-      ? {}
-      : { schedule: assertScheduledTaskSchedule(record.schedule, "patch.schedule") }),
-    ...(record.target === undefined
-      ? {}
-      : { target: assertScheduledTaskTarget(record.target, "patch.target") }),
-    ...(status ? { status } : {}),
-  };
-}
-
 /** A card button's click. The action is extension-authored data, parsed by its one parser. */
 export function expectExtensionActionRequest(raw: unknown): ExtensionActionRequest {
   const input = expectRecord(raw, "extension action request");
   const action = parseExtensionAction(input.action);
   if (!action) throw new Error("pi-gui does not support this button's action");
   return { target: expectSessionTarget(input.target), action };
+}
+
+export function decodeCreateProjectInput(value: unknown): CreateProjectInput {
+  const record = expectInputRecord(value);
+  if (!Array.isArray(record.folderPaths) || record.folderPaths.length === 0) {
+    throw new Error("input.folderPaths must contain at least one folder");
+  }
+  return {
+    ...(typeof record.name === "string" ? { name: record.name } : {}),
+    folderPaths: record.folderPaths.map((entry) =>
+      expectNonEmptyString(entry, "input.folderPaths[]"),
+    ),
+  };
+}
+
+export function decodeRenameProjectInput(value: unknown): RenameProjectInput {
+  const record = expectInputRecord(value);
+  return {
+    projectId: expectNonEmptyString(record.projectId, "input.projectId"),
+    name: expectNonEmptyString(record.name, "input.name"),
+  };
+}
+
+export function decodeSetProjectFoldersInput(value: unknown): SetProjectFoldersInput {
+  const record = expectInputRecord(value);
+  if (!Array.isArray(record.folderPaths) || record.folderPaths.length === 0) {
+    throw new Error("input.folderPaths must contain at least one folder");
+  }
+  return {
+    projectId: expectNonEmptyString(record.projectId, "input.projectId"),
+    folderPaths: record.folderPaths.map((entry) =>
+      expectNonEmptyString(entry, "input.folderPaths[]"),
+    ),
+  };
 }

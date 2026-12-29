@@ -1,7 +1,7 @@
 .shell {
   --sidebar-width: 236px;
-  --titlebar-toggle-left: 86px;
-  --titlebar-toggle-size: 30px;
+  --titlebar-toggle-left: 12px;
+  --titlebar-toggle-size: 32px;
   --titlebar-toggle-main-gap: 16px;
   --titlebar-collapsed-main-padding-left: calc(
     var(--titlebar-toggle-left) + var(--titlebar-toggle-size) + var(--titlebar-toggle-main-gap)
@@ -16,13 +16,21 @@
   background: var(--window);
 }
 
+.shell[data-platform="darwin"] {
+  --titlebar-toggle-left: 86px;
+}
+
 .shell--loading {
   grid-template-columns: 1fr;
   place-items: center;
 }
 
 .shell--sidebar-collapsed {
-  grid-template-columns: minmax(0, 1fr);
+  grid-template-columns: auto minmax(0, 1fr);
+}
+
+.shell > .main {
+  grid-column: 2;
 }
 
 .sidebar,
@@ -36,9 +44,32 @@
   width: min(var(--sidebar-width), 45vw);
   display: grid;
   grid-template-rows: auto 1fr auto;
+  grid-template-columns: minmax(0, 1fr);
   overflow: hidden;
   background: var(--sidebar);
   border-right: 1px solid var(--line);
+  min-width: 0;
+  transition:
+    opacity 140ms var(--ease-out),
+    transform 180ms var(--ease-out);
+}
+
+.sidebar[data-closing="true"] {
+  opacity: 0;
+  transform: translateX(-16px);
+}
+
+/* Resizing follows the pointer/keyboard immediately; only pane toggles ease. */
+.sidebar:has(.sidebar__resize-handle[data-resizing="true"]),
+.sidebar:has(.sidebar__resize-handle:focus) {
+  transition: none;
+}
+
+@starting-style {
+  .sidebar {
+    opacity: 0;
+    transform: translateX(-16px);
+  }
 }
 
 .enable-transparency .sidebar {
@@ -53,12 +84,6 @@
 
 .sidebar__top {
   padding-top: var(--titlebar-inset-top);
-}
-
-.sidebar__nav {
-  display: grid;
-  gap: 2px;
-  margin-top: 8px;
 }
 
 .sidebar__nav-item {
@@ -86,11 +111,215 @@
   color: var(--text-strong);
 }
 
+/* Activity tray: running and unread threads in one place. */
+.activity-bell {
+  position: relative;
+  margin-top: 8px;
+}
+
+.activity-bell__trigger {
+  width: 100%;
+}
+
+.activity-bell__badge {
+  display: grid;
+  place-items: center;
+  min-width: 18px;
+  height: 18px;
+  margin-left: auto;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: #fff;
+  font-size: 11px;
+}
+
+.activity-bell__popover {
+  position: absolute;
+  z-index: 60;
+  top: calc(100% + 6px);
+  left: 0;
+  right: 0;
+  max-height: 320px;
+  padding: 8px;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  box-shadow: var(--shadow-lg);
+}
+
+.activity-bell__popover h3 {
+  margin: 4px 6px;
+  color: var(--muted-soft);
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.activity-bell__row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  padding: 6px;
+  border-radius: var(--radius-sm);
+  text-align: left;
+}
+
+.activity-bell__row:hover {
+  background: var(--overlay-hover);
+}
+
+.activity-bell__row-title {
+  overflow: hidden;
+  color: var(--text-strong);
+  font-size: 12px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.activity-bell__row-meta {
+  color: var(--muted-soft);
+  font-size: 11px;
+}
+
+.activity-bell__empty,
+.activity-bell__hint {
+  margin: 6px;
+  color: var(--muted-strong);
+  font-size: 12px;
+}
+
+.activity-bell__history {
+  width: 100%;
+  margin-top: 6px;
+  padding: 6px;
+  border-top: 1px solid var(--border);
+  color: var(--muted-strong);
+  font-size: 12px;
+  text-align: left;
+}
+
+.activity-bell__history:hover {
+  color: var(--text-strong);
+}
+
+/* Opt-in local activity history. */
+.activity-history {
+  position: fixed;
+  inset: 0;
+  z-index: 130;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: min(560px, calc(100vw - 32px));
+  max-height: min(620px, calc(100vh - 80px));
+  margin: auto;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  box-shadow: var(--shadow-xl);
+  outline: none;
+}
+
+.activity-history__header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.activity-history__header h2 {
+  margin: 0;
+  color: var(--text-strong);
+  font-size: 15px;
+}
+
+.activity-history__toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  color: var(--muted-strong);
+  font-size: 12px;
+}
+
+.activity-history__close {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  color: var(--muted-strong);
+  font-size: 16px;
+}
+
+.activity-history__close:hover {
+  background: var(--overlay-hover);
+  color: var(--text-strong);
+}
+
+.activity-history__note,
+.activity-history__empty,
+.activity-history__error {
+  margin: 0;
+  color: var(--muted-strong);
+  font-size: 12px;
+}
+
+.activity-history__error {
+  color: var(--danger, #b42318);
+}
+
+.activity-history__list {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.activity-history__entry {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  padding: 8px;
+  border-radius: var(--radius-sm);
+  text-align: left;
+}
+
+.activity-history__entry:hover {
+  background: var(--overlay-hover);
+}
+
+.activity-history__title {
+  overflow: hidden;
+  color: var(--text-strong);
+  font-size: 13px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.activity-history__meta {
+  color: var(--muted-soft);
+  font-size: 11px;
+}
+
+.activity-history__footer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  justify-content: space-between;
+  color: var(--muted-soft);
+  font-size: 11px;
+}
+
 .sidebar__new {
   -webkit-app-region: no-drag;
   width: 100%;
   min-height: var(--sidebar-first-control-height);
-  padding: 7px 10px;
+  padding: 6px 10px;
   border-radius: var(--radius-md);
   background: var(--surface);
   border: 1px solid var(--line);
@@ -235,6 +464,7 @@
 }
 
 .workspace-list {
+  grid-template-columns: minmax(0, 1fr);
   display: grid;
   gap: 8px;
 }
@@ -411,10 +641,25 @@
   font-weight: 500;
 }
 
+/* Workspace row actions stay hidden until the row is hovered or focused, mirroring
+   the session rows; an open workspace menu keeps them visible while the pointer
+   moves toward the menu. */
 .workspace-row__actions {
   display: flex;
   align-items: center;
   gap: 2px;
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    opacity var(--motion-base) var(--ease-out),
+    visibility var(--motion-base) var(--ease-out);
+}
+
+.workspace-row:hover .workspace-row__actions,
+.workspace-row:focus-within .workspace-row__actions,
+.workspace-row__actions:has(.workspace-menu) {
+  opacity: 1;
+  visibility: visible;
 }
 
 .workspace-row__menu-wrap {
@@ -483,6 +728,26 @@
   color: var(--muted);
   font-size: 12px;
   letter-spacing: 0.5px;
+}
+
+.workspace-menu__label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.workspace-menu__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+
+.workspace-menu__icon svg {
+  width: 16px;
+  height: 16px;
 }
 
 .workspace-menu__item:hover {
@@ -592,9 +857,9 @@
 }
 
 .session-row {
-  padding: 6px 8px;
+  padding: 4px 8px;
   border-radius: var(--radius-md);
-  min-height: 32px;
+  min-height: 30px;
   grid-template-columns: minmax(0, 1fr) auto;
   gap: 2px;
   position: relative;
@@ -626,6 +891,20 @@
   color: var(--text-strong);
 }
 
+.session-row[data-sidebar-state="waiting"] {
+  background: color-mix(in srgb, var(--status-warning) 9%, transparent);
+  border-color: color-mix(in srgb, var(--status-warning) 35%, var(--line));
+}
+
+.session-row[data-sidebar-state="waiting"]:hover {
+  background: color-mix(in srgb, var(--status-warning) 14%, transparent);
+}
+
+.session-row--active[data-sidebar-state="waiting"] {
+  background: color-mix(in srgb, var(--status-warning) 10%, var(--surface));
+  border-color: color-mix(in srgb, var(--status-warning) 45%, var(--line));
+}
+
 .session-row__select {
   width: 100%;
   min-width: 0;
@@ -652,29 +931,37 @@
 }
 
 .session-row__status {
-  display: block;
+  display: grid;
+  place-items: center;
+  color: var(--muted-soft);
+}
+
+.session-row__status .status-mark {
+  width: 12px;
+  height: 12px;
 }
 
 .session-row__status--running {
-  width: 11px;
-  height: 11px;
-  border-radius: var(--radius-pill);
-  border: 2px solid var(--border-heavy);
-  border-top-color: var(--status-running);
-  border-right-color: var(--status-running);
-  animation: session-row-spin 900ms linear infinite;
+  color: var(--status-running);
+}
+
+.session-row__status--waiting {
+  color: var(--status-warning);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .project-group__running-dot {
+    animation: none;
+  }
 }
 
 .session-row__status--failed {
-  width: 8px;
-  height: 8px;
-  border-radius: var(--radius-pill);
-  background: var(--status-error);
+  color: var(--status-error);
 }
 
 .session-row__status--unseen {
-  width: 8px;
-  height: 8px;
+  width: 7px;
+  height: 7px;
   border-radius: var(--radius-pill);
   background: var(--accent);
 }
@@ -718,9 +1005,46 @@
 
 .session-row__title {
   font-size: 13px;
-  font-weight: var(--font-normal);
+  font-weight: 560;
   color: var(--text-strong);
   min-width: 0;
+}
+
+.session-row--active .session-row__title {
+  font-weight: 620;
+}
+
+.session-row__meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.session-row__state {
+  flex: none;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  color: var(--muted-soft);
+  white-space: nowrap;
+}
+
+.session-row__state--waiting {
+  color: var(--status-warning);
+}
+
+.session-row__state--working {
+  color: var(--status-running);
+}
+
+.session-row__state--failed {
+  color: var(--error-ink);
+}
+
+.session-row__state--unseen {
+  color: var(--accent);
 }
 
 .session-row__context {
@@ -754,7 +1078,7 @@
 .session-row:hover .session-row__trailing,
 .session-row:focus-within .session-row__trailing,
 .session-row--pinned .session-row__trailing {
-  min-width: 52px;
+  min-width: 57px;
 }
 
 .session-row__trailing:has(.session-row__workspace-icon) {
@@ -808,12 +1132,13 @@
 }
 
 .session-row .session-row__action {
-  width: auto;
-  height: auto;
+  width: 28px;
+  height: 28px;
   display: inline-flex;
   align-items: center;
-  padding: 6px;
-  padding-right: 0;
+  justify-content: center;
+  flex: none;
+  padding: 0;
   opacity: 0;
   visibility: hidden;
   pointer-events: none;
@@ -985,11 +1310,11 @@
    A backdrop covers main while it is open; the backdrop, Escape, choosing a thread and the
    always-visible titlebar toggle (z-index 80) all dismiss it. */
 @media (max-width: 760px) {
-  .shell:not(.shell--sidebar-collapsed) {
-    grid-template-columns: minmax(0, 1fr);
+  .shell {
+    grid-template-columns: 0px minmax(0, 1fr);
   }
 
-  .shell:not(.shell--sidebar-collapsed) > .sidebar {
+  .shell > .sidebar {
     position: absolute;
     top: 0;
     bottom: 0;
@@ -997,6 +1322,16 @@
     width: min(var(--sidebar-width), 84vw);
     z-index: 40;
     box-shadow: var(--shadow-xl);
+  }
+
+  .shell > .sidebar[data-closing="true"] {
+    transform: translateX(-100%);
+  }
+  @starting-style {
+    .shell > .sidebar {
+      transform: translateX(-100%);
+      opacity: 0;
+    }
   }
 
   /* Above main's persistent layers and below the drawer (40); dialog backdrops sit above both. */
@@ -1041,4 +1376,170 @@
 /* Transparency mode re-enables the sidebar backdrop blur in dark. */
 .enable-transparency.dark .sidebar {
   backdrop-filter: var(--glass-blur) var(--glass-saturation);
+}
+
+/* Projects grouping (ZCode-style). */
+/* Projects grouping (ZCode-style): header row + nested chats. */
+.project-group {
+  margin: 2px 0 10px;
+}
+/* Drag order of project groups: the header is the handle, so a project and its chats move
+   together. Distance-5 activation keeps a plain click on the header expanding it. */
+.project-group__head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  padding: 2px 8px 2px 0;
+  cursor: grab;
+}
+.project-group--dragging {
+  position: relative;
+  z-index: 2;
+  opacity: 0.65;
+  cursor: grabbing;
+}
+.project-group--dragging .project-group__head,
+.project-group__head:active {
+  cursor: grabbing;
+}
+.project-group__head-main {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  cursor: pointer;
+  text-align: left;
+  font-size: 12px;
+  font-weight: 600;
+}
+.project-group__head-main:hover {
+  background: var(--overlay-hover);
+}
+.project-group__head-main > svg:first-child {
+  flex: none;
+  opacity: 0.75;
+}
+.project-group__name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* Live-run badge on a project group header: pulsing dot + count of running chats. */
+.project-group__running {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--status-running) 14%, transparent);
+  color: var(--status-running);
+  font-size: 10px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.project-group__running-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--status-running);
+  animation: status-pill-pulse 1.4s ease-in-out infinite;
+}
+.project-group__time {
+  margin-left: auto;
+  flex: none;
+  color: var(--muted-soft);
+  font-weight: 400;
+  font-size: 11px;
+  white-space: nowrap;
+}
+.project-group__head-main > svg:last-child {
+  flex: none;
+  color: var(--muted-soft);
+}
+/* Keep the group head quiet: the new-chat button appears only on hover/focus,
+   mirroring the session-row and workspace-row action gating. */
+.project-group__new {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    opacity var(--motion-base) var(--ease-out),
+    visibility var(--motion-base) var(--ease-out);
+}
+.project-group__new:hover {
+  background: var(--overlay-hover);
+  color: var(--text);
+}
+.project-group__head:hover .project-group__new,
+.project-group__head:focus-within .project-group__new {
+  opacity: 1;
+  visibility: visible;
+}
+.project-group__threads {
+  margin: 2px 0 0;
+  padding: 0 0 0 10px;
+  list-style: none;
+}
+.project-group__more {
+  width: 100%;
+  padding: 6px 10px;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+.project-group__more:hover {
+  color: var(--text);
+}
+
+.project-group__pin {
+  display: inline-flex;
+  flex-shrink: 0;
+  color: var(--muted);
+}
+.project-group__pin svg {
+  width: 12px;
+  height: 12px;
+}
+.project-actions-menu {
+  width: 224px;
+}
+.project-actions-dialog .button--danger,
+.delete-chat-dialog .button--danger {
+  color: var(--error-ink);
+  border-color: var(--error-ink);
+  background: var(--danger-tint-bg);
+}
+.project-actions-error {
+  margin: 4px 8px;
+  color: var(--error-ink);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.project-actions-description {
+  margin: 14px 0;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.6;
 }

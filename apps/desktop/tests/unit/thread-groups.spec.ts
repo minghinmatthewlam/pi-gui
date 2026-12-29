@@ -9,7 +9,11 @@ import {
 } from "../../contracts/desktop-state";
 import {
   buildThreadSidebarModel,
+  countRunningThreads,
+  filterThreadSearchResults,
   flattenThreadTrees,
+  projectHistoryExpansionKey,
+  projectHistoryFullKey,
   recencyHistoryExpansionKey,
   sessionThreadKey,
   threadHistoryPreview,
@@ -67,6 +71,59 @@ function state(
     ...extra,
   };
 }
+
+test("sidebar search matches titles and previews with active and pinned filters", () => {
+  const model = buildThreadSidebarModel(
+    state([
+      workspace("ws", "Main", [
+        session("bug", "Fix login bug", {
+          updatedAt: isoDaysAgo(0),
+          preview: "auth token refresh",
+        }),
+        session("pin", "Pinned task", {
+          updatedAt: isoDaysAgo(1),
+          pinnedAt: isoDaysAgo(1),
+        }),
+        session("run", "Running task", {
+          updatedAt: isoDaysAgo(2),
+          status: "running",
+        }),
+      ]),
+    ]),
+    nowMs,
+  );
+
+  expect(filterThreadSearchResults(model, "", "all")).toEqual([]);
+  expect(filterThreadSearchResults(model, "login", "all").map((entry) => entry.session.id)).toEqual(
+    ["bug"],
+  );
+  expect(filterThreadSearchResults(model, "token", "all").map((entry) => entry.session.id)).toEqual(
+    ["bug"],
+  );
+  expect(filterThreadSearchResults(model, "", "pinned").map((entry) => entry.session.id)).toEqual([
+    "pin",
+  ]);
+  expect(filterThreadSearchResults(model, "", "active").map((entry) => entry.session.id)).toEqual([
+    "run",
+  ]);
+  expect(filterThreadSearchResults(model, "missing", "all")).toEqual([]);
+});
+
+test("countRunningThreads counts only chats with a run in flight", () => {
+  const model = buildThreadSidebarModel(
+    state([
+      workspace("alpha", "Alpha", [
+        session("s1", "One", { updatedAt: isoDaysAgo(0), status: "running" }),
+        session("s2", "Two", { updatedAt: isoDaysAgo(1), status: "idle" }),
+        session("s3", "Three", { updatedAt: isoDaysAgo(2), status: "failed" }),
+      ]),
+    ]),
+    nowMs,
+  );
+  const group = model.workspaceGroups.find((entry) => entry.workspace.id === "alpha");
+  expect(group).toBeDefined();
+  expect(countRunningThreads(group?.threads ?? [])).toBe(1);
+});
 
 test("omits empty date buckets and mixed-folder threads share one recency list", () => {
   const model = buildThreadSidebarModel(
@@ -537,4 +594,56 @@ test("malformed cycles cannot hide sessions or loop during hierarchy traversal",
   const visible = flattenThreadTrees(model.recencySections.flatMap((section) => section.threads));
   expect(new Set(visible.map(sessionThreadKey)).size).toBe(3);
   expect(visible).toHaveLength(3);
+});
+
+test("showing every chat in a project is a second, separate expansion step", () => {
+  // Session 01a246f1: "Show N more" reused the group key, so clicking it collapsed the group.
+  expect(projectHistoryFullKey("project-1")).toBe("project-full:project-1");
+  expect(projectHistoryFullKey("project-1")).not.toBe(projectHistoryExpansionKey("project-1"));
+});
+
+test("project groups follow the manual drag order, a pinned project first and new ones last", () => {
+  const folders = ["alpha", "beta", "gamma", "delta"].map((name) =>
+    workspace(name, name[0]!.toUpperCase() + name.slice(1), [
+      session(`${name}-chat`, `${name} chat`, { updatedAt: isoDaysAgo(1) }),
+    ]),
+  );
+  const projects = [
+    {
+      id: "p-alpha",
+      name: "Alpha",
+      folderPaths: ["/tmp/alpha"],
+      createdAt: "2026-01-01T00:00:00.000Z",
+    },
+    {
+      id: "p-beta",
+      name: "Beta",
+      folderPaths: ["/tmp/beta"],
+      createdAt: "2026-01-01T00:00:00.000Z",
+    },
+    {
+      id: "p-gamma",
+      name: "Gamma",
+      folderPaths: ["/tmp/gamma"],
+      createdAt: "2026-01-01T00:00:00.000Z",
+      pinnedAt: "2026-01-02T00:00:00.000Z",
+    },
+    {
+      id: "p-delta",
+      name: "Delta",
+      folderPaths: ["/tmp/delta"],
+      createdAt: "2026-01-01T00:00:00.000Z",
+    },
+  ];
+  const model = buildThreadSidebarModel(
+    state(folders, { projects, projectOrder: ["p-beta", "p-alpha"] }),
+    nowMs,
+  );
+  // A pinned project still wins, then the drag order, then projects never dragged (by name).
+  expect(model.projectGroups.map((group) => group.project.id)).toEqual([
+    "p-gamma",
+    "p-beta",
+    "p-alpha",
+    "p-delta",
+  ]);
 });

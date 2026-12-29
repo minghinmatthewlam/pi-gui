@@ -2,8 +2,11 @@ import { createHash, randomUUID } from "node:crypto";
 import { realpath } from "node:fs/promises";
 import type { SessionRef } from "@pi-gui/session-driver/types";
 import type {
+  ChangeReviewActionResult,
   ChangeReviewFileStageInput,
   ChangeReviewFileStageResult,
+  ChangeReviewHunkInput,
+  ChangeReviewWholeInput,
   GetReviewInput,
   ReviewCoverage,
   ReviewFileInput,
@@ -19,7 +22,10 @@ import type {
 } from "../../contracts/review";
 import { isWorkingReviewScope } from "../../contracts/review";
 import {
+  changeGitReviewFileRevert,
   changeGitReviewFileStage,
+  changeGitReviewHunk,
+  changeGitReviewWhole,
   checkGitReviewFileCurrent,
   createGitReview,
   readGitReviewFile,
@@ -268,6 +274,91 @@ export class ReviewOwner {
         const current = await this.resolveFile(input);
         if (isIssue(current)) return current;
         return changeGitReviewFileStage(current.review.snapshot, input.fileId, input.action);
+      });
+    } catch (error: unknown) {
+      return failed(error);
+    }
+  }
+
+  /** Stage, unstage or revert one hunk of one file; only working comparisons can. */
+  async changeReviewHunk(input: ChangeReviewHunkInput): Promise<ChangeReviewActionResult> {
+    try {
+      const resolved = await this.resolveFile(input);
+      if (isIssue(resolved)) return resolved;
+      if (
+        !isWorkingReviewScope(resolved.review.snapshot.scope) ||
+        resolved.review.checkoutPath === null
+      ) {
+        return unavailable(
+          "read-only-comparison",
+          "Hunk changes are available only for Uncommitted, Staged and Unstaged comparisons.",
+        );
+      }
+      return await this.withMutation(resolved.review.checkoutPath, async () => {
+        const current = await this.resolveFile(input);
+        if (isIssue(current)) return current;
+        return changeGitReviewHunk(
+          current.review.snapshot,
+          input.fileId,
+          input.hunkIndex,
+          input.action,
+        );
+      });
+    } catch (error: unknown) {
+      return failed(error);
+    }
+  }
+
+  /** Discard one file's changes for the comparison's scope. */
+  async revertReviewFile(input: ReviewFileInput): Promise<ChangeReviewActionResult> {
+    try {
+      const resolved = await this.resolveFile(input);
+      if (isIssue(resolved)) return resolved;
+      if (
+        !isWorkingReviewScope(resolved.review.snapshot.scope) ||
+        resolved.review.checkoutPath === null
+      ) {
+        return unavailable(
+          "read-only-comparison",
+          "Discarding changes is available only for Uncommitted, Staged and Unstaged comparisons.",
+        );
+      }
+      return await this.withMutation(resolved.review.checkoutPath, async () => {
+        const current = await this.resolveFile(input);
+        if (isIssue(current)) return current;
+        return changeGitReviewFileRevert(current.review.snapshot, input.fileId);
+      });
+    } catch (error: unknown) {
+      return failed(error);
+    }
+  }
+
+  /** Stage, unstage or revert every file of one working comparison. */
+  async changeReviewWhole(input: ChangeReviewWholeInput): Promise<ChangeReviewActionResult> {
+    try {
+      const review = this.reviews.get(input.reviewId);
+      if (!review)
+        return unavailable(
+          "review-expired",
+          "This comparison expired. Refresh to review current changes.",
+        );
+      if (!this.options.validateTask(review.target)) {
+        return unavailable("task-unavailable", "This task is unavailable.");
+      }
+      if (!isWorkingReviewScope(review.snapshot.scope) || review.checkoutPath === null) {
+        return unavailable(
+          "read-only-comparison",
+          "Whole-comparison changes are available only for Uncommitted, Staged and Unstaged comparisons.",
+        );
+      }
+      return await this.withMutation(review.checkoutPath, async () => {
+        const current = this.reviews.get(input.reviewId);
+        if (!current)
+          return unavailable(
+            "review-expired",
+            "This comparison expired. Refresh to review current changes.",
+          );
+        return changeGitReviewWhole(current.snapshot, input.action);
       });
     } catch (error: unknown) {
       return failed(error);

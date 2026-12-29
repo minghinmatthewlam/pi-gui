@@ -102,10 +102,10 @@ test("Cmd/Ctrl+K finds chats and actions, Cmd/Ctrl+P opens files", async () => {
 
     // Actions run from the palette, and the palette also works over Settings.
     await openPalette(window, "K");
-    await window.keyboard.type("appearance");
+    await window.keyboard.type("notifications");
     await window.keyboard.press("Enter");
     await expect(window.getByTestId("settings-surface")).toBeVisible();
-    await expect(window.locator(".view-header__title")).toHaveText("Appearance");
+    await expect(window.locator(".view-header__title")).toHaveText("Notifications");
     await openPalette(window, "K");
     await window.keyboard.type("beta review");
     await window.keyboard.press("Enter");

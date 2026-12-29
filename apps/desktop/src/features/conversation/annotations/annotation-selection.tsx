@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useTranslation } from "../../../i18n";
 import { CloseIcon } from "../../../ui/icons";
 import { ANNOTATION_ROOT_ATTRIBUTE, type OpenAnnotation } from "./annotation-markers";
 import { rangeToOffsets } from "./text-offsets";
@@ -55,7 +56,8 @@ function elementOf(node: Node): Element | null {
 
 // Buttons, markers and the Working line around message text: a drag that runs onto them
 // still means the text.
-const ROW_CHROME = ".timeline-item__actions, .annotation-markers, .timeline-working";
+const ROW_CHROME =
+  ".timeline-item__actions, .timeline-message-actions, .annotation-markers, .timeline-working";
 
 /** Whether `range` covers any text a reader would take as content, not row chrome. */
 function coversContent(range: Range): boolean {
@@ -295,6 +297,7 @@ function SelectionActions({
   readonly onAdd: () => void;
 }) {
   // Bumped on each successful copy, so a repeat copy restarts the confirmation.
+  const { t } = useTranslation();
   const [copyCount, setCopyCount] = useState(0);
   const [copied, setCopied] = useState(false);
   const popoverRef = useRef<HTMLDivElement>(null);
@@ -332,7 +335,7 @@ function SelectionActions({
         type="button"
         onClick={copy}
       >
-        <span>{copied ? "Copied" : "Copy"}</span>
+        <span>{copied ? t("copy.copied") : t("copy.action")}</span>
         <ShortcutKeys keys={shortcutKeys(platform, "C")} />
       </button>
       <span className="annotation-add__divider" aria-hidden="true" />

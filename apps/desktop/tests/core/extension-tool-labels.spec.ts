@@ -1,3 +1,4 @@
+import { chooseAgentPermissionMode } from "../helpers/host-command-approval";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
@@ -113,6 +114,7 @@ test("an extension tool's row shows the label it registered, live and after rest
     const window = await firstRun.firstWindow();
     await waitForWorkspaceByPath(window, workspacePath);
     await createNamedThread(window, THREAD_TITLE);
+    await chooseAgentPermissionMode(window, "Full access");
     const composer = window.getByTestId("composer");
     await composer.click();
     await composer.fill("What is ticket T-42 about?");

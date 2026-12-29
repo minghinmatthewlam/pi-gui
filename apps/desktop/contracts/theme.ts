@@ -177,9 +177,17 @@ export function themePreset(presetId: ThemePresetId): ThemePreset {
 /** Every colour token the CSS reads, derived from one seed. */
 export type ThemeTokens = Readonly<Record<`--${string}`, string>>;
 
-export function deriveThemeTokens(seedValue: ThemeSeed, variant: ResolvedTheme): ThemeTokens {
+export function deriveThemeTokens(
+  seedValue: ThemeSeed,
+  variant: ResolvedTheme,
+  inkOverride?: string,
+): ThemeTokens {
   const light = variant === "light";
-  const { surface: s, ink } = seedValue;
+  const { surface: s } = seedValue;
+  // A user-chosen text colour replaces the preset ink everywhere text derives
+  // from it; an invalid override falls back to the preset so a corrupt value
+  // can never blank the interface.
+  const ink = isTextColor(inkOverride) ? inkOverride : seedValue.ink;
   // Status and accent colours also draw text and glyphs (diff letters, warnings),
   // so pale seeds (Catppuccin Latte's yellow) are deepened toward the ink until
   // they read at 3:1 on the main surface.
@@ -255,7 +263,7 @@ export function deriveThemeTokens(seedValue: ThemeSeed, variant: ResolvedTheme):
     "--button-primary-hover-border": text,
     "--button-primary-disabled-bg": lineStrong,
     "--button-primary-disabled-border": lineStrong,
-    "--button-primary-disabled-ink": mutedSoft,
+    "--button-primary-disabled-ink": fadeWithContrast(ink, s, pick(0.41, 0.42), 3.1, lineStrong),
     "--code-inline-bg": light ? tint(0.05, 0) : alpha(ink, 0.08),
     // Dark code blocks darken whatever is behind them, glass included.
     "--code-block-bg": light ? tint(0.035, 0) : alpha("#000000", 0.25),
@@ -278,14 +286,43 @@ export function deriveThemeTokens(seedValue: ThemeSeed, variant: ResolvedTheme):
   };
 }
 
-export function themeTokensFor(presetId: ThemePresetId, variant: ResolvedTheme): ThemeTokens {
-  return deriveThemeTokens(themePreset(presetId).variants[variant].seed, variant);
+export function themeTokensFor(
+  presetId: ThemePresetId,
+  variant: ResolvedTheme,
+  inkOverride?: string,
+): ThemeTokens {
+  return deriveThemeTokens(themePreset(presetId).variants[variant].seed, variant, inkOverride);
 }
 
 /** The colour behind the whole window, for the native window background. */
-export function windowBackgroundFor(presetId: ThemePresetId, variant: ResolvedTheme): string {
-  return themeTokensFor(presetId, variant)["--window"]!;
+export function windowBackgroundFor(
+  presetId: ThemePresetId,
+  variant: ResolvedTheme,
+  inkOverride?: string,
+): string {
+  return themeTokensFor(presetId, variant, inkOverride)["--window"]!;
 }
+
+/** A usable text-colour override: a plain `#rrggbb` hex colour. */
+export function isTextColor(value: unknown): value is string {
+  return typeof value === "string" && /^#[0-9a-f]{6}$/i.test(value);
+}
+
+/** Swatches offered by the text-colour picker, dark to light. */
+export const textColorPalette: readonly string[] = [
+  "#161616",
+  "#262626",
+  "#3b3b3b",
+  "#555555",
+  "#707070",
+  "#8a8a8a",
+  "#a6a6a6",
+  "#c4c4c4",
+  "#dedede",
+  "#f0f0f0",
+  "#fafafa",
+  "#ffffff",
+];
 
 /** Colours shown in the preset picker: sidebar, main, accent, ink. */
 export function themeSwatches(presetId: ThemePresetId, variant: ResolvedTheme): readonly string[] {

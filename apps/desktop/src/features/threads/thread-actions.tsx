@@ -1,10 +1,13 @@
-import type { ReactNode } from "react";
+import { useLayoutEffect, useRef, type ReactNode } from "react";
+import { createPortal } from "react-dom";
+import { dismissMenu } from "../../ui/overlay-motion";
+import { useTranslation } from "../../i18n";
 import type { SessionRecord } from "../../../contracts/desktop-state";
 import { formatShortcut } from "../../../contracts/ipc";
 import {
   ArchiveIcon,
   CheckIcon,
-  ClockIcon,
+  TrashIcon,
   CopyIcon,
   PencilIcon,
   PinIcon,
@@ -19,10 +22,10 @@ import {
 export type ThreadActionId =
   | "rename-thread"
   | "pin-thread"
+  | "delete-chat"
   | "archive-thread"
   | "restore-thread"
   | "mark-read"
-  | "scheduled-task"
   | "copy-session-id";
 
 export interface ThreadAction {
@@ -41,13 +44,12 @@ export interface ThreadActionSubject {
 
 export interface ThreadActionHandlers {
   readonly platform: NodeJS.Platform;
-  readonly hasScheduledTask: (subject: ThreadActionSubject) => boolean;
   readonly startRename: (subject: ThreadActionSubject) => void;
   readonly setPinned: (subject: ThreadActionSubject, pinned: boolean) => void;
+  readonly trash: (subject: ThreadActionSubject) => void;
   readonly archive: (subject: ThreadActionSubject) => void;
   readonly restore: (subject: ThreadActionSubject) => void;
   readonly markRead: (subject: ThreadActionSubject) => void;
-  readonly openScheduledTask: (subject: ThreadActionSubject) => void;
   readonly copySessionId: (subject: ThreadActionSubject) => void;
 }
 
@@ -107,44 +109,117 @@ export function buildThreadActions(
       run: () => handlers.markRead(subject),
     });
   }
-  actions.push(
-    {
-      id: "scheduled-task",
-      title: handlers.hasScheduledTask(subject) ? "Edit scheduled task…" : "Add scheduled task…",
-      icon: <ClockIcon />,
-      run: () => handlers.openScheduledTask(subject),
-    },
-    {
-      id: "copy-session-id",
-      title: "Copy session ID",
-      icon: <CopyIcon />,
-      run: () => handlers.copySessionId(subject),
-    },
-  );
+  actions.push({
+    id: "copy-session-id",
+    title: "Copy session ID",
+    icon: <CopyIcon />,
+    run: () => handlers.copySessionId(subject),
+  });
+  if (session.status !== "running") {
+    actions.push({
+      id: "delete-chat",
+      title: "Delete chat…",
+      icon: <TrashIcon />,
+      run: () => handlers.trash(subject),
+    });
+  }
   return actions;
 }
 
 interface ThreadActionsMenuProps {
   readonly actions: readonly ThreadAction[];
   readonly className: string;
+  /** Transient confirmation shown on the copy item while the menu stays open. */
+  readonly notice?: string;
+  readonly withinViewport?: boolean;
 }
 
-export function ThreadActionsMenu({ actions, className }: ThreadActionsMenuProps) {
-  return (
-    <div className={`workspace-menu ${className}`} role="menu">
+export function ThreadActionsMenu({
+  actions,
+  className,
+  notice,
+  withinViewport = false,
+}: ThreadActionsMenuProps) {
+  const { t } = useTranslation();
+  const anchorRef = useRef<HTMLSpanElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (!withinViewport) return;
+    const position = () => {
+      const anchor = anchorRef.current?.getBoundingClientRect();
+      const menu = menuRef.current;
+      if (!anchor || !menu) return;
+      const { width, height } = menu.getBoundingClientRect();
+      const margin = 8;
+      const left = Math.max(
+        margin,
+        Math.min(anchor.right - width + 6, window.innerWidth - width - margin),
+      );
+      const below = anchor.bottom + 4;
+      const top = Math.max(
+        margin,
+        Math.min(
+          below + height <= window.innerHeight - margin ? below : anchor.top - height - 4,
+          window.innerHeight - height - margin,
+        ),
+      );
+      menu.style.left = `${left}px`;
+      menu.style.top = `${top}px`;
+    };
+    position();
+    window.addEventListener("resize", position);
+    window.addEventListener("scroll", position, true);
+    return () => {
+      window.removeEventListener("resize", position);
+      window.removeEventListener("scroll", position, true);
+    };
+  }, [withinViewport, actions, notice]);
+  const menu = (
+    <div
+      ref={menuRef}
+      className={`workspace-menu ${className}`}
+      role="menu"
+      style={
+        withinViewport
+          ? {
+              position: "fixed",
+              right: "auto",
+              left: 8,
+              top: 8,
+              width: "max-content",
+              maxWidth: "calc(100vw - 16px)",
+              maxHeight: "calc(100vh - 16px)",
+              overflow: "auto",
+              zIndex: 250,
+            }
+          : undefined
+      }
+      onMouseDown={withinViewport ? (event) => event.stopPropagation() : undefined}
+    >
       {actions.map((action) => (
         <button
           key={action.id}
-          className="workspace-menu__item"
+          className={`workspace-menu__item${action.id === "delete-chat" ? " workspace-menu__item--danger" : ""}`}
           data-thread-action={action.id}
+          role="menuitem"
           type="button"
           onClick={(event) => {
             event.preventDefault();
             event.stopPropagation();
-            action.run();
+            if (action.id === "copy-session-id") action.run();
+            else dismissMenu(menuRef.current, action.run);
           }}
         >
-          <span>{action.title}</span>
+          <span className="workspace-menu__label">
+            <span className="workspace-menu__icon">
+              {action.id === "copy-session-id" && notice === t("copy.copied") ? (
+                <CheckIcon />
+              ) : (
+                action.icon
+              )}
+            </span>
+            <span>{action.id === "copy-session-id" && notice ? notice : action.title}</span>
+          </span>
           {action.hint ? (
             <span className="workspace-menu__shortcut" aria-hidden="true">
               {action.hint}
@@ -153,5 +228,13 @@ export function ThreadActionsMenu({ actions, className }: ThreadActionsMenuProps
         </button>
       ))}
     </div>
+  );
+  return withinViewport ? (
+    <>
+      <span ref={anchorRef} style={{ display: "block" }} />
+      {createPortal(menu, document.body)}
+    </>
+  ) : (
+    menu
   );
 }

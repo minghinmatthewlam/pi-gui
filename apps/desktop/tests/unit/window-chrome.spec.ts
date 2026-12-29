@@ -4,17 +4,8 @@ import { windowChromeArguments, windowChromeOptions } from "../../electron/windo
 
 /**
  * Only Linux gets a frameless window (the renderer draws its title bar there).
- * macOS and Windows must keep the chrome they shipped with. Runs in Node.
+ * Windows must keep the chrome it shipped with. Runs in Node.
  */
-
-test("macOS keeps the inset title bar and traffic lights", () => {
-  expect(windowChromeOptions("darwin")).toEqual({
-    titleBarStyle: "hiddenInset",
-    autoHideMenuBar: false,
-    trafficLightPosition: { x: 18, y: 18 },
-  });
-  expect(windowChromeArguments("darwin")).toEqual([]);
-});
 
 test("Windows keeps its existing window chrome", () => {
   expect(windowChromeOptions("win32")).toEqual({

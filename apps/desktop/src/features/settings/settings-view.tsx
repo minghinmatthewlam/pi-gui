@@ -3,18 +3,21 @@ import type {
   RuntimeSettingsSnapshot,
   RuntimeSnapshot,
 } from "@pi-gui/session-driver/runtime-types";
+import type { SubagentSettings } from "@pi-gui/session-driver";
 import type {
   ModelSettingsScopeMode,
   NotificationPreferences,
+  ThemeMode,
   ThemePresetId,
   WorkspaceRecord,
 } from "../../../contracts/desktop-state";
-import type {
-  CustomProviderConfig,
-  DesktopNotificationPermissionStatus,
-} from "../../../contracts/ipc";
+import type { CustomProviderConfig } from "../../../contracts/ipc";
 import { useTranslation } from "../../i18n";
+import { SettingsAboutSection } from "./settings-about-section";
 import { SettingsAppearanceSection } from "./settings-appearance-section";
+import { SettingsAdaptationSection } from "./settings-adaptation-section";
+import { SettingsBehaviorSection } from "./settings-behavior-section";
+import { SettingsDiagnosticsSection } from "./settings-diagnostics-section";
 import { SettingsGeneralSection } from "./settings-general-section";
 import { type McpSettingsActions, SettingsMcpSection } from "./settings-mcp-section";
 import { SettingsModelsSection } from "./settings-models-section";
@@ -22,6 +25,8 @@ import { SettingsNotificationsSection } from "./settings-notifications-section";
 import { SettingsProvidersSection } from "./settings-providers-section";
 import { type SettingsSection, settingsSectionDefinition } from "./settings-sections";
 import { SettingsShortcutsSection } from "./settings-shortcuts-section";
+import { SettingsSubagentsSection } from "./settings-subagents-section";
+import { UsageStatsView } from "../usage-stats/usage-stats-view";
 
 export type { SettingsSection } from "./settings-sections";
 
@@ -33,34 +38,48 @@ interface SettingsViewProps {
   /** Shown beside the page title, such as the workspace a page edits. */
   readonly headerAccessory?: ReactNode;
   readonly onSelectSection: (section: SettingsSection) => void;
+  readonly onSelectSession: (target: { workspaceId: string; sessionId: string }) => void;
   readonly notificationPreferences: NotificationPreferences;
-  readonly notificationPermissionStatus: DesktopNotificationPermissionStatus;
-  readonly notificationPermissionPending: boolean;
   readonly modelSettingsScopeMode: ModelSettingsScopeMode;
+  readonly subagentSettings: SubagentSettings;
+  readonly onSetSubagentSettings: (settings: SubagentSettings) => void;
   readonly integratedTerminalShell: string;
-  readonly themeMode: "system" | "light" | "dark";
-  readonly themePresetId: ThemePresetId;
-  readonly enableTransparency: boolean;
   readonly onSetModelSettingsScopeMode: (mode: ModelSettingsScopeMode) => void;
+  readonly onRefreshModels: () => Promise<void>;
   readonly onSetDefaultModel: (provider: string, modelId: string) => void;
   readonly onSetThinkingLevel: (
     thinkingLevel: RuntimeSettingsSnapshot["defaultThinkingLevel"],
   ) => void;
   readonly onToggleSkillCommands: (enabled: boolean) => void;
+  readonly composerSuggestionsEnabled: boolean;
+  readonly onToggleComposerSuggestions: (enabled: boolean) => void;
   readonly onSetScopedModelPatterns: (patterns: readonly string[]) => void;
   readonly onLoginProvider: (providerId: string) => void;
   readonly onLogoutProvider: (providerId: string) => void;
+  readonly providerAction?: {
+    readonly providerId: string;
+    readonly phase: "busy" | "error";
+    readonly message?: string;
+  };
   readonly onSetProviderApiKey: (providerId: string, apiKey: string) => Promise<string | undefined>;
   readonly onRemoveProviderApiKey: (providerId: string) => Promise<string | undefined>;
   readonly onSaveCustomProvider: (config: CustomProviderConfig) => Promise<string | undefined>;
   readonly onDeleteCustomProvider: (providerId: string) => Promise<string | undefined>;
   readonly onSetNotificationPreferences: (preferences: Partial<NotificationPreferences>) => void;
   readonly onSetIntegratedTerminalShell: (shellPath: string) => void;
-  readonly onRequestNotificationPermission: () => void;
-  readonly onOpenSystemNotificationSettings: () => void;
-  readonly onSetThemeMode: (mode: "system" | "light" | "dark") => void;
+  readonly modelBehaviorInstructions: string;
+  readonly onSetModelBehaviorInstructions: (instructions: string) => void;
+  readonly uiScalePercent: number;
+  readonly onSetUiScalePercent: (percent: number) => void;
+  /** Global auto-compaction threshold (% of the context window); undefined follows pi's settings. */
+  readonly autoCompactThresholdPercent: number | undefined;
+  readonly onSetAutoCompactThresholdPercent: (percent: number | null) => void;
+  readonly themeMode: ThemeMode;
+  readonly themePresetId: ThemePresetId;
+  readonly textColor: string | undefined;
+  readonly onSetThemeMode: (mode: ThemeMode) => void;
   readonly onSetThemePresetId: (presetId: ThemePresetId) => void;
-  readonly onSetEnableTransparency: (enabled: boolean) => void;
+  readonly onSetTextColor: (color: string | null) => void;
   readonly mcpActions: McpSettingsActions;
 }
 
@@ -71,20 +90,22 @@ export function SettingsView({
   platform,
   headerAccessory,
   onSelectSection,
+  onSelectSession,
   notificationPreferences,
-  notificationPermissionStatus,
-  notificationPermissionPending,
   modelSettingsScopeMode,
+  subagentSettings,
+  onSetSubagentSettings,
   integratedTerminalShell,
-  themeMode,
-  themePresetId,
-  enableTransparency,
   onSetModelSettingsScopeMode,
   onSetDefaultModel,
+  onRefreshModels,
   onSetThinkingLevel,
   onToggleSkillCommands,
+  composerSuggestionsEnabled,
+  onToggleComposerSuggestions,
   onSetScopedModelPatterns,
   onLoginProvider,
+  providerAction,
   onLogoutProvider,
   onSetProviderApiKey,
   onRemoveProviderApiKey,
@@ -92,11 +113,18 @@ export function SettingsView({
   onDeleteCustomProvider,
   onSetNotificationPreferences,
   onSetIntegratedTerminalShell,
-  onRequestNotificationPermission,
-  onOpenSystemNotificationSettings,
+  modelBehaviorInstructions,
+  onSetModelBehaviorInstructions,
+  uiScalePercent,
+  onSetUiScalePercent,
+  autoCompactThresholdPercent,
+  onSetAutoCompactThresholdPercent,
+  themeMode,
+  themePresetId,
+  textColor,
   onSetThemeMode,
   onSetThemePresetId,
-  onSetEnableTransparency,
+  onSetTextColor,
   mcpActions,
 }: SettingsViewProps) {
   const { t } = useTranslation();
@@ -141,17 +169,6 @@ export function SettingsView({
         {header}
 
         <div className="settings-grid">
-          {section === "appearance" ? (
-            <SettingsAppearanceSection
-              themeMode={themeMode}
-              themePresetId={themePresetId}
-              onSetThemeMode={onSetThemeMode}
-              onSetThemePresetId={onSetThemePresetId}
-              enableTransparency={enableTransparency}
-              onSetEnableTransparency={onSetEnableTransparency}
-            />
-          ) : null}
-
           {section === "general" ? (
             <SettingsGeneralSection
               runtime={runtime}
@@ -160,16 +177,38 @@ export function SettingsView({
               onSetModelSettingsScopeMode={onSetModelSettingsScopeMode}
               onSetIntegratedTerminalShell={onSetIntegratedTerminalShell}
               onToggleSkillCommands={onToggleSkillCommands}
+              composerSuggestionsEnabled={composerSuggestionsEnabled}
+              onToggleComposerSuggestions={onToggleComposerSuggestions}
+              autoCompactThresholdPercent={autoCompactThresholdPercent}
+              onSetAutoCompactThresholdPercent={onSetAutoCompactThresholdPercent}
+            />
+          ) : null}
+
+          {section === "appearance" ? (
+            <SettingsAppearanceSection
+              uiScalePercent={uiScalePercent}
+              onSetUiScalePercent={onSetUiScalePercent}
+              themeMode={themeMode}
+              themePresetId={themePresetId}
+              textColor={textColor}
+              onSetThemeMode={onSetThemeMode}
+              onSetThemePresetId={onSetThemePresetId}
+              onSetTextColor={onSetTextColor}
             />
           ) : null}
 
           {section === "shortcuts" ? <SettingsShortcutsSection platform={platform} /> : null}
+
+          {section === "usage" ? <UsageStatsView /> : null}
+
+          {section === "about" ? <SettingsAboutSection /> : null}
 
           {section === "providers" ? (
             <SettingsProvidersSection
               runtime={runtime}
               onLoginProvider={onLoginProvider}
               onLogoutProvider={onLogoutProvider}
+              providerAction={providerAction}
               onSetProviderApiKey={onSetProviderApiKey}
               onRemoveProviderApiKey={onRemoveProviderApiKey}
               onSaveCustomProvider={onSaveCustomProvider}
@@ -182,8 +221,24 @@ export function SettingsView({
               runtime={runtime}
               onOpenProviders={() => onSelectSection("providers")}
               onSetDefaultModel={onSetDefaultModel}
+              onRefreshModels={onRefreshModels}
               onSetScopedModelPatterns={onSetScopedModelPatterns}
               onSetThinkingLevel={onSetThinkingLevel}
+            />
+          ) : null}
+
+          {section === "subagents" ? (
+            <SettingsSubagentsSection
+              onChange={onSetSubagentSettings}
+              runtime={runtime}
+              settings={subagentSettings}
+            />
+          ) : null}
+
+          {section === "behavior" ? (
+            <SettingsBehaviorSection
+              modelBehaviorInstructions={modelBehaviorInstructions}
+              onSetModelBehaviorInstructions={onSetModelBehaviorInstructions}
             />
           ) : null}
 
@@ -191,14 +246,17 @@ export function SettingsView({
             <SettingsMcpSection actions={mcpActions} workspaceId={workspace.id} />
           ) : null}
 
+          {section === "adaptation" && workspace ? (
+            <SettingsAdaptationSection workspaceId={workspace.id} />
+          ) : null}
+
+          {section === "diagnostics" ? <SettingsDiagnosticsSection /> : null}
+
           {section === "notifications" ? (
             <SettingsNotificationsSection
+              onSelectSession={onSelectSession}
               notificationPreferences={notificationPreferences}
-              notificationPermissionStatus={notificationPermissionStatus}
-              notificationPermissionPending={notificationPermissionPending}
               onSetNotificationPreferences={onSetNotificationPreferences}
-              onRequestNotificationPermission={onRequestNotificationPermission}
-              onOpenSystemNotificationSettings={onOpenSystemNotificationSettings}
             />
           ) : null}
         </div>

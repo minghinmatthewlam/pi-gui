@@ -45,6 +45,16 @@ export default function ciButtons(pi) {
     description: "Show CI for main",
     handler: async (args) => publish(args.trim() === "rerun"),
   });
+  pi.registerCommand("question", {
+    description: "Show a question card",
+    handler: async () =>
+      pi.appendEntry("pi-gui.card", {
+        title: "Deploy?",
+        actions: [
+          { type: "question", label: "Deploy?", options: ["Yes, proceed", "No"] },
+        ],
+      }),
+  });
   pi.registerProvider("card-actions-test", {
     baseUrl: "http://127.0.0.1:9/never-contact",
     apiKey: "LOCAL_TEST_CANARY",
@@ -74,7 +84,13 @@ export default function ciButtons(pi) {
       };
       const stream = createAssistantMessageEventStream();
       queueMicrotask(() => {
-        stream.push({ type: "start", partial: done });
+        stream.push({ type: "start", partial: { ...done, content: [] } });
+        stream.push({
+          type: "text_delta",
+          contentIndex: 0,
+          delta: "MODEL RAN",
+          partial: done,
+        });
         stream.push({ type: "done", reason: "stop", message: done });
       });
       return stream;
@@ -194,5 +210,49 @@ test("card buttons run through main: a keyed card updates in place, and non-exte
     await expect(lineThree).toContainText("items.filter");
   } finally {
     await secondRun.close();
+  }
+});
+
+test("a question option sends its text as the next user message", async () => {
+  test.setTimeout(60_000);
+  const userDataDir = await makeUserDataDir();
+  const agentDir = join(userDataDir, "agent");
+  const workspacePath = await makeWorkspace("question-action");
+  await seedAgentDir(agentDir, { withOpenAiAuth: false, withDefaultModel: false });
+  await writeFile(
+    join(agentDir, "settings.json"),
+    JSON.stringify({
+      defaultProvider: PROVIDER_ID,
+      defaultModel: MODEL_ID,
+      enabledModels: [`${PROVIDER_ID}/${MODEL_ID}`],
+      packages: [],
+      cacheWarming: "off",
+      compaction: { enabled: false },
+    }),
+  );
+  await writeProjectExtension(workspacePath, "ci-buttons.ts", extensionSource);
+  const run = await launchDesktop(userDataDir, {
+    agentDir,
+    initialWorkspaces: [workspacePath],
+    scrubProviderEnv: true,
+    testMode: "background",
+  });
+  try {
+    const window = await run.firstWindow();
+    await waitForWorkspaceByPath(window, workspacePath);
+    await createNamedThread(window, "Question action");
+    const composer = window.getByTestId("composer");
+    await composer.fill("/question ");
+    await composer.press("Enter");
+
+    const card = window.getByTestId("extension-card");
+    await expect(card).toContainText("Deploy?");
+    // Full chain: renderer option click -> main runExtensionAction(send) -> submitComposer ->
+    // model turn. The message must become a real user message, not just a card effect.
+    await card.getByRole("button", { name: "Yes, proceed" }).click();
+    await expect(window.locator(".timeline-item--user", { hasText: "Yes, proceed" })).toBeVisible();
+    await expect(window.getByText("MODEL RAN")).toBeVisible();
+  } finally {
+    await run.close();
   }
 });

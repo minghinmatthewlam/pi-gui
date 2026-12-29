@@ -14,6 +14,11 @@ import type {
   SessionTreeSnapshot,
 } from "@pi-gui/session-driver/types";
 import type { ClipboardImageRead } from "./composer-attachments";
+
+export type CopyImageResult =
+  { readonly ok: true } | { readonly ok: false; readonly error: string };
+import type { AdaptationSnapshot } from "./adaptation";
+import type { AppUpdateState } from "./app-update";
 import type { DesktopEditorList } from "./editors";
 import type { SessionRef } from "@pi-gui/session-driver/types";
 import type { SaveTaskWorkbenchTemplateInput, TaskWorkbenchTemplate } from "./workbench";
@@ -28,6 +33,9 @@ import type {
   SetReviewFileReviewedResult,
   ChangeReviewFileStageInput,
   ChangeReviewFileStageResult,
+  ChangeReviewHunkInput,
+  ChangeReviewWholeInput,
+  ChangeReviewActionResult,
 } from "./review";
 import type {
   AppView,
@@ -48,9 +56,13 @@ import type {
   ThemePresetId,
   ThreadGrouping,
   WorkspaceSessionTarget,
-  CreateScheduledTaskInput,
-  UpdateScheduledTaskInput,
 } from "./desktop-state";
+import type { ActivityHistorySnapshot } from "./activity-history";
+import type { PullRequestReview } from "./github-pr";
+import type { CreateProjectInput, RenameProjectInput, SetProjectFoldersInput } from "./projects";
+import type { AgentTestRequest, AgentTestReply } from "./agent-test";
+import type { UsageStatsSnapshot } from "./usage-stats";
+import type { AgentDiagnostics } from "./agent-diagnostics";
 
 export type DesktopNotificationPermissionStatus =
   "granted" | "denied" | "default" | "unsupported" | "unknown";
@@ -77,6 +89,7 @@ export type CustomProviderProbeResult =
   | { readonly ok: false; readonly error: string };
 
 export type McpServerScope = "global" | "project";
+export type McpServerExposure = "codemode" | "deferred" | "direct" | "hidden";
 
 /** An `mcp.json` server as Settings shows it; `env`, `headers` and `oauth` never leave main. */
 export interface McpServerRecord {
@@ -88,6 +101,10 @@ export interface McpServerRecord {
   readonly url?: string;
   /** What the server offers, in a sentence; pi shows it to the model with the server. */
   readonly description?: string;
+  /** Explicit pi tool exposure; absent means pi's default (`codemode`). */
+  readonly exposure?: McpServerExposure;
+  /** Per-tool exposure overrides declared in the server entry. */
+  readonly toolExposure?: Readonly<Record<string, McpServerExposure>>;
   readonly enabled: boolean;
   /** Environment variables, headers or sign-in config are set; their values never leave main. */
   readonly hasHiddenSettings: boolean;
@@ -108,6 +125,7 @@ export type NewMcpServerInput = { readonly name: string; readonly description?: 
 );
 
 export const desktopIpc = {
+  agentTest: "pi-gui:agent-test",
   extensionViewOpenFile: "pi-gui:extension-view-open-file",
   listExtensionViews: "pi-gui:list-extension-views",
   openExtensionView: "pi-gui:open-extension-view",
@@ -129,10 +147,17 @@ export const desktopIpc = {
   clipboardImagePasted: "pi-gui:clipboard-image-pasted",
   addWorkspacePath: "pi-gui:add-workspace-path",
   pickWorkspace: "pi-gui:pick-workspace",
+  createProject: "pi-gui:create-project",
+  deleteProject: "pi-gui:delete-project",
+  renameProject: "pi-gui:rename-project",
+  setProjectPinned: "pi-gui:set-project-pinned",
+  setProjectFolders: "pi-gui:set-project-folders",
+  pickFolder: "pi-gui:pick-folder",
   selectWorkspace: "pi-gui:select-workspace",
   renameWorkspace: "pi-gui:rename-workspace",
   removeWorkspace: "pi-gui:remove-workspace",
   reorderWorkspaces: "pi-gui:reorder-workspaces",
+  reorderProjects: "pi-gui:reorder-projects",
   reorderPinnedSessions: "pi-gui:reorder-pinned-sessions",
   openWorkspaceInFinder: "pi-gui:open-workspace-in-finder",
   listEditors: "pi-gui:list-editors",
@@ -145,6 +170,7 @@ export const desktopIpc = {
   syncCurrentWorkspace: "pi-gui:sync-current-workspace",
   selectSession: "pi-gui:select-session",
   renameSession: "pi-gui:rename-session",
+  trashSession: "pi-gui:trash-session",
   archiveSession: "pi-gui:archive-session",
   unarchiveSession: "pi-gui:unarchive-session",
   markSessionRead: "pi-gui:mark-session-read",
@@ -154,10 +180,6 @@ export const desktopIpc = {
   forkThread: "pi-gui:fork-thread",
   sendChildThreadFollowUp: "pi-gui:send-child-thread-follow-up",
   setChildSupervisionLoop: "pi-gui:set-child-supervision-loop",
-  createScheduledTask: "pi-gui:create-scheduled-task",
-  updateScheduledTask: "pi-gui:update-scheduled-task",
-  deleteScheduledTask: "pi-gui:delete-scheduled-task",
-  beginScheduledTaskInterview: "pi-gui:begin-scheduled-task-interview",
   cancelCurrentRun: "pi-gui:cancel-current-run",
   setActiveView: "pi-gui:set-active-view",
   setSidebarCollapsed: "pi-gui:set-sidebar-collapsed",
@@ -165,6 +187,8 @@ export const desktopIpc = {
   setWorkspaceCollapsed: "pi-gui:set-workspace-collapsed",
   refreshRuntime: "pi-gui:refresh-runtime",
   setModelSettingsScopeMode: "pi-gui:set-model-settings-scope-mode",
+  setAgentPermissionMode: "pi-gui:set-agent-permission-mode",
+  setSubagentSettings: "pi-gui:set-subagent-settings",
   setDefaultModel: "pi-gui:set-default-model",
   setDefaultThinkingLevel: "pi-gui:set-default-thinking-level",
   setSessionModel: "pi-gui:set-session-model",
@@ -179,16 +203,32 @@ export const desktopIpc = {
   setEnableSkillCommands: "pi-gui:set-enable-skill-commands",
   setScopedModelPatterns: "pi-gui:set-scoped-model-patterns",
   setSkillEnabled: "pi-gui:set-skill-enabled",
+  setSkillExposure: "pi-gui:set-skill-exposure",
+  setSkillSetMembership: "pi-gui:set-skill-set-membership",
+  createSkillSet: "pi-gui:create-skill-set",
+  updateSkillSet: "pi-gui:update-skill-set",
+  deleteSkillSet: "pi-gui:delete-skill-set",
   setExtensionEnabled: "pi-gui:set-extension-enabled",
   listMcpServers: "pi-gui:list-mcp-servers",
+  readAdaptation: "pi-gui:read-adaptation",
+  setAdaptationEnabled: "pi-gui:set-adaptation-enabled",
+  setNoEgressEnabled: "pi-gui:set-no-egress-enabled",
+  forgetAdaptationNote: "pi-gui:forget-adaptation-note",
   addMcpServer: "pi-gui:add-mcp-server",
   removeMcpServer: "pi-gui:remove-mcp-server",
   setMcpServerEnabled: "pi-gui:set-mcp-server-enabled",
+  setMcpServerExposure: "pi-gui:set-mcp-server-exposure",
+  setMcpToolExposure: "pi-gui:set-mcp-tool-exposure",
   setCodemodeAlwaysOn: "pi-gui:set-codemode-always-on",
   respondToHostUiRequest: "pi-gui:respond-to-host-ui-request",
   setNotificationPreferences: "pi-gui:set-notification-preferences",
   setIntegratedTerminalShell: "pi-gui:set-integrated-terminal-shell",
+  setComposerSuggestionsEnabled: "pi-gui:set-composer-suggestions-enabled",
+  setModelBehaviorInstructions: "pi-gui:set-model-behavior-instructions",
   setEnableTransparency: "pi-gui:set-enable-transparency",
+  setUiScalePercent: "pi-gui:set-ui-scale-percent",
+  setTextColor: "pi-gui:set-text-color",
+  setAutoCompactThresholdPercent: "pi-gui:set-auto-compact-threshold-percent",
   terminalEnsurePanel: "pi-gui:terminal-ensure-panel",
   terminalCreateSession: "pi-gui:terminal-create-session",
   terminalSetActiveSession: "pi-gui:terminal-set-active-session",
@@ -206,26 +246,35 @@ export const desktopIpc = {
   requestNotificationPermission: "pi-gui:request-notification-permission",
   openSystemNotificationSettings: "pi-gui:open-system-notification-settings",
   notificationPermissionStatusChanged: "pi-gui:notification-permission-status-changed",
+  fetchPullRequest: "pi-gui:fetch-pull-request",
+  getActivityHistory: "pi-gui:get-activity-history",
+  setActivityHistoryEnabled: "pi-gui:set-activity-history-enabled",
+  clearActivityHistory: "pi-gui:clear-activity-history",
   pickComposerAttachments: "pi-gui:pick-composer-attachments",
+  captureScreenAttachment: "pi-gui:capture-screen-attachment",
   readClipboardImage: "pi-gui:read-clipboard-image",
+  copyImageToClipboard: "pi-gui:copy-image-to-clipboard",
   addComposerAttachments: "pi-gui:add-composer-attachments",
   removeComposerAttachment: "pi-gui:remove-composer-attachment",
-  editQueuedComposerMessage: "pi-gui:edit-queued-composer-message",
-  cancelQueuedComposerEdit: "pi-gui:cancel-queued-composer-edit",
-  removeQueuedComposerMessage: "pi-gui:remove-queued-composer-message",
-  steerQueuedComposerMessage: "pi-gui:steer-queued-composer-message",
   persistComposerDraft: "pi-gui:persist-composer-draft",
   updateComposerDraft: "pi-gui:update-composer-draft",
   flushPendingComposerDraft: "pi-gui:flush-pending-composer-draft",
   pendingComposerDraftFlushed: "pi-gui:pending-composer-draft-flushed",
   submitComposer: "pi-gui:submit-composer",
   getSessionTree: "pi-gui:get-session-tree",
+  deleteMessage: "pi-gui:delete-message",
   navigateSessionTree: "pi-gui:navigate-session-tree",
   toggleWindowMaximize: "pi-gui:toggle-window-maximize",
   minimizeWindow: "pi-gui:minimize-window",
   closeWindow: "pi-gui:close-window",
+  getAppUpdateState: "pi-gui:get-app-update-state",
+  checkAppUpdate: "pi-gui:check-app-update",
+  downloadAppUpdate: "pi-gui:download-app-update",
+  installAppUpdate: "pi-gui:install-app-update",
+  appUpdateState: "pi-gui:app-update-state",
   listWorkspaceFiles: "pi-gui:list-workspace-files",
   readWorkspaceFile: "pi-gui:read-workspace-file",
+  readWorkspaceImage: "pi-gui:read-workspace-image",
   revealWorkspaceFile: "pi-gui:reveal-workspace-file",
   getChangedFiles: "pi-gui:get-changed-files",
   getFileDiff: "pi-gui:get-file-diff",
@@ -235,6 +284,9 @@ export const desktopIpc = {
   getReviewFile: "pi-gui:get-review-file",
   setReviewFileReviewed: "pi-gui:set-review-file-reviewed",
   changeReviewFileStage: "pi-gui:change-review-file-stage",
+  changeReviewHunk: "pi-gui:change-review-hunk",
+  revertReviewFile: "pi-gui:revert-review-file",
+  changeReviewWhole: "pi-gui:change-review-whole",
   getThemeMode: "pi-gui:get-theme-mode",
   getResolvedTheme: "pi-gui:get-resolved-theme",
   setThemeMode: "pi-gui:set-theme-mode",
@@ -242,6 +294,28 @@ export const desktopIpc = {
   themeChanged: "pi-gui:theme-changed",
   windowFocused: "pi-gui:window-focused",
   ping: "app:ping",
+  getAppVersion: "pi-gui:get-app-version",
+  readMemoryUsage: "app:read-memory-usage",
+  browserSetBounds: "pi-gui:browser-set-bounds",
+  browserNavigate: "pi-gui:browser-navigate",
+  browserBack: "pi-gui:browser-back",
+  browserForward: "pi-gui:browser-forward",
+  browserReload: "pi-gui:browser-reload",
+  browserPick: "pi-gui:browser-pick",
+  browserState: "pi-gui:browser-state",
+  browserGetState: "pi-gui:browser-get-state",
+  browserToolUsed: "pi-gui:browser-tool-used",
+  readSystemTemperature: "app:read-system-temperature",
+  readUsageStats: "app:read-usage-stats",
+  saveDiagnosticReport: "app:save-diagnostic-report",
+  getAgentDiagnostics: "app:get-agent-diagnostics",
+  openAgentDiagnosticsFolder: "app:open-agent-diagnostics-folder",
+  getNotificationSound: "app:get-notification-sound",
+  chooseNotificationSound: "app:choose-notification-sound",
+  resetNotificationSound: "app:reset-notification-sound",
+  notificationSound: "app:notification-sound",
+  getModelRamLimits: "app:get-model-ram-limits",
+  setModelRamLimit: "app:set-model-ram-limit",
   openExternal: "app:open-external",
   relaunchApplication: "pi-gui:relaunch-application",
 } as const;
@@ -422,11 +496,42 @@ export type ChangedFilesResult =
       readonly error: ChangedFilesError;
     };
 
+export interface BrowserBounds {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+}
+
+export interface BrowserState {
+  readonly url: string;
+  readonly title: string;
+  readonly loading: boolean;
+  readonly canGoBack: boolean;
+  readonly canGoForward: boolean;
+  readonly error?: string;
+}
+
+export interface BrowserPickedElement {
+  readonly selector: string;
+  readonly tag: string;
+  readonly text: string;
+  readonly url: string;
+}
+
 export interface WorkspaceFilePreview {
+  readonly directory?: boolean;
   readonly path: string;
   readonly content: string;
   readonly truncated: boolean;
   readonly binary: boolean;
+  readonly sizeBytes: number;
+}
+
+export interface WorkspaceImagePreview {
+  readonly path: string;
+  readonly mimeType: string;
+  readonly dataUrl: string;
   readonly sizeBytes: number;
 }
 
@@ -720,12 +825,50 @@ export function isCloseFocusedSurfaceShortcut(input: {
  */
 export const drawWindowControlsArgument = "--pi-draw-window-controls";
 
+export const localOnlyArgument = "--pi-local-only";
+
+/**
+ * Dev/agent-only switch: renders the task diagnostics strip above the composer. It is off for
+ * users on purpose (session 01a26f09: the strip was removed while localizing the UI, leaving the
+ * component and its core test orphaned). Launch with PI_GUI_DEV_DIAGNOSTICS=1 to inspect it.
+ */
+export const devDiagnosticsArgument = "--pi-dev-diagnostics";
+
 export interface PiDesktopApi {
+  agentTest(request: AgentTestRequest): Promise<AgentTestReply>;
+  readonly localOnly: boolean;
+  /** Dev-only: render the task diagnostics strip (PI_GUI_DEV_DIAGNOSTICS=1). */
+  readonly devDiagnostics: boolean;
   platform: NodeJS.Platform;
   /** True when the window has no native title bar and the app draws its own. */
   drawsWindowControls: boolean;
   versions: NodeJS.ProcessVersions;
+  getAppVersion(): Promise<string>;
   ping(): Promise<string>;
+  readMemoryUsage(): Promise<DesktopMemoryUsage>;
+  browserSetBounds(bounds: BrowserBounds | null): Promise<void>;
+  browserNavigate(url: string): Promise<BrowserState>;
+  browserBack(): Promise<void>;
+  browserForward(): Promise<void>;
+  browserReload(): Promise<void>;
+  browserPick(): Promise<BrowserPickedElement | null>;
+  browserGetState(): Promise<BrowserState>;
+  onBrowserState(listener: (state: BrowserState) => void): () => void;
+  /** The agent executed the browser tool in one session; only that session's Browser tab opens. */
+  onBrowserToolUsed(listener: (sessionRef?: SessionRef) => void): () => void;
+  readSystemTemperature(): Promise<SystemTemperatureSample>;
+  readUsageStats(): Promise<UsageStatsSnapshot>;
+  saveDiagnosticReport(json: string): Promise<boolean>;
+  getAgentDiagnostics(): Promise<AgentDiagnostics>;
+  openAgentDiagnosticsFolder(): Promise<void>;
+  getNotificationSound(): Promise<NotificationSoundClip>;
+  chooseNotificationSound(): Promise<NotificationSoundClip | undefined>;
+  resetNotificationSound(): Promise<NotificationSoundClip>;
+  onNotificationSound(
+    callback: (sound: NotificationSoundClip & { readonly volume: number }) => void,
+  ): () => void;
+  getModelRamLimits(): Promise<Record<string, number>>;
+  setModelRamLimit(modelId: string, limit: number | null): Promise<void>;
   getState(): Promise<DesktopAppState>;
   getTaskWorkbenchTemplate(target: SessionRef): Promise<TaskWorkbenchTemplate | null>;
   saveTaskWorkbenchTemplate(input: SaveTaskWorkbenchTemplateInput): Promise<void>;
@@ -739,11 +882,18 @@ export interface PiDesktopApi {
   onClipboardImagePasted(listener: (result: ClipboardImageRead) => void): () => void;
   getPathForFile(file: File): string;
   addWorkspacePath(path: string): Promise<DesktopAppState>;
+  createProject(input: CreateProjectInput): Promise<DesktopAppState>;
+  deleteProject(projectId: string, deleteChats?: boolean): Promise<DesktopAppState>;
+  setProjectPinned(projectId: string, pinned: boolean): Promise<DesktopAppState>;
+  renameProject(input: RenameProjectInput): Promise<DesktopAppState>;
+  setProjectFolders(input: SetProjectFoldersInput): Promise<DesktopAppState>;
+  pickFolder(): Promise<string | undefined>;
   pickWorkspace(): Promise<DesktopAppState>;
   selectWorkspace(workspaceId: string): Promise<DesktopAppState>;
   renameWorkspace(workspaceId: string, displayName: string): Promise<DesktopAppState>;
   removeWorkspace(workspaceId: string): Promise<DesktopAppState>;
   reorderWorkspaces(workspaceOrder: readonly string[]): Promise<DesktopAppState>;
+  reorderProjects(projectOrder: readonly string[]): Promise<DesktopAppState>;
   reorderPinnedSessions(pinnedSessionOrder: readonly string[]): Promise<DesktopAppState>;
   openWorkspaceInFinder(workspaceId: string): Promise<void>;
   listEditors(): Promise<DesktopEditorList>;
@@ -756,6 +906,7 @@ export interface PiDesktopApi {
   syncCurrentWorkspace(): Promise<DesktopAppState>;
   selectSession(target: WorkspaceSessionTarget): Promise<DesktopAppState>;
   renameSession(target: WorkspaceSessionTarget, title: string): Promise<DesktopAppState>;
+  trashSession(target: WorkspaceSessionTarget): Promise<DesktopAppState>;
   archiveSession(target: WorkspaceSessionTarget): Promise<DesktopAppState>;
   unarchiveSession(target: WorkspaceSessionTarget): Promise<DesktopAppState>;
   markSessionRead(target: WorkspaceSessionTarget): Promise<DesktopAppState>;
@@ -765,17 +916,15 @@ export interface PiDesktopApi {
   forkThread(input: ForkThreadInput): Promise<DesktopAppState>;
   sendChildThreadFollowUp(input: SendChildThreadFollowUpInput): Promise<DesktopAppState>;
   setChildSupervisionLoop(input: SetChildSupervisionLoopInput): Promise<DesktopAppState>;
-  createScheduledTask(input: CreateScheduledTaskInput): Promise<DesktopAppState>;
-  updateScheduledTask(id: string, patch: UpdateScheduledTaskInput): Promise<DesktopAppState>;
-  deleteScheduledTask(id: string): Promise<DesktopAppState>;
-  beginScheduledTaskInterview(): Promise<DesktopAppState>;
   cancelCurrentRun(): Promise<DesktopAppState>;
   setActiveView(view: AppView): Promise<DesktopAppState>;
   setSidebarCollapsed(collapsed: boolean): Promise<DesktopAppState>;
   setThreadGrouping(grouping: ThreadGrouping): Promise<DesktopAppState>;
   setWorkspaceCollapsed(workspaceId: string, collapsed: boolean): Promise<DesktopAppState>;
-  refreshRuntime(workspaceId?: string): Promise<DesktopAppState>;
+  refreshRuntime(workspaceId?: string, discoverLocalModels?: boolean): Promise<DesktopAppState>;
   setModelSettingsScopeMode(mode: ModelSettingsScopeMode): Promise<DesktopAppState>;
+  setAgentPermissionMode(mode: DesktopAppState["agentPermissionMode"]): Promise<DesktopAppState>;
+  setSubagentSettings(settings: DesktopAppState["subagentSettings"]): Promise<DesktopAppState>;
   setDefaultModel(workspaceId: string, provider: string, modelId: string): Promise<DesktopAppState>;
   setDefaultThinkingLevel(
     workspaceId: string,
@@ -813,12 +962,37 @@ export interface PiDesktopApi {
     filePath: string,
     enabled: boolean,
   ): Promise<DesktopAppState>;
+  setSkillExposure(
+    workspaceId: string,
+    filePath: string,
+    exposure: "catalog" | "deferred" | "off" | null,
+  ): Promise<DesktopAppState>;
+  setSkillSetMembership(
+    workspaceId: string,
+    filePath: string,
+    setId: string,
+  ): Promise<DesktopAppState>;
+  createSkillSet(
+    workspaceId: string,
+    name: string,
+    mode: "catalog" | "deferred" | "off",
+  ): Promise<DesktopAppState>;
+  updateSkillSet(
+    workspaceId: string,
+    setId: string,
+    patch: { readonly name?: string; readonly mode?: "catalog" | "deferred" | "off" },
+  ): Promise<DesktopAppState>;
+  deleteSkillSet(workspaceId: string, setId: string): Promise<DesktopAppState>;
   setExtensionEnabled(
     workspaceId: string,
     filePath: string,
     enabled: boolean,
   ): Promise<DesktopAppState>;
   listMcpServers(workspaceId: string): Promise<McpServersSnapshot>;
+  readAdaptation(workspaceId: string): Promise<AdaptationSnapshot>;
+  setAdaptationEnabled(enabled: boolean): Promise<AdaptationSnapshot>;
+  setNoEgressEnabled(enabled: boolean): Promise<AdaptationSnapshot>;
+  forgetAdaptationNote(workspaceId: string, noteId: string): Promise<AdaptationSnapshot>;
   addMcpServer(workspaceId: string, server: NewMcpServerInput): Promise<DesktopAppState>;
   removeMcpServer(workspaceId: string, name: string): Promise<DesktopAppState>;
   setMcpServerEnabled(
@@ -826,6 +1000,19 @@ export interface PiDesktopApi {
     scope: McpServerScope,
     name: string,
     enabled: boolean,
+  ): Promise<DesktopAppState>;
+  setMcpServerExposure(
+    workspaceId: string,
+    scope: McpServerScope,
+    name: string,
+    exposure: McpServerExposure,
+  ): Promise<DesktopAppState>;
+  setMcpToolExposure(
+    workspaceId: string,
+    scope: McpServerScope,
+    name: string,
+    tool: string,
+    exposure: McpServerExposure | null,
   ): Promise<DesktopAppState>;
   setCodemodeAlwaysOn(workspaceId: string, alwaysOn: boolean): Promise<DesktopAppState>;
   respondToHostUiRequest(
@@ -840,7 +1027,16 @@ export interface PiDesktopApi {
     preferences: Partial<NotificationPreferences>,
   ): Promise<DesktopAppState>;
   setIntegratedTerminalShell(shell: string): Promise<DesktopAppState>;
+  setComposerSuggestionsEnabled(enabled: boolean): Promise<DesktopAppState>;
+  /** Sets user-written instructions appended to every model's system prompt in every session. */
+  setModelBehaviorInstructions(instructions: string): Promise<DesktopAppState>;
   setEnableTransparency(enabled: boolean): Promise<DesktopAppState>;
+  /** Sets the interface zoom (80–150%); applied to every window without a restart. */
+  setUiScalePercent(percent: number): Promise<DesktopAppState>;
+  /** Overrides the text colour (`#rrggbb`); `null` follows the theme preset. */
+  setTextColor(color: string | null): Promise<DesktopAppState>;
+  /** Sets the global auto-compaction threshold (50–95% of the context window); `null` follows pi's own settings. */
+  setAutoCompactThresholdPercent(percent: number | null): Promise<DesktopAppState>;
   setThemePresetId(presetId: ThemePresetId): Promise<DesktopAppState>;
   ensureTerminalPanel(
     workspaceId: string,
@@ -876,14 +1072,16 @@ export interface PiDesktopApi {
   onNotificationPermissionStatusChanged(
     callback: (status: DesktopNotificationPermissionStatus) => void,
   ): () => void;
+  fetchPullRequest(reference: string): Promise<PullRequestReview>;
+  getActivityHistory(): Promise<ActivityHistorySnapshot>;
+  setActivityHistoryEnabled(enabled: boolean): Promise<ActivityHistorySnapshot>;
+  clearActivityHistory(): Promise<ActivityHistorySnapshot>;
   pickComposerAttachments(): Promise<DesktopAppState>;
+  captureScreenAttachment(): Promise<DesktopAppState>;
   readClipboardImage(): ClipboardImageRead;
+  copyImageToClipboard(src: string): Promise<CopyImageResult>;
   addComposerAttachments(attachments: readonly ComposerAttachment[]): Promise<DesktopAppState>;
   removeComposerAttachment(attachmentId: string): Promise<DesktopAppState>;
-  editQueuedComposerMessage(messageId: string, currentDraft?: string): Promise<DesktopAppState>;
-  cancelQueuedComposerEdit(): Promise<DesktopAppState>;
-  removeQueuedComposerMessage(messageId: string): Promise<DesktopAppState>;
-  steerQueuedComposerMessage(messageId: string): Promise<DesktopAppState>;
   persistComposerDraft(input: {
     readonly target: SessionRef;
     readonly draft: string;
@@ -900,6 +1098,7 @@ export interface PiDesktopApi {
     options?: { readonly deliverAs?: "steer" | "followUp" },
   ): Promise<DesktopAppState>;
   getSessionTree(target: WorkspaceSessionTarget): Promise<SessionTreeSnapshot>;
+  deleteMessage(target: WorkspaceSessionTarget, messageId: string): Promise<DesktopAppState>;
   navigateSessionTree(
     target: WorkspaceSessionTarget,
     targetId: string,
@@ -910,6 +1109,7 @@ export interface PiDesktopApi {
     options?: { readonly force?: boolean },
   ): Promise<string[]>;
   readWorkspaceFile(workspaceId: string, filePath: string): Promise<WorkspaceFilePreview>;
+  readWorkspaceImage(workspaceId: string, filePath: string): Promise<WorkspaceImagePreview>;
   revealWorkspaceFile(workspaceId: string, filePath: string): Promise<void>;
   getChangedFiles(workspaceId: string): Promise<ChangedFilesResult>;
   getFileDiff(workspaceId: string, filePath: string): Promise<string>;
@@ -928,9 +1128,18 @@ export interface PiDesktopApi {
   getReviewFile(input: ReviewFileInput): Promise<ReviewFileResult>;
   setReviewFileReviewed(input: SetReviewFileReviewedInput): Promise<SetReviewFileReviewedResult>;
   changeReviewFileStage(input: ChangeReviewFileStageInput): Promise<ChangeReviewFileStageResult>;
+  changeReviewHunk(input: ChangeReviewHunkInput): Promise<ChangeReviewActionResult>;
+  revertReviewFile(input: ReviewFileInput): Promise<ChangeReviewActionResult>;
+  changeReviewWhole(input: ChangeReviewWholeInput): Promise<ChangeReviewActionResult>;
   toggleWindowMaximize(): Promise<void>;
   minimizeWindow(): void;
   closeWindow(): void;
+  getAppUpdateState(): Promise<AppUpdateState>;
+  checkAppUpdate(): Promise<AppUpdateState>;
+  downloadAppUpdate(): Promise<AppUpdateState>;
+  /** Applies a downloaded update and quits; resolves once the installer is launched. */
+  installAppUpdate(): Promise<void>;
+  onAppUpdateState(listener: (state: AppUpdateState) => void): () => void;
   openExternal(url: string): Promise<void>;
   getThemeMode(): Promise<"system" | "light" | "dark">;
   getResolvedTheme(): Promise<"light" | "dark">;
@@ -939,4 +1148,28 @@ export interface PiDesktopApi {
   /** The window came back to the foreground, so outside changes (edits, git) may need rereading. */
   onWindowFocused(listener: () => void): () => void;
   relaunchApplication(): Promise<void>;
+}
+
+export interface DesktopMemoryUsage {
+  readonly systemTotalBytes: number;
+  readonly systemUsedBytes: number;
+  readonly llamaServerPrivateWorkingSetBytes: number | undefined;
+  readonly strataPrivateWorkingSetBytes?: number;
+}
+
+/**
+ * Best-effort hardware temperatures in degrees Celsius for the status bar.
+ * A sensor that reports nothing plausible stays null and the UI shows an
+ * em-dash instead of a number.
+ */
+export interface SystemTemperatureSample {
+  readonly gpuCelsius: number | null;
+  readonly cpuCelsius: number | null;
+  readonly ramCelsius: number | null;
+  readonly ssdCelsius: number | null;
+}
+
+export interface NotificationSoundClip {
+  readonly name?: string;
+  readonly dataUrl: string;
 }

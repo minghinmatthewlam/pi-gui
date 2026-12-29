@@ -66,11 +66,13 @@ test("visible app navigation and settings persistence without test hooks", async
       }
       if (phase === "change") {
         for (const section of [
-          "Appearance",
           "Notifications",
           "Keyboard shortcuts",
+          "Usage",
           "Providers",
           "Models",
+          "MCP servers",
+          "Skills and extensions",
           "General",
         ]) {
           await test.step(`Open ${section} through the settings sidebar`, async () => {
@@ -92,8 +94,9 @@ test("visible app navigation and settings persistence without test hooks", async
         await toggle.click();
         await expect(toggle).toBeChecked({ checked: !original });
         await page.getByRole("button", { name: "Back to app", exact: true }).click();
-        await page.getByRole("button", { name: "Skills", exact: true }).click();
-        await expect(page.getByTestId("skills-surface")).toBeVisible();
+        await page.getByRole("button", { name: "Settings", exact: true }).click();
+        await page.getByRole("button", { name: "Skills and extensions", exact: true }).click();
+        await expect(page.locator(".view-header__title")).toHaveText("Skills and extensions");
         await page.screenshot({ path: join(evidence, "surface-skills.png") });
         await page.waitForTimeout(600);
         await page.getByRole("button", { name: "Back to app", exact: true }).click();

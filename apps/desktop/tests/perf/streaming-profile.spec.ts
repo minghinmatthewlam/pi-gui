@@ -412,10 +412,29 @@ test("paced wheel scrolling during a growing answer", async ({}, info) => {
   test.setTimeout(90_000);
   const h = await launchDesktop(await makeUserDataDir(), {
     initialWorkspaces: [await makeWorkspace("perf-wheel")],
-    testMode: "background",
+    testMode: process.platform === "win32" ? "foreground" : "background",
   });
   try {
     const p = await h.firstWindow();
+    const requestedMode =
+      process.env.PI_APP_TEST_MODE ?? (process.platform === "win32" ? "foreground" : "background");
+    const windowMode = await h.electronApp.evaluate(({ BrowserWindow }) => {
+      const win = BrowserWindow.getAllWindows()[0];
+      return win
+        ? {
+            visible: win.isVisible(),
+            backgroundThrottling: win.webContents.getBackgroundThrottling(),
+          }
+        : null;
+    });
+    expect(windowMode, "test window must exist before measuring").not.toBeNull();
+    if (requestedMode === "foreground") {
+      expect(windowMode!.visible, "foreground scroll profiling needs a visible window").toBe(true);
+      expect(windowMode!.backgroundThrottling).toBe(true);
+    } else {
+      expect(windowMode!.backgroundThrottling).toBe(false);
+    }
+    console.log("PACED_WHEEL_WINDOW " + JSON.stringify({ requestedMode, ...windowMode }));
     const state = await getDesktopState(p);
     await createSessionViaIpc(p, state.selectedWorkspaceId!, "Paced wheel");
     const seeded = await seedTranscriptMessages(h, p, {

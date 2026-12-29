@@ -10,10 +10,19 @@ directories:
 files:
   - out/**/*
   - package.json
+  # Local perf/benchmark artifacts live under the workspace package but must never
+  # be copied into the packaged app (they are gitignored and can reach gigabytes).
+  - "!**/.artifacts/**"
   # The pnpm collector drops this nested version in the hoisted layout.
   # Keep retry 0.12 for Pi's lockfile code; other consumers require root 0.13.
   - from: ../../node_modules/proper-lockfile/node_modules/retry
     to: node_modules/proper-lockfile/node_modules/retry
+    filter:
+      - "**/*"
+  # electron-updater needs this at runtime, but the pnpm collector treats it as
+  # already provided by the builder toolchain and drops it from app.asar.
+  - from: ../../node_modules/builder-util-runtime
+    to: node_modules/builder-util-runtime
     filter:
       - "**/*"
   # The collector nests the newer SSO under Bedrock. Its token provider must
@@ -35,22 +44,6 @@ asarUnpack:
   - "**/node_modules/.pnpm/node-pty*/node_modules/node-pty/**/*"
 
 artifactName: ${productName}-${version}-${arch}.${ext}
-
-mac:
-  category: public.app-category.developer-tools
-  hardenedRuntime: true
-  entitlements: resources/entitlements.mac.plist
-  entitlementsInherit: resources/entitlements.mac.inherit.plist
-  notarize: true
-  target:
-    - target: dmg
-      arch: arm64
-    - target: zip
-      arch: arm64
-  darkModeSupport: true
-  extraFiles:
-    - from: build/native/pi-gui-notification-status-helper
-      to: MacOS/pi-gui-notification-status-helper
 
 linux:
   category: Development
@@ -86,6 +79,11 @@ deb:
     - libgbm1
 
 win:
+  extraResources:
+    - from: build/native/pi-sandbox-windows.exe
+      to: sandbox/pi-sandbox-windows.exe
+    - from: build/native/pi-computer-use-windows.exe
+      to: computer-use/pi-computer-use-windows.exe
   executableName: pi-gui
   # Keep icon/version metadata editing; signing is optional without credentials.
   signAndEditExecutable: true
@@ -99,6 +97,13 @@ win:
 
 nsis:
   artifactName: ${productName}-${version}-${arch}-setup.${ext}
+  # Assisted installer so the user can pick the install folder. Keep every
+  # install per-user: silent updates must never require elevation or move the
+  # app into Program Files.
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  perMachine: false
+  allowElevation: false
 
 portable:
   artifactName: ${productName}-${version}-${arch}-portable.${ext}
@@ -106,20 +111,8 @@ portable:
 toolsets:
   appimage: "1.0.2"
 
-dmg:
-  sign: true
-  contents:
-    - x: 130
-      y: 220
-    - x: 410
-      y: 220
-      type: link
-      path: /Applications
-  window:
-    width: 540
-    height: 380
-
 publish:
   provider: github
-  owner: minghinmatthewlam
+  owner: DredusCLWN
   repo: pi-gui
+  releaseType: release

@@ -7,6 +7,9 @@ import {
   selectSidePanel,
   makeUserDataDir,
   makeWorkspace,
+  seedAgentDir,
+  seedNamedTextSessionFixture,
+  selectSession,
 } from "../helpers/electron-app";
 
 async function expectConversationFileExplorerSplit(window: Page): Promise<void> {
@@ -27,13 +30,13 @@ async function expectConversationFileExplorerSplit(window: Page): Promise<void> 
     throw new Error("Expected conversation, editor, and explorer boxes");
   }
 
-  expect(conversationBox.x + conversationBox.width).toBeLessThanOrEqual(editorBox.x + 2);
-  expect(editorBox.x + editorBox.width).toBeLessThanOrEqual(explorerBox.x + 2);
+  expect(conversationBox.x + conversationBox.width).toBeLessThanOrEqual(explorerBox.x + 2);
+  expect(explorerBox.x + explorerBox.width).toBeLessThanOrEqual(editorBox.x + 2);
   expect(Math.abs(editorBox.y - explorerBox.y)).toBeLessThan(8);
   await expect(window.locator(".diff-panel")).toHaveCount(0);
 }
 
-test("Files workbench puts the explorer to the right of an open file pane", async () => {
+test("Files workbench keeps the tree left, restores panes, and reveals files from context menus", async ({}, testInfo) => {
   test.setTimeout(45_000);
   const userDataDir = await makeUserDataDir();
   const workspacePath = await makeWorkspace("plain-files-workspace");
@@ -42,7 +45,7 @@ test("Files workbench puts the explorer to the right of an open file pane", asyn
 
   const harness = await launchDesktop(userDataDir, {
     initialWorkspaces: [workspacePath],
-    testMode: "background",
+    testMode: "foreground",
   });
   try {
     const window = await harness.firstWindow();
@@ -70,9 +73,81 @@ test("Files workbench puts the explorer to the right of an open file pane", asyn
     await expect(
       tree.locator('.file-workbench__tree-row--file[data-file-path="src/app.ts"]'),
     ).toBeVisible();
+    const explorer = window.getByTestId("file-explorer");
+    const editor = window.getByTestId("file-editor");
+    await tree.locator('[data-file-path="src/app.ts"]').click();
+    await expect(editor.getByTestId("file-workbench-preview")).toContainText("export const ready");
+    await workbench.getByRole("button", { name: "Hide file tree", exact: true }).click();
+    await expect(explorer).toBeHidden();
+    await expect(editor).toBeVisible();
+    await expect(workbench.getByRole("button", { name: "Hide code", exact: true })).toBeDisabled();
+    await workbench.getByRole("button", { name: "Show file tree", exact: true }).click();
+    await expect(explorer).toBeVisible();
+    await workbench.getByRole("button", { name: "Hide code", exact: true }).click();
+    await expect(editor).toBeHidden();
+    await window.screenshot({ path: testInfo.outputPath("files-tree-only.png") });
+    await expect(
+      workbench.getByRole("button", { name: "Hide file tree", exact: true }),
+    ).toBeDisabled();
+    await workbench.getByRole("button", { name: "Show code", exact: true }).click();
+    await expect(editor).toBeVisible();
+    await workbench.getByRole("button", { name: "Hide code", exact: true }).click();
+    await expect(editor).toBeHidden();
+    await tree.locator('[data-file-path="src/app.ts"]').click();
+    await expect(editor).toBeVisible();
+    await expect(editor.getByTestId("file-workbench-preview")).toContainText("export const ready");
+    await expectConversationFileExplorerSplit(window);
+    await expect(editor.getByRole("button", { name: "Show in Explorer" })).toHaveCount(0);
+    // Stub only the native file manager launch; exercise renderer → preload → main.
+    await harness.electronApp.evaluate(({ shell }) => {
+      (globalThis as typeof globalThis & { revealedFiles: string[] }).revealedFiles = [];
+      shell.showItemInFolder = (path) => {
+        (globalThis as typeof globalThis & { revealedFiles: string[] }).revealedFiles.push(path);
+      };
+    });
+    for (const target of [
+      tree.locator('[data-file-path="src/app.ts"]'),
+      editor.getByTestId("file-workbench-tab"),
+    ]) {
+      await target.click({ button: "right" });
+      const menu = window.getByRole("menu", { name: "File actions" });
+      await expect(menu.getByRole("menuitem")).toHaveCount(1);
+      await menu.getByRole("menuitem", { name: "Show in Explorer" }).click();
+      await expect(menu).toHaveCount(0);
+    }
+    await expect
+      .poll(() =>
+        harness.electronApp.evaluate(
+          () => (globalThis as typeof globalThis & { revealedFiles: string[] }).revealedFiles,
+        ),
+      )
+      .toEqual([join(workspacePath, "src", "app.ts"), join(workspacePath, "src", "app.ts")]);
+    await editor.getByTestId("file-workbench-tab").click({ button: "right" });
+    await window.keyboard.press("Escape");
+    await expect(window.getByRole("menu", { name: "File actions" })).toHaveCount(0);
+    await window.screenshot({ path: testInfo.outputPath("files-split.png") });
+    // Reveal errors stay separate from the loaded file, as on the previous toolbar.
+    await harness.electronApp.evaluate(({ shell }) => {
+      shell.showItemInFolder = () => {
+        throw new Error("File manager unavailable");
+      };
+    });
+    const activeTab = editor.locator(".file-editor__tab-button");
+    await activeTab.focus();
+    await window.keyboard.press("Shift+F10");
+    await window.getByRole("menuitem", { name: "Show in Explorer" }).click();
+    await expect(workbench.getByRole("alert")).toContainText("File manager unavailable");
+    await expect(editor.getByTestId("file-workbench-preview")).toContainText("export const ready");
+    await window.emulateMedia({ reducedMotion: "reduce" });
+    await expect
+      .poll(() =>
+        workbench
+          .locator(".file-workbench--split")
+          .evaluate((element) => parseFloat(getComputedStyle(element).transitionDuration)),
+      )
+      .toBeLessThan(0.001);
     await tree.locator('.file-workbench__tree-row--file[data-file-path="src/app.ts"]').click();
 
-    const editor = window.getByTestId("file-editor");
     await expect(editor.getByTestId("file-workbench-tab")).toContainText("app.ts");
     await expect(editor.getByTestId("file-editor-breadcrumb")).toContainText("src");
     await expect(editor.getByTestId("file-workbench-preview")).toContainText("export const ready");
@@ -87,6 +162,63 @@ test("Files workbench puts the explorer to the right of an open file pane", asyn
     await expect(
       tree.locator('.file-workbench__tree-row--file[data-file-path="src/app.ts"]'),
     ).toBeVisible();
+  } finally {
+    await harness.close();
+  }
+});
+
+test("Files keeps deep tree selections and linked source lines in view", async ({}, testInfo) => {
+  const profile = await makeUserDataDir();
+  const agentDir = join(profile, "agent");
+  const workspace = await makeWorkspace("deep-files");
+  await mkdir(join(workspace, "nested"));
+  await Promise.all(
+    Array.from({ length: 60 }, (_, index) =>
+      writeFile(
+        join(workspace, "nested", `file-${String(index).padStart(2, "0")}.ts`),
+        Array.from({ length: 250 }, (_, line) => `// source line ${line + 1}`).join("\n"),
+      ),
+    ),
+  );
+  await seedAgentDir(agentDir, { withOpenAiAuth: false });
+  await seedNamedTextSessionFixture(agentDir, workspace, {
+    title: "Deep files",
+    userText: "Inspect the last file",
+    assistantText: "See nested/file-59.ts:220.",
+  });
+  const harness = await launchDesktop(profile, {
+    agentDir,
+    initialWorkspaces: [workspace],
+    testMode: "foreground",
+  });
+  try {
+    const page = await harness.firstWindow();
+    await selectSession(page, "Deep files");
+    await page
+      .locator(".timeline-item--assistant")
+      .getByRole("button", { name: "nested/file-59.ts:220", exact: true })
+      .click();
+    const row = page.locator('[data-file-path="nested/file-59.ts"].file-workbench__tree-row');
+    const marked = page.getByTestId("file-line-mark");
+    await expect(marked).toContainText("source line 220");
+    for (const [inner, outer] of [
+      [row, page.getByTestId("file-workbench-tree")],
+      [marked, page.locator(".file-editor__body")],
+    ]) {
+      await expect
+        .poll(async () => {
+          const item = await inner.boundingBox();
+          const container = await outer.boundingBox();
+          return Boolean(
+            item &&
+            container &&
+            item.y >= container.y - 2 &&
+            item.y + item.height <= container.y + container.height + 2,
+          );
+        })
+        .toBe(true);
+    }
+    await page.screenshot({ path: testInfo.outputPath("files-deep-link.png") });
   } finally {
     await harness.close();
   }

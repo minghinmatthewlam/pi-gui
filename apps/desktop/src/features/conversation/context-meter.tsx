@@ -1,12 +1,12 @@
-import { useEffect, useId, useState } from "react";
-import type {
-  SessionPlanLimit,
-  SessionPromptCache,
-  SessionUsageSnapshot,
-} from "@pi-gui/session-driver";
+import { useTranslation } from "../../i18n";
+import { useId, useState } from "react";
+import type { SessionPromptCache, SessionUsageSnapshot } from "@pi-gui/session-driver";
+import { formatDuration, formatPercent, useNow, windowLabel } from "./usage-format";
 
 interface ContextMeterProps {
   readonly usage: SessionUsageSnapshot | undefined;
+  /** A local model has no price, so the thread cost row is not shown. */
+  readonly local?: boolean;
 }
 
 const RING_RADIUS = 6;
@@ -16,7 +16,8 @@ const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
  * Codex-style context ring beside the model picker. Hovering or focusing it
  * opens a card with pi's context, prompt-cache, plan-limit and thread usage.
  */
-export function ContextMeter({ usage }: ContextMeterProps) {
+export function ContextMeter({ usage, local = false }: ContextMeterProps) {
+  const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const cardId = useId();
   const now = useNow(open && hasCountdown(usage));
@@ -37,6 +38,11 @@ export function ContextMeter({ usage }: ContextMeterProps) {
       onMouseEnter={() => setOpen(true)}
       onMouseLeave={() => setOpen(false)}
     >
+      {tone === "danger" && percent !== null ? (
+        <span className="context-meter__low-label">
+          {formatPercent(percent)} {t("shell.used")}
+        </span>
+      ) : null}
       <button
         type="button"
         className="context-meter__ring"
@@ -64,7 +70,7 @@ export function ContextMeter({ usage }: ContextMeterProps) {
       {open ? (
         <div className="context-meter__card" id={cardId} role="tooltip">
           <section className="context-meter__section">
-            <h3 className="context-meter__heading">Context window</h3>
+            <h3 className="context-meter__heading">{t("shell.context.window")}</h3>
             <p className="context-meter__headline">
               {context.tokens === null || percent === null
                 ? `Unknown until the next reply · ${formatTokens(context.contextWindow)} window`
@@ -77,7 +83,7 @@ export function ContextMeter({ usage }: ContextMeterProps) {
             </p>
           </section>
           <section className="context-meter__section">
-            <h3 className="context-meter__heading">Prompt cache</h3>
+            <h3 className="context-meter__heading">{t("shell.prompt.cache")}</h3>
             {usage.lastTurn ? (
               <Row
                 label="Last turn"
@@ -88,7 +94,7 @@ export function ContextMeter({ usage }: ContextMeterProps) {
           </section>
           {usage.planLimits && usage.planLimits.limits.length > 0 ? (
             <section className="context-meter__section">
-              <h3 className="context-meter__heading">Plan limits</h3>
+              <h3 className="context-meter__heading">{t("shell.plan.limits")}</h3>
               {usage.planLimits.limits.map((limit) => (
                 <Row
                   key={limit.windowMinutes}
@@ -103,7 +109,7 @@ export function ContextMeter({ usage }: ContextMeterProps) {
             </section>
           ) : null}
           <section className="context-meter__section">
-            <h3 className="context-meter__heading">This thread</h3>
+            <h3 className="context-meter__heading">{t("shell.this.thread")}</h3>
             <Row
               label="Input / Output"
               value={`${formatTokens(usage.totals.input)} / ${formatTokens(usage.totals.output)}`}
@@ -112,10 +118,17 @@ export function ContextMeter({ usage }: ContextMeterProps) {
               label="Cache read / write"
               value={`${formatTokens(usage.totals.cacheRead)} / ${formatTokens(usage.totals.cacheWrite)}`}
             />
-            <Row
-              label="Cost"
-              value={usage.subscription ? "Subscription" : `$${usage.totals.cost.toFixed(2)}`}
-            />
+            {local ? null : (
+              <>
+                <Row
+                  label="Cost"
+                  value={usage.subscription ? "Subscription" : `$${usage.totals.cost.toFixed(2)}`}
+                />
+                {usage.lastTurnCost !== undefined && !usage.subscription ? (
+                  <Row label="Last turn" value={`$${usage.lastTurnCost.toFixed(3)}`} />
+                ) : null}
+              </>
+            )}
           </section>
         </div>
       ) : null}
@@ -146,43 +159,33 @@ function CacheRow({ cache, now }: { readonly cache: SessionPromptCache; readonly
   }
   const expiresIn = Date.parse(cache.expiresAt) - now;
   return expiresIn > 0 ? (
-    <Row label="Expires in" value={formatCountdown(expiresIn)} />
+    <>
+      <Row label="Expires in" value={formatCountdown(expiresIn)} />
+      <WarmingRow warming={cache.warming} />
+    </>
   ) : (
-    <Row label="Expiry" value="expired, next turn rewrites it" />
+    <>
+      <Row label="Expiry" value="expired, next turn rewrites it" />
+      <WarmingRow warming={cache.warming} />
+    </>
   );
+}
+
+/** Why pi is or is not keeping this cache entry warm; absent when nothing decided yet. */
+function WarmingRow({ warming }: { readonly warming: SessionPromptCache["warming"] }) {
+  if (!warming) return null;
+  if (warming.state === "refreshing") return <Row label="Warming" value="refreshing now" />;
+  if (warming.state === "scheduled") return null;
+  return <Row label="Warming" value={warming.reason ? `off: ${warming.reason}` : "off"} />;
 }
 
 function hasCountdown(usage: SessionUsageSnapshot | undefined): boolean {
   return Boolean(usage && (usage.cache.expiresAt || usage.cache.nextRefreshAt || usage.planLimits));
 }
 
-/** Current time; re-renders every second only while something on screen counts down. */
-function useNow(ticking: boolean): number {
-  const [now, setNow] = useState(() => Date.now());
-  const [wasTicking, setWasTicking] = useState(ticking);
-  if (ticking !== wasTicking) {
-    // Read the clock during the render that opens the card, so it never shows a stale countdown.
-    setWasTicking(ticking);
-    setNow(Date.now());
-  }
-  useEffect(() => {
-    if (!ticking) return undefined;
-    const timer = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(timer);
-  }, [ticking]);
-  return now;
-}
-
 function cacheHitPercent(turn: NonNullable<SessionUsageSnapshot["lastTurn"]>): number {
   const prompt = turn.input + turn.cacheRead + turn.cacheWrite;
   return prompt > 0 ? (turn.cacheRead / prompt) * 100 : 0;
-}
-
-function windowLabel(limit: SessionPlanLimit): string {
-  if (limit.windowMinutes === 7 * 24 * 60) return "weekly";
-  if (limit.windowMinutes === 24 * 60) return "daily";
-  if (limit.windowMinutes % 60 === 0) return `${limit.windowMinutes / 60}-hour`;
-  return `${limit.windowMinutes}-minute`;
 }
 
 function formatTokens(count: number): string {
@@ -194,10 +197,6 @@ function formatTokens(count: number): string {
   return String(count);
 }
 
-function formatPercent(value: number): string {
-  return `${Math.round(value)}%`;
-}
-
 /** m:ss for the short cache timers. */
 function formatCountdown(ms: number): string {
   const totalSeconds = Math.max(0, Math.ceil(ms / 1000));
@@ -207,15 +206,4 @@ function formatCountdown(ms: number): string {
   return hours > 0
     ? `${hours}:${String(minutes).padStart(2, "0")}:${seconds}`
     : `${minutes}:${seconds}`;
-}
-
-/** Coarse "1 d 16 h" / "2 hr 57 min" for plan-limit resets, like Claude's hover. */
-function formatDuration(ms: number): string {
-  const totalMinutes = Math.max(0, Math.round(ms / 60_000));
-  const days = Math.floor(totalMinutes / (24 * 60));
-  const hours = Math.floor((totalMinutes % (24 * 60)) / 60);
-  const minutes = totalMinutes % 60;
-  if (days > 0) return `${days} d ${hours} h`;
-  if (hours > 0) return `${hours} hr ${minutes} min`;
-  return `${minutes} min`;
 }

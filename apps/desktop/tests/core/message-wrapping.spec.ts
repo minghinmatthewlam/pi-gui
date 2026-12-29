@@ -18,6 +18,7 @@ const wrappingMessage = [
 ].join("\n");
 
 interface WrappingMetrics {
+  readonly bubbleRightAligned: boolean;
   readonly contentWithinRow: boolean;
   readonly paragraphWithinContent: boolean;
   readonly inlineCodeWithinContent: boolean;
@@ -33,19 +34,21 @@ async function getWrappingMetrics(row: Locator): Promise<WrappingMetrics> {
   return row.evaluate((element) => {
     const rowElement = element as HTMLElement;
     const transcript = document.querySelector<HTMLElement>('[data-testid="transcript"]');
+    const bubble = rowElement.querySelector<HTMLElement>(".timeline-item__bubble");
     const content = rowElement.querySelector<HTMLElement>(".message__content");
     const paragraph = content?.querySelector<HTMLElement>("p");
     const inlineCode = content?.querySelector<HTMLElement>(":not(pre) > code");
     const pre = content?.querySelector<HTMLElement>("pre");
     const fencedCode = pre?.querySelector<HTMLElement>("code");
-    if (!transcript || !content || !paragraph || !inlineCode || !pre || !fencedCode) {
+    if (!transcript || !bubble || !content || !paragraph || !inlineCode || !pre || !fencedCode) {
       throw new Error(
-        "Expected markdown paragraph, inline code, and fenced code to render in the message row",
+        "Expected transcript, bubble, markdown paragraph, inline code, and fenced code in the message row",
       );
     }
 
     const tolerance = 1;
     const rowRect = rowElement.getBoundingClientRect();
+    const bubbleRect = bubble.getBoundingClientRect();
     const contentRect = content.getBoundingClientRect();
     const paragraphRect = paragraph.getBoundingClientRect();
     const inlineCodeRect = inlineCode.getBoundingClientRect();
@@ -54,6 +57,7 @@ async function getWrappingMetrics(row: Locator): Promise<WrappingMetrics> {
       child.left >= parent.left - tolerance && child.right <= parent.right + tolerance;
 
     return {
+      bubbleRightAligned: Math.abs(bubbleRect.right - rowRect.right) <= 2,
       contentWithinRow: within(contentRect, rowRect),
       paragraphWithinContent: within(paragraphRect, contentRect),
       inlineCodeWithinContent: within(inlineCodeRect, contentRect),
@@ -97,6 +101,7 @@ test("wraps long markdown content inside transcript message bubbles", async () =
     await expect
       .poll(() => getWrappingMetrics(messageRow))
       .toMatchObject({
+        bubbleRightAligned: true,
         contentWithinRow: true,
         paragraphWithinContent: true,
         inlineCodeWithinContent: true,

@@ -97,13 +97,13 @@ test("Ctrl-Tab switches threads in most-recently-used order and keeps it across 
 
     // Archived threads leave the list.
     const threadTwoRow = window
-      .locator(".session-list > .session-row")
+      .locator(".session-row:not(.session-row--archived)")
       .filter({ hasText: "Thread two" })
       .first();
     await threadTwoRow.hover();
     await threadTwoRow.getByLabel("Archive Thread two").click();
     await expect(
-      window.locator(".session-list > .session-row").filter({ hasText: "Thread two" }),
+      window.locator(".session-row:not(.session-row--archived)").filter({ hasText: "Thread two" }),
     ).toHaveCount(0);
     await expect(threadTitle(window)).toHaveText("Thread three");
     await window.keyboard.down("Control");

@@ -22,10 +22,13 @@ test("archives a hovered thread into a restorable sidebar section", async () => 
     await expect(window.locator(".chat-header__title")).toHaveText("Thread two");
 
     const activeRow = window
-      .locator(".session-list > .session-row")
+      .locator(".session-row:not(.session-row--archived)")
       .filter({ hasText: "Thread two" })
       .first();
-    const archiveButton = activeRow.getByLabel("Archive Thread two");
+    const archiveButton = activeRow.getByRole("button", {
+      name: /^Archive Thread two(?: in .+)?$/,
+      includeHidden: true,
+    });
     const timeLabel = activeRow.locator(".session-row__time");
 
     await expect(archiveButton).toHaveCSS("opacity", "0");
@@ -58,12 +61,14 @@ test("archives a hovered thread into a restorable sidebar section", async () => 
       .locator(".session-list--archived .session-row")
       .filter({ hasText: "Thread two" })
       .first();
-    const restoreButton = archivedRow.getByLabel("Restore Thread two");
+    const restoreButton = archivedRow.getByRole("button", {
+      name: /^Restore Thread two(?: in .+)?$/,
+    });
     await archivedRow.hover();
     await restoreButton.click();
 
     await expect(
-      window.locator(".session-list > .session-row").filter({ hasText: "Thread two" }),
+      window.locator(".session-row:not(.session-row--archived)").filter({ hasText: "Thread two" }),
     ).toHaveCount(1);
     await expect(window.locator(".archived-thread-group")).toHaveCount(0);
 

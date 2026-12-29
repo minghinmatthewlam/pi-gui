@@ -6,6 +6,18 @@
   "type": "module",
   "description": "SDK-first session driver spike for pi-gui.",
   "exports": {
+    "./vision-helper": {
+      "types": "./dist/vision-helper-api.d.ts",
+      "default": "./dist/vision-helper-api.js"
+    },
+    "./agent-test-service": {
+      "types": "./dist/agent-test-service.d.ts",
+      "default": "./dist/agent-test-service.js"
+    },
+    "./argument-repair": {
+      "types": "./dist/argument-repair.d.ts",
+      "default": "./dist/argument-repair.js"
+    },
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"

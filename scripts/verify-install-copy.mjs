@@ -7,33 +7,28 @@ const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(scriptDir, "..");
 
 async function main() {
-  const [readme, siteMetadata, websitePage] = await Promise.all([
+  const [readme, russianReadme, siteMetadata, websitePage] = await Promise.all([
     readFile(path.join(repoRoot, "README.md"), "utf8"),
+    readFile(path.join(repoRoot, "README.ru.md"), "utf8"),
     readFile(path.join(repoRoot, "apps", "website", "app", "site.ts"), "utf8"),
     readFile(path.join(repoRoot, "apps", "website", "app", "page.tsx"), "utf8"),
   ]);
 
-  assert.match(
-    readme,
-    /Download the latest `\.dmg` \(macOS\), `\.AppImage` or `\.deb` \(Linux\), or `\.exe` \(Windows\) from the\s+\[Releases page\]/,
-  );
-  assert.match(readme, /brew install --cask pi-gui/);
-  assert.match(readme, /brew upgrade --cask pi-gui/);
-  assert.doesNotMatch(readme, /Homebrew installation will be published/);
-
-  assert.match(
-    siteMetadata,
-    /Install it from GitHub Releases on macOS, Linux and Windows, or Homebrew on macOS/,
-  );
-  assert.match(siteMetadata, /brew install --cask minghinmatthewlam\/tap\/pi-gui/);
-  assert.doesNotMatch(siteMetadata, /source-install today/);
-
-  assert.match(websitePage, /BREW_INSTALL/);
-  assert.match(websitePage, /brew upgrade --cask pi-gui/);
+  assert.match(readme, /Download the \*\*installer\*\* or \*\*portable executable\*\* from/);
+  assert.match(russianReadme, /Скачайте \*\*установщик\*\* или \*\*portable-версию\*\*/);
+  for (const text of [readme, russianReadme]) {
+    assert.match(text, /https:\/\/github\.com\/DredusCLWN\/pi-gui\/releases/);
+    assert.match(text, /Windows x64/);
+  }
+  assert.match(siteMetadata, /Install it from GitHub Releases on Linux and Windows/);
+  assert.match(websitePage, /platform: "Linux"/);
+  assert.match(websitePage, /platform: "Windows"/);
+  for (const text of [readme, russianReadme, siteMetadata, websitePage])
+    assert.doesNotMatch(text, /brew install|brew upgrade|Homebrew|platform: "macOS"/);
   assert.match(websitePage, /Building from source is for contributors/);
   assert.doesNotMatch(websitePage, /Run the beta from source/);
 
-  process.stdout.write("Install copy is aligned across README and website.\n");
+  process.stdout.write("Fork README downloads and website install copy are valid.\n");
 }
 
 main().catch((error) => {

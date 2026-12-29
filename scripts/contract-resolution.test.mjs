@@ -15,7 +15,7 @@ test("SDK driver implements canonical SessionDriver and cannot omit tree operati
   assert.equal(config.error, undefined);
   const parsed = ts.parseJsonConfigFileContent(config.config, ts.sys, directory);
   assert.deepEqual(parsed.errors, []);
-  const file = path.join(directory, "src/contract-proof.ts");
+  const file = ts.normalizePath(path.join(directory, "src/contract-proof.ts"));
   const text = `
 import type { SessionDriver } from "@pi-gui/session-driver";
 import type { PiSdkDriver } from "./pi-sdk-driver.js";
@@ -45,8 +45,8 @@ const rejected: SessionDriver = incomplete;
   const declaration = checker.getAliasedSymbol(checker.getSymbolAtLocation(binding))
     .declarations[0];
   assert.equal(
-    declaration.getSourceFile().fileName,
-    path.join(root, "packages/session-driver/dist/types.d.ts"),
+    ts.normalizePath(declaration.getSourceFile().fileName),
+    ts.normalizePath(path.join(root, "packages/session-driver/dist/types.d.ts")),
   );
 });
 

@@ -1,0 +1,384 @@
+/* Goal status chips in the right side of the composer footer and their floating lists.
+   They share the footer row height and scroll horizontally when the composer is narrow,
+   so showing/hiding them never shifts the chat or covers the timeline status line. */
+.goal-progress {
+  position: static;
+  flex: 1 1 0;
+  display: flex;
+  justify-content: flex-end;
+  min-width: 0;
+  z-index: 30;
+  pointer-events: none;
+}
+
+.goal-progress__chips {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+  pointer-events: auto;
+}
+
+.goal-progress__chips::-webkit-scrollbar {
+  display: none;
+}
+
+.goal-progress__chip {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--muted-strong);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color var(--motion-fast) var(--ease-out),
+    border-color var(--motion-fast) var(--ease-out),
+    color var(--motion-fast) var(--ease-out);
+}
+
+.goal-progress__chip:hover,
+.goal-progress__chip[aria-expanded="true"] {
+  background: color-mix(in srgb, var(--text-strong) 7%, var(--surface));
+  border-color: var(--border-heavy);
+  color: var(--text-strong);
+}
+
+.goal-progress__chip:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.goal-progress__chip-icon {
+  font-size: 14px;
+  color: var(--muted-soft);
+}
+
+.goal-progress__chip:hover .goal-progress__chip-icon,
+.goal-progress__chip[aria-expanded="true"] .goal-progress__chip-icon {
+  color: var(--text-strong);
+}
+
+.goal-progress__timer {
+  margin-left: 1px;
+  padding-left: 7px;
+  border-left: 1px solid var(--border-default);
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+
+.goal-progress__timer--expired {
+  color: var(--status-warning);
+}
+
+.goal-progress__chip--time-up {
+  border-color: color-mix(in srgb, var(--status-warning) 45%, var(--line));
+  background: color-mix(in srgb, var(--status-warning) 10%, var(--surface));
+  color: var(--text-strong);
+  font-weight: 600;
+}
+
+.goal-progress__chip--time-up .goal-progress__chip-icon {
+  color: var(--status-warning);
+}
+
+.goal-goal-menu__status--time-up {
+  color: var(--status-warning);
+  font-weight: 600;
+}
+
+.goal-goal-menu__timer {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--muted-strong);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.goal-goal-menu__timer .codicon {
+  font-size: 13px;
+  color: var(--accent);
+}
+
+.goal-goal-menu__timer strong {
+  color: var(--text-strong);
+  font-weight: 600;
+}
+
+.extension-card__row--timer .extension-card__value {
+  color: var(--text-strong);
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+
+.extension-card__subtitle--time-up {
+  color: var(--status-warning);
+  font-weight: 600;
+}
+
+.goal-progress__added,
+.goal-changes-list__added {
+  color: var(--success);
+  font-variant-numeric: tabular-nums;
+}
+
+.goal-progress__removed,
+.goal-changes-list__removed {
+  color: var(--error);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Floating panel overlaying the timeline above the chips, like the sidebar MCP menu. */
+.goal-progress__popover {
+  position: absolute;
+  z-index: 40;
+  bottom: calc(100% + 8px);
+  left: 50%;
+  width: min(640px, calc(100vw - 48px));
+  max-height: min(320px, 45vh);
+  padding: 10px 14px;
+  overflow-y: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  box-shadow: 0 8px 24px #0004;
+  transform: translateX(-50%);
+  pointer-events: auto;
+  animation: goal-progress-popover-in var(--motion-fast) var(--ease-out);
+}
+
+/* Applied slash command pill inside the composer surface (absolute: no layout shift). */
+.composer__slash-command-badge {
+  position: absolute;
+  top: 10px;
+  right: 12px;
+  z-index: 2;
+  padding: 2px 8px;
+  border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent);
+  border-radius: var(--radius-pill);
+  background: var(--accent-tint-bg);
+  color: var(--accent);
+  font-family:
+    ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.5;
+  pointer-events: none;
+}
+
+/* Compact active goal menu opened from the goal chip. */
+.goal-goal-menu {
+  display: grid;
+  gap: 10px;
+}
+
+.goal-goal-menu__details {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+
+.goal-goal-menu__objective {
+  color: var(--text-strong);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.goal-goal-menu__status {
+  color: var(--muted-soft);
+  font-size: 12px;
+}
+
+.goal-goal-menu__reason {
+  color: var(--muted-strong);
+  font-size: 12px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.goal-goal-menu__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.goal-goal-menu__action {
+  height: 28px;
+  padding: 0 11px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+  color: var(--text-strong);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.goal-goal-menu__action:hover:not(:disabled) {
+  background: var(--overlay-hover);
+  border-color: var(--border-heavy);
+}
+
+.goal-goal-menu__action:disabled {
+  cursor: default;
+  opacity: 0.45;
+}
+
+.goal-goal-menu__action:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+@keyframes goal-progress-popover-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 4px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .goal-progress__popover {
+    animation: none;
+  }
+}
+
+/* Task / file lists rendered inside the floating panel. */
+.goal-task-list,
+.goal-changes-list {
+  display: grid;
+  gap: 2px;
+}
+
+.goal-task-list__stage {
+  padding: 0 0 4px;
+  color: var(--muted-soft);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.goal-task-list__item {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 3px 0;
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.goal-task-list__icon {
+  flex: 0 0 auto;
+  font-size: 14px;
+  line-height: 20px;
+  color: var(--muted-soft);
+}
+
+.goal-task-list__text {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--text-strong);
+}
+
+.goal-task-list__item--verified .goal-task-list__icon {
+  color: var(--success);
+}
+
+.goal-task-list__item--verified .goal-task-list__text {
+  color: var(--muted-soft);
+}
+
+.goal-task-list__item--next .goal-task-list__icon {
+  color: var(--text-strong);
+}
+
+.goal-task-list__item--next .goal-task-list__text {
+  font-weight: 600;
+}
+
+.goal-task-list__item--blocked .goal-task-list__icon {
+  color: var(--status-warning);
+}
+
+.goal-task-list__item--not_applicable .goal-task-list__icon,
+.goal-task-list__item--not_applicable .goal-task-list__text {
+  color: var(--muted-soft);
+}
+
+.goal-changes-list__file {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  padding: 5px 6px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-strong);
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--motion-fast) var(--ease-out);
+}
+
+.goal-changes-list__file:hover {
+  background: var(--overlay-hover);
+}
+
+.goal-changes-list__file:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.goal-changes-list__icon {
+  flex: 0 0 auto;
+  font-size: 14px;
+  color: var(--muted-soft);
+}
+
+.goal-changes-list__path {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono, ui-monospace, "SFMono-Regular", Consolas, monospace);
+  font-size: 12px;
+}
+
+.goal-changes-list__stats {
+  display: inline-flex;
+  flex: 0 0 auto;
+  gap: 6px;
+  font-size: 12px;
+}
+
+.goal-changes-list__binary {
+  flex: 0 0 auto;
+  color: var(--muted-soft);
+  font-size: 11px;
+}

@@ -20,8 +20,12 @@ test("preserves an exact changed-file path through diff and stage actions", asyn
   test.setTimeout(30_000);
   const userDataDir = await makeUserDataDir();
   const workspacePath = await makeWorkspace("changed-file-path");
-  const filePath = ' leading\t"quoted" -> destination\n.txt ';
-  const displayCollisionPath = JSON.stringify(filePath);
+  const filePath =
+    process.platform === "win32"
+      ? " leading [quoted] — destination.txt"
+      : ' leading\t"quoted" -> destination\n.txt ';
+  const displayCollisionPath =
+    process.platform === "win32" ? ` [literal] ${filePath}` : JSON.stringify(filePath);
   await initGitRepo(workspacePath);
   await commitAllInGitRepo(workspacePath, "init");
   await writeFile(join(workspacePath, filePath), "exact path contents\n", "utf8");
@@ -103,7 +107,7 @@ test("shows Git status as unavailable without losing reviewed files", async () =
     gitMoved = true;
     await diffPanel.locator('button[aria-label="Refresh"]').click();
     await expect(diffPanel.getByTestId("changed-files-unavailable")).toContainText(
-      /not a git repository|unavailable/i,
+      /not a git repository|unavailable|checkout root/i,
     );
     await expect(diffPanel.getByText("No changes", { exact: true })).toHaveCount(0);
     await saveProof(window, "git-status-unavailable.png");

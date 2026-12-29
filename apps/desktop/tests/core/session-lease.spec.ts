@@ -59,7 +59,7 @@ test("a second pi-gui process cannot open a thread the first one holds", async (
     );
 
     const [leasePath] = await findLeaseFiles(agentDir);
-    const firstPid = first.electronApp.process().pid;
+    const firstPid = await first.electronApp.evaluate(() => process.pid);
     expect(await leaseHolderPid(leasePath)).toBe(firstPid);
 
     // Once the holder quits its lease is dead, so the thread opens here and
@@ -67,7 +67,8 @@ test("a second pi-gui process cannot open a thread the first one holds", async (
     await first.close();
     await selectSession(secondWindow, title);
     await expect(secondWindow.getByTestId("composer-error-banner")).toHaveCount(0);
-    await expect.poll(() => leaseHolderPid(leasePath)).toBe(second.electronApp.process().pid);
+    const secondPid = await second.electronApp.evaluate(() => process.pid);
+    await expect.poll(() => leaseHolderPid(leasePath)).toBe(secondPid);
   } finally {
     await second?.close();
     await first.close().catch(() => {});

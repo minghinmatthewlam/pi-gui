@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type SetStateAction } from "r
 import type { SessionRef } from "@pi-gui/session-driver/types";
 import type { PiDesktopApi } from "../../../contracts/ipc";
 import type { TaskWorkbenchTemplate, ToolRef } from "../../../contracts/workbench";
-import type { FileWorkbenchTabs } from "./file-workbench-state";
+import type { FileNavigation, FileWorkbenchTabs } from "./file-workbench-state";
 import {
   activeWorkbenchTool,
   applyWorkbenchActions,
@@ -13,6 +13,7 @@ import {
 } from "./workbench-state";
 
 interface WorkbenchEntry {
+  navigation?: FileNavigation;
   view: TaskWorkbenchTemplate;
   readonly initialView: TaskWorkbenchTemplate;
   restore: "loading" | "ready" | "failed";
@@ -169,6 +170,28 @@ export function useWorkbench({ api, target }: UseWorkbenchOptions) {
     },
     [apply],
   );
+
+  useEffect(() => {
+    const unsubscribe = api?.onBrowserToolUsed?.((sessionRef) => {
+      const active = current.current.target;
+      // The tool call belongs to one session: switch only that session's workbench,
+      // never the chat the user happened to move to while the agent was working.
+      if (sessionRef) {
+        if (
+          active &&
+          active.workspaceId === sessionRef.workspaceId &&
+          active.sessionId === sessionRef.sessionId
+        ) {
+          apply(active, [{ type: "open-tool", tool: { kind: "browser" } }]);
+        } else {
+          apply(sessionRef, [{ type: "open-tool", tool: { kind: "browser" } }]);
+        }
+        return;
+      }
+      if (active) apply(active, [{ type: "open-tool", tool: { kind: "browser" } }]);
+    });
+    return unsubscribe;
+  }, [api, apply]);
   const openTool = useCallback(
     (tool: ToolRef) => dispatch({ type: "open-tool", tool }),
     [dispatch],
@@ -219,6 +242,7 @@ export function useWorkbench({ api, target }: UseWorkbenchOptions) {
       if (
         next.workspaceId === changes.workspaceId &&
         next.selectedPath === changes.selectedPath &&
+        next.allCheckouts === changes.allCheckouts &&
         JSON.stringify(next.scope) === JSON.stringify(changes.scope)
       )
         return;
@@ -232,13 +256,27 @@ export function useWorkbench({ api, target }: UseWorkbenchOptions) {
       const { target: ref, api: desktopApi } = current.current;
       if (!ref || !desktopApi) return;
       // Host validation must succeed before a transcript link changes any tab state.
-      await desktopApi.readWorkspaceFile(file.workspaceId, file.path);
+      const preview = await desktopApi.readWorkspaceFile(file.workspaceId, file.path);
       // The link belongs to the task shown when it was opened; a task switch during the read cancels it.
       const latest = current.current.target;
       if (!latest || targetKey(latest) !== targetKey(ref)) return;
-      apply(ref, [{ type: "open-file", file }]);
+      const entry = ensureEntry(ref);
+      entry.navigation = {
+        workspaceId: file.workspaceId,
+        path: file.path,
+        directory: preview.directory === true,
+        nonce: (entry.navigation?.nonce ?? 0) + 1,
+      };
+      if (preview.directory) {
+        apply(ref, [
+          { type: "set-files", files: { ...entry.view.files, workspaceId: file.workspaceId } },
+          { type: "open-tool", tool: { kind: "files" } },
+        ]);
+      } else {
+        apply(ref, [{ type: "open-file", file }]);
+      }
     },
-    [apply],
+    [apply, ensureEntry],
   );
 
   const retryRestore = useCallback(() => {
@@ -250,6 +288,7 @@ export function useWorkbench({ api, target }: UseWorkbenchOptions) {
   const view = entry?.view ?? initialWorkbenchView(target?.workspaceId ?? "");
   return {
     view,
+    fileNavigation: entry?.navigation,
     activeTool: activeWorkbenchTool(view),
     ready: entry?.restore === "ready",
     error: entry?.error ?? "",

@@ -1,4 +1,11 @@
-import { useEffect, useId, useRef, type KeyboardEvent, type ReactNode } from "react";
+import {
+  useEffect,
+  useId,
+  useRef,
+  type CSSProperties,
+  type KeyboardEvent,
+  type ReactNode,
+} from "react";
 import {
   formatShortcut,
   getSidePanelTabShortcutLabel,
@@ -7,16 +14,21 @@ import {
 import { toolRefId, type TaskWorkbenchTemplate, type ToolRef } from "../../../contracts/workbench";
 import type { DesktopExtensionViewInfo } from "../../../contracts/extension-views";
 import { CloseIcon, ExtensionIcon, PlusIcon, SidePanelIcon } from "../../ui/icons";
+import { LoadingSkeleton } from "../../ui/loading-skeleton";
 import { BUILTIN_TOOL_ENTRIES, BUILTIN_TOOLS } from "./builtin-tools";
 import { WorkbenchResizeHandle } from "./workbench-resize-handle";
+import type { PaneResizePreview } from "../../ui/pane-resize-handle";
 import { activeWorkbenchTool } from "./workbench-state";
 
 interface WorkbenchProps {
+  readonly style?: CSSProperties;
+  readonly closing?: boolean;
   readonly view: TaskWorkbenchTemplate;
   readonly platform: NodeJS.Platform;
   /** Whether the side panel tab modifier is held, so tabs show their numbers. */
   readonly tabHintsVisible: boolean;
   readonly onResize: (width: number) => void;
+  readonly onPreviewResize?: PaneResizePreview;
   readonly onTogglePanel: () => void;
   readonly onOpenTool: (tool: ToolRef) => void;
   readonly onActivateTool: (toolId: string) => void;
@@ -43,10 +55,13 @@ function ToolIcon({ tool }: { readonly tool: ToolRef }) {
 }
 
 export function Workbench({
+  style,
+  closing = false,
   view,
   platform,
   tabHintsVisible,
   onResize,
+  onPreviewResize,
   onTogglePanel,
   onOpenTool,
   onActivateTool,
@@ -125,7 +140,7 @@ export function Workbench({
     tabRefs.current.get(nextId)?.focus();
   };
 
-  if (view.visibility === "hidden") return null;
+  if (view.visibility === "hidden" && !closing) return null;
 
   return (
     <aside
@@ -133,8 +148,12 @@ export function Workbench({
       className="workbench side-panel"
       data-testid="workbench"
       id="task-workbench"
+      style={style}
+      data-closing={closing || undefined}
+      inert={closing}
+      aria-hidden={closing}
     >
-      <WorkbenchResizeHandle onResize={onResize} />
+      <WorkbenchResizeHandle onResize={onResize} onPreviewResize={onPreviewResize} />
       <div className="workbench__tabbar">
         <div aria-label="Workspace tools" className="workbench__tabs" role="tablist">
           {view.tools.map((tool, index) => {
@@ -217,7 +236,6 @@ export function Workbench({
           data-testid="toggle-side-panel"
           className="workbench__add icon-button"
           onClick={onTogglePanel}
-          title="Hide side panel"
           type="button"
         >
           <SidePanelIcon />
@@ -240,11 +258,15 @@ export function Workbench({
         role={activeTool ? "tabpanel" : undefined}
       >
         {loading ? (
-          <p className="workbench__loading" role="status">
-            {error
-              ? "Saved tabs are unavailable until restoration succeeds."
-              : "Restoring tool tabs…"}
-          </p>
+          <LoadingSkeleton
+            className="workbench__loading"
+            label={
+              error
+                ? "Saved tabs are unavailable until restoration succeeds."
+                : "Restoring tool tabs…"
+            }
+            lines={4}
+          />
         ) : view.selection.kind === "chooser" ? (
           <div className="workbench__chooser" data-testid="workbench-chooser">
             <h2>Open a tool</h2>

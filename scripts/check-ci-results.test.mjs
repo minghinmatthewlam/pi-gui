@@ -133,17 +133,8 @@ function assertCoreShards(workflow) {
   assert.equal(matrix.if, undefined);
   assert.deepEqual(matrix.strategy.matrix, { shard: [1, 2, 3, 4] });
   assert.equal(matrix.strategy["fail-fast"], false);
-  // PRs run Core on Linux and main pushes on macOS; each runner OS gets exactly one Core step.
-  assert.equal(
-    matrix["runs-on"],
-    "${{ github.event_name == 'pull_request' && 'ubuntu-latest' || 'macos-latest' }}",
-  );
-  const mac = matrix.steps.find((step) => step.name === "Desktop Core (macOS)");
-  assert.equal(mac.if, "${{ runner.os == 'macOS' }}");
-  assert.equal(
-    mac.run,
-    "pnpm --filter @pi-gui/desktop run test:e2e:ci:mac --shard=${{ matrix.shard }}/4 --reporter=line,json",
-  );
+  // Core runs on Linux for PRs and main pushes alike.
+  assert.equal(matrix["runs-on"], "ubuntu-latest");
   const linux = matrix.steps.find((step) => step.name === "Desktop Core (Linux)");
   assert.equal(linux.if, "${{ runner.os == 'Linux' }}");
   assert.match(
@@ -168,10 +159,6 @@ test("all Core shards are required and retain independent reports", () => {
     },
     (w) => {
       w.jobs["desktop-core-shards"].strategy.matrix.shard = [1, 2, 3];
-    },
-    (w) => {
-      w.jobs["desktop-core-shards"].steps.find((s) => s.name === "Desktop Core (macOS)").run =
-        "echo skipped";
     },
     (w) => {
       w.jobs["desktop-core-shards"].steps.find((s) => s.name === "Desktop Core (Linux)").run =

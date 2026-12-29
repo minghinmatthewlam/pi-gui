@@ -1,4 +1,4 @@
-import { readFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { expect, test } from "@playwright/test";
 import {
@@ -210,13 +210,25 @@ test("writes an oversized terminal paste in chunks instead of dropping it", asyn
     // the child by the time Playwright's Enter keypress resolves.
     const receiverReady = "PI_TERMINAL_RECEIVER_READY";
     const receiverDone = "PI_TERMINAL_RECEIVER_DONE";
-    const receiverScript = [
-      'const fs = require("node:fs")',
-      'const output = fs.createWriteStream("payload.txt")',
-      "process.stdin.pipe(output)",
-      'process.stdout.write("PI_TERMINAL_RECEIVER_" + "READY\\n")',
-    ].join(";");
-    await window.keyboard.type(`node -e '${receiverScript}'; echo PI_TERMINAL_RECEIVER_""DONE`);
+    await writeFile(
+      join(workspacePath, "receiver.cjs"),
+      String.raw`
+const fs = require("node:fs");
+if (process.stdin.isTTY) process.stdin.setRawMode(true);
+process.stdin.setEncoding("utf8");
+let text = "";
+process.stdin.on("data", (chunk) => {
+  text += chunk;
+  if (!/ENDMARKER(?:\r\n|\r|\n)/.test(text)) return;
+  if (process.stdin.isTTY) process.stdin.setRawMode(false);
+  process.stdin.pause();
+  fs.writeFileSync("payload.txt", text.replace(/\r\n?/g, "\n"));
+  process.stdout.write("PI_TERMINAL_RECEIVER_DONE\n", () => process.exit(0));
+});
+process.stdout.write("PI_TERMINAL_RECEIVER_READY\n");
+`,
+    );
+    await window.keyboard.type("node receiver.cjs");
     await window.keyboard.press("Enter");
     await expect(terminal.locator(".xterm-rows")).toContainText(receiverReady, { timeout: 15_000 });
 
@@ -231,7 +243,6 @@ test("writes an oversized terminal paste in chunks instead of dropping it", asyn
       .poll(() => readFile(payloadPath, "utf8").catch(() => ""), { timeout: 60_000 })
       .toContain("ENDMARKER");
 
-    await window.keyboard.press("Control+D");
     // The done line prints only after xterm has drawn the echo ahead of it.
     await expect(terminal.locator(".xterm-rows")).toContainText(receiverDone, { timeout: 60_000 });
     expect(await readFile(payloadPath, "utf8")).toBe(payload);

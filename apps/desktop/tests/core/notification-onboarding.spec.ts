@@ -56,7 +56,7 @@ test("requests notification permission when the user switches away from a runnin
       .toBe(firstPromptLog);
 
     await openNotificationSettings(window);
-    await expect(window.locator(".settings-view")).toContainText("Enabled");
+    await expect(window.locator(".settings-view")).toContainText("In-app alerts");
   } finally {
     await harness.close();
   }

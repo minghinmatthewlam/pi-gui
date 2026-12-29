@@ -112,6 +112,12 @@ interface OrchestrationOwnerHost {
   ): () => void;
   updateSessionConfig(sessionRef: SessionRef, config: SessionConfig | undefined): void;
   buildCreateSessionOptions(workspaceId: string): Promise<CreateSessionOptions | undefined>;
+  buildSubagentSessionOptions(parentRef: SessionRef): Promise<CreateSessionOptions | undefined>;
+  tryAcquireSubagentSlot(workspace: WorkspaceRef): (() => void) | undefined;
+  subagentLimit(): number;
+  hasChildSubagentSlot(sessionRef: SessionRef): boolean;
+  registerChildSubagentSlot(sessionRef: SessionRef, release: () => void): void;
+  releaseChildSubagentSlot(sessionRef: SessionRef): void;
   getQueuedComposerMessages(
     sessionRef: SessionRef,
   ): readonly import("../../contracts/desktop-state").QueuedComposerMessage[];
@@ -126,7 +132,11 @@ interface OrchestrationOwnerHost {
     sessionRef: SessionRef,
     text: string,
     attachments: readonly import("../../contracts/desktop-state").ComposerAttachment[],
-    options?: { readonly deliverAs?: "steer" | "followUp"; readonly allowCommands?: boolean },
+    options?: {
+      readonly deliverAs?: "steer" | "followUp";
+      readonly allowCommands?: boolean;
+      readonly preserveComposer?: boolean;
+    },
   ): Promise<DesktopAppState>;
   /** Sends or queues text without touching the receiving thread's draft or queue edit. */
   deliverBackgroundInstruction(
@@ -261,13 +271,26 @@ async function createChildThreadRecord(
   if (pendingKey) {
     pendingCreateChildThreadToolCalls.add(pendingKey);
   }
+  const releaseSubagentSlot = store.tryAcquireSubagentSlot(workspace);
+  if (!releaseSubagentSlot) {
+    if (pendingKey) pendingCreateChildThreadToolCalls.delete(pendingKey);
+    throw new Error(
+      `Parallel subagent limit reached (max ${store.subagentLimit()}). Wait for a running subagent to finish or raise the limit in Settings → Subagents.`,
+    );
+  }
+  let createdChildRef: SessionRef | undefined;
   try {
-    const createOptions = await store.buildCreateSessionOptions(input.parentWorkspaceId);
+    const createOptions = await store.buildSubagentSessionOptions({
+      workspaceId: input.parentWorkspaceId,
+      sessionId: input.parentSessionId,
+    });
     const session = await store.driver.createSession(workspace, {
       ...createOptions,
       title: titleFromPrompt(prompt),
     });
     const childRef = session.ref;
+    createdChildRef = childRef;
+    store.registerChildSubagentSlot(childRef, releaseSubagentSlot);
     store.seedSession(session);
     await store.ensureSessionSubscription(childRef);
 
@@ -341,6 +364,10 @@ async function createChildThreadRecord(
         childWithEvidence,
       deliveryStatus,
     };
+  } catch (error) {
+    if (createdChildRef) store.releaseChildSubagentSlot(createdChildRef);
+    else releaseSubagentSlot();
+    throw error;
   } finally {
     if (pendingKey) {
       pendingCreateChildThreadToolCalls.delete(pendingKey);
@@ -471,6 +498,7 @@ async function sendChildThreadFollowUp(
   await store.submitComposerToSession(childRef, text, [], {
     deliverAs: "followUp",
     allowCommands: false,
+    preserveComposer: true,
   });
   updateChildSupervisionLoop(
     store,
@@ -519,7 +547,9 @@ async function cancelChildRun(
   if (!child.childSessionId) {
     return;
   }
-  await store.driver.cancelCurrentRun(childSessionRef(child)).catch(() => undefined);
+  const childRef = childSessionRef(child);
+  await store.driver.cancelCurrentRun(childRef).catch(() => undefined);
+  store.releaseChildSubagentSlot(childRef);
 }
 
 /**
@@ -847,9 +877,23 @@ async function sendMessageToThreadToolResult(
   const senderProject = projectOf(workspaces, parentRef.workspaceId);
   const targetProject = projectOf(workspaces, target.sessionRef.workspaceId);
   const crossProject = senderProject?.id !== targetProject?.id;
-  if (crossProject) {
-    // Another project's thread may be mid-edit by the user; leave its composer alone.
-    try {
+  let followUpSlotAcquired = false;
+  if (target.child && !store.hasChildSubagentSlot(target.sessionRef)) {
+    const targetWorkspace = store.workspaceRefFromState(target.sessionRef.workspaceId);
+    const release = targetWorkspace ? store.tryAcquireSubagentSlot(targetWorkspace) : undefined;
+    if (!release) {
+      return sendMessageToThreadErrorResult(
+        input.threadId,
+        input.message,
+        `Parallel subagent limit reached (max ${store.subagentLimit()}). Wait for a running subagent to finish or raise the limit in Settings → Subagents.`,
+      );
+    }
+    store.registerChildSubagentSlot(target.sessionRef, release);
+    followUpSlotAcquired = true;
+  }
+  try {
+    if (crossProject) {
+      // Another project's thread may be mid-edit by the user; leave its composer alone.
       await store.deliverBackgroundInstruction(
         target.sessionRef,
         formatCrossProjectMessage(
@@ -861,14 +905,16 @@ async function sendMessageToThreadToolResult(
         ),
         { rollbackOnError: true },
       );
-    } catch (error) {
-      return sendMessageToThreadErrorResult(input.threadId, input.message, errorMessage(error));
+    } else {
+      await store.submitComposerToSession(target.sessionRef, input.message, [], {
+        deliverAs: "followUp",
+        allowCommands: false,
+        preserveComposer: true,
+      });
     }
-  } else {
-    await store.submitComposerToSession(target.sessionRef, input.message, [], {
-      deliverAs: "followUp",
-      allowCommands: false,
-    });
+  } catch (error) {
+    if (followUpSlotAcquired) store.releaseChildSubagentSlot(target.sessionRef);
+    return sendMessageToThreadErrorResult(input.threadId, input.message, errorMessage(error));
   }
   if (target.child) {
     updateChildSupervisionLoop(
@@ -1136,6 +1182,7 @@ async function launchInitialChildPrompt(
     const submission = store.submitComposerToSession(childRef, prompt, [], {
       deliverAs: "followUp",
       allowCommands: false,
+      preserveComposer: true,
     });
     void submission.then(
       () => {

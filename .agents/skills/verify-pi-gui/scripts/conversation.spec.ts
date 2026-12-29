@@ -6,6 +6,18 @@ import {
   launchDesktop,
   type DesktopHarness,
 } from "../../../../apps/desktop/tests/helpers/electron-app";
+import { realProviderFixture } from "./provider-fixture";
+import { chooseAgentPermissionMode } from "../../../../apps/desktop/tests/helpers/host-command-approval";
+
+/** PowerShell 5.1 redirection writes UTF-16LE with a BOM; the marker text is what matters. */
+async function readMarker(path: string): Promise<string> {
+  const buffer = await readFile(path);
+  const text =
+    buffer.length >= 2 && buffer[0] === 0xff && buffer[1] === 0xfe
+      ? new TextDecoder("utf-16le").decode(buffer.subarray(2))
+      : buffer.toString("utf8").replace(/^\uFEFF/, "");
+  return text.replace(/\r\n/g, "\n").trim();
+}
 
 test("real conversation: stream, switch, tool, stop, archive, restart", async () => {
   test.setTimeout(360_000);
@@ -18,17 +30,21 @@ test("real conversation: stream, switch, tool, stop, archive, restart", async ()
       "BLOCKED: conversation proof requires explicit real-auth source, provider and model; it never skips to a pass",
     );
   }
-  const auth = JSON.parse(await readFile(join(source, "auth.json"), "utf8"));
-  if (!auth[provider]) throw new Error(`BLOCKED: no saved credentials for ${provider}`);
+  const providerFixture = await realProviderFixture(source, provider);
   // Keep copied credentials outside the shareable evidence directory.
   const privateRoot = await mkdtemp(join(tmpdir(), "pi-gui-conversation-private-"));
   await chmod(privateRoot, 0o700);
   const profile = join(privateRoot, "profile");
   const agentDir = join(privateRoot, "agent");
   await mkdir(agentDir, { mode: 0o700 });
-  await writeFile(join(agentDir, "auth.json"), JSON.stringify({ [provider]: auth[provider] }), {
+  await writeFile(join(agentDir, "auth.json"), JSON.stringify(providerFixture.credentials), {
     mode: 0o600,
   });
+  if (providerFixture.models) {
+    await writeFile(join(agentDir, "models.json"), JSON.stringify(providerFixture.models), {
+      mode: 0o600,
+    });
+  }
   await writeFile(
     join(agentDir, "settings.json"),
     JSON.stringify({
@@ -284,6 +300,8 @@ test("real conversation: stream, switch, tool, stop, archive, restart", async ()
       await page.getByTestId("composer").fill(drafts.alpha);
     });
     await test.step("Run Bravo tool and switch to Alpha while Bravo continues", async () => {
+      // The Bash step needs no consent dialog; the proof checks flow, not approvals.
+      await chooseAgentPermissionMode(page, "Full access");
       bravo = await start(
         'Use the bash tool once to run exactly: `printf "BRAVO_TOOL_OK\\n" > verification-tool.txt; sleep 8; cat verification-tool.txt` . After the tool finishes, reply with only BRAVO_DONE.',
       );
@@ -300,9 +318,7 @@ test("real conversation: stream, switch, tool, stop, archive, restart", async ()
       await select(bravo);
       await expect(assistant().last()).toContainText("BRAVO_DONE", { timeout: 20_000 });
       await expect(assistant()).not.toContainText("ALPHA_DONE");
-      expect((await readFile(join(workspace, "verification-tool.txt"), "utf8")).trim()).toBe(
-        "BRAVO_TOOL_OK",
-      );
+      expect(await readMarker(join(workspace, "verification-tool.txt"))).toBe("BRAVO_TOOL_OK");
       const header = page.locator(".timeline-tool__header").first();
       if ((await header.getAttribute("aria-expanded")) !== "true") await header.click();
       await expect(page.locator(".timeline-tool__body").first()).toBeVisible();
@@ -327,8 +343,8 @@ test("real conversation: stream, switch, tool, stop, archive, restart", async ()
       await expect(tool).toHaveClass(/timeline-tool--running/, { timeout: 90_000 });
       // The marker in the displayed command is not proof the process started.
       await expect
-        .poll(() => readFile(startedPath, "utf8").catch(() => null), { timeout: 15_000 })
-        .toBe("CANCEL_TOOL_STARTED\n");
+        .poll(() => readMarker(startedPath).catch(() => null), { timeout: 15_000 })
+        .toBe("CANCEL_TOOL_STARTED");
       const observedStartedAt = Date.now();
       const header = tool.locator(".timeline-tool__header");
       if ((await header.getAttribute("aria-expanded")) !== "true") await header.click();

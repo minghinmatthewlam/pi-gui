@@ -4,7 +4,6 @@ import { constants, type Stats } from "node:fs";
 import {
   lstat,
   mkdir,
-  mkdtemp,
   open,
   readlink,
   realpath,
@@ -459,7 +458,6 @@ export class TurnCheckpointStore {
     ]);
     const snapshotId = randomUUID();
     const indexPath = join(this.directory, "indexes", `${snapshotId}.index`);
-    let spoolPath: string | undefined;
     let byteCount = 0;
     let fileCount = 0;
     try {
@@ -521,10 +519,8 @@ export class TurnCheckpointStore {
       // Only files whose version changed since this checkout's last capture are read again.
       const previous = this.inventories.get(root);
       const directories = new Map<string, Promise<Stats | null>>();
-      spoolPath = await mkdtemp(join(this.directory, "capture-"));
-      const captureDirectory = spoolPath;
       const stored: { path: string; file: CachedFile }[] = [];
-      const spooled: { path: string; mode: string; name: string; version: FileVersion }[] = [];
+      const spooled: { path: string; mode: string; bytes: Buffer; version: FileVersion }[] = [];
       let cursor = 0;
       const workers = Array.from({ length: Math.min(8, entries.length) }, async () => {
         while (cursor < entries.length) {
@@ -554,14 +550,8 @@ export class TurnCheckpointStore {
             stored.push({ path, file: file.file });
             continue;
           }
-          const name = `blob-${ordinal}`;
-          await writeFile(join(captureDirectory, name), file.bytes, {
-            flag: "wx",
-            mode: 0o600,
-            signal,
-          });
           signal.throwIfAborted();
-          spooled.push({ path, mode: file.mode, name, version: file.version });
+          spooled.push({ path, mode: file.mode, bytes: file.bytes, version: file.version });
         }
       });
       try {
@@ -574,13 +564,22 @@ export class TurnCheckpointStore {
       signal.throwIfAborted();
       let objectIds: string[] = [];
       if (spooled.length) {
-        // Git only opens freshly created private files with synthetic relative names. Original
-        // paths (including tabs/newlines) never enter this line-based input or get reopened by Git.
+        // A bounded binary stream avoids one private spool file and one loose Git object per source.
+        // Only blob bytes and numeric marks enter fast-import; source paths are never reopened.
+        const parts = spooled.flatMap((entry, index) => [
+          Buffer.from(`blob\nmark :${index + 1}\ndata ${entry.bytes.length}\n`),
+          entry.bytes,
+          Buffer.from(`\nget-mark :${index + 1}\n`),
+        ]);
+        parts.push(Buffer.from("done\n"));
+        const input = Buffer.concat(parts);
+        parts.length = 0;
+        for (const entry of spooled) entry.bytes = Buffer.alloc(0);
         const objectOutput = await git(
-          captureDirectory,
-          ["--git-dir", this.repositoryPath, "hash-object", "--stdin-paths", "--no-filters", "-w"],
+          this.directory,
+          ["--git-dir", this.repositoryPath, "fast-import", "--quiet", "--done"],
           signal,
-          Buffer.from(spooled.map((entry) => `${entry.name}\n`).join("")),
+          input,
         );
         signal.throwIfAborted();
         objectIds = objectOutput.length ? stripLine(objectOutput).split(/\r?\n/) : [];
@@ -594,8 +593,6 @@ export class TurnCheckpointStore {
           "Git returned an invalid snapshot object inventory.",
         );
       }
-      await rm(captureDirectory, { recursive: true, force: true });
-      spoolPath = undefined;
       signal.throwIfAborted();
       const files = new Map<string, CachedFile>();
       for (const entry of stored) files.set(entry.path, entry.file);
@@ -683,7 +680,6 @@ export class TurnCheckpointStore {
               );
       return { ...result, fileCount, byteCount, durationMs: Date.now() - started };
     } finally {
-      if (spoolPath) await rm(spoolPath, { recursive: true, force: true });
       // These are this capture's newly created scratch indexes, not user or checkpoint data.
       await Promise.all(
         [indexPath, `${indexPath}.lock`].map(async (path) => {

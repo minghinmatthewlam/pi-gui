@@ -5,6 +5,7 @@ import type {
   ExtensionFactory,
   ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
+import { repairJsonStringFields } from "@pi-gui/pi-sdk-driver/argument-repair";
 
 export const createChildThreadToolName = "create_child_thread";
 export const createChildThreadAction = "pi_gui_create_child_thread";
@@ -302,6 +303,7 @@ function createArchiveChildThreadsTool(
       "Use list_threads and read_thread to identify your own children and confirm their requested work is finished. A stopped model turn alone does not prove the task is done.",
       "Pass exact thread ids and report the archived and skipped results. Never stop tasks or discard queued messages to make them eligible.",
     ],
+    prepareArguments: (args) => repairJsonStringFields(args, ["thread_ids"]),
     parameters: {
       type: "object",
       properties: {
@@ -361,9 +363,19 @@ export function createOrchestrationRuntimeExtension(
   bridge: OrchestrationRuntimeBridge,
 ): ExtensionFactory {
   return (pi: ExtensionAPI) => {
-    for (const tool of createOrchestrationRuntimeTools(bridge)) {
-      pi.registerTool(tool);
+    const tools = createOrchestrationRuntimeTools(bridge);
+    for (const tool of tools) {
+      pi.registerTool({ ...tool, exposure: "deferred" });
     }
+    pi.on("session_start", () => {
+      const names = new Set(tools.map((tool) => tool.name));
+      const active = pi.getActiveTools();
+      const base = active.filter((name) => !names.has(name));
+      const next = active.includes("tool_search") ? base : [...base, ...names];
+      if (next.length !== active.length || next.some((name, index) => name !== active[index])) {
+        pi.setActiveTools(next);
+      }
+    });
   };
 }
 

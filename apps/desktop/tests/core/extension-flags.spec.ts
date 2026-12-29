@@ -6,6 +6,7 @@ import {
   makeWorkspace,
   openNewThread,
   writeProjectExtension,
+  waitForSelectedSessionReady,
 } from "../helpers/electron-app";
 
 // Reads its flags the way terminal extensions do: pi.getFlag after the session loads.
@@ -113,6 +114,11 @@ test("new threads start with the chosen extension flags, remembered per workspac
     const window = await secondRun.firstWindow();
     await window.locator(".session-row__select").first().click();
     await expect(window.getByTestId("extension-flags-session-badge")).toHaveText("Flags · 1");
+    const child = await getDesktopState(window);
+    await waitForSelectedSessionReady(window, {
+      workspaceId: child.selectedWorkspaceId,
+      sessionId: child.selectedSessionId,
+    });
     await reportInThread(window);
     await expect(window.getByTestId("extension-dock-summary")).toHaveText(
       "plan=false dry-run=false env=staging",
@@ -140,7 +146,6 @@ test("a session an extension starts in place keeps the thread's flags", async ()
     await startReportThread(window);
     await expect(window.getByTestId("extension-flags-session-badge")).toHaveText("Flags · 1");
     const parentSessionId = (await getDesktopState(window)).selectedSessionId;
-
     await window.getByTestId("composer").fill("/spawn-child ");
     await window.getByTestId("composer").press("Enter");
     await expect

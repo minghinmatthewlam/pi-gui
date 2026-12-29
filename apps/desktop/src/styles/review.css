@@ -10,8 +10,8 @@
   flex-shrink: 0;
   align-items: center;
   gap: 4px;
-  min-height: 44px;
-  padding: 6px 10px 6px 12px;
+  min-height: 38px;
+  padding: 4px 8px 4px 10px;
   border-bottom: 1px solid var(--border);
 }
 
@@ -149,7 +149,7 @@
 .review-panel__body {
   display: grid;
   flex: 1 1 0;
-  grid-template-columns: minmax(0, 1fr) clamp(180px, 38%, 300px);
+  grid-template-columns: minmax(0, 1fr) clamp(152px, 26%, 236px);
   min-height: 0;
 }
 
@@ -170,8 +170,8 @@
   flex-shrink: 0;
   align-items: center;
   gap: 8px;
-  min-height: 36px;
-  padding: 4px 8px 4px 12px;
+  min-height: 32px;
+  padding: 2px 8px 2px 12px;
   border-bottom: 1px solid var(--border);
   font-size: 12px;
 }
@@ -197,9 +197,9 @@
 
 .review-panel__patch-section .diff-inline {
   margin: 0;
-  padding: 6px 0 12px;
+  padding: 4px 0 10px;
   overflow: visible;
-  line-height: 1.85;
+  line-height: 1.72;
 }
 
 /* Codex marks changed lines with a solid bar at the gutter edge. */
@@ -298,16 +298,16 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   flex-shrink: 0;
-  gap: 4px;
-  padding: 8px 8px 6px;
+  gap: 3px;
+  padding: 5px 6px 4px;
 }
 
 .review-tree__filter {
   display: flex;
   align-items: center;
-  gap: 6px;
-  height: 30px;
-  padding: 0 8px;
+  gap: 5px;
+  height: 26px;
+  padding: 0 6px;
   border: 1px solid var(--line);
   border-radius: var(--radius-md);
   background: var(--main);
@@ -341,7 +341,7 @@
   flex: 1 1 0;
   min-height: 0;
   max-height: none;
-  padding: 0 4px 8px;
+  padding: 0 3px 6px;
   border-bottom: 0;
   overflow-y: auto;
 }
@@ -351,11 +351,11 @@
   align-items: center;
   gap: 4px;
   width: 100%;
-  height: 28px;
-  padding-inline-end: 8px;
+  height: 24px;
+  padding-inline-end: 6px;
   border-radius: var(--radius-sm);
   color: var(--muted-strong);
-  font-size: 13px;
+  font-size: 12px;
   text-align: left;
   white-space: nowrap;
 }
@@ -378,12 +378,17 @@
 /* Keep large reviews cheap to scroll without removing keyboard/search targets.
  * A stable row height avoids scroll jumps as off-screen content is revealed. */
 .review-panel .review-tree__file {
-  gap: 4px;
-  height: 30px;
-  padding-inline-end: 6px;
+  gap: 3px;
+  height: 24px;
+  padding-inline-end: 5px;
   border-radius: var(--radius-sm);
   content-visibility: auto;
-  contain-intrinsic-size: auto 30px;
+  contain-intrinsic-size: auto 24px;
+}
+
+.review-panel .review-tree__file:hover,
+.review-panel .review-tree__file:focus-within {
+  z-index: 1;
 }
 
 .review-panel .review-tree__file:hover {
@@ -421,10 +426,10 @@
   gap: 0;
 }
 
-/* Row tools stay out of the way until the row is hovered or focused, like Codex's tree.
- * A reviewed mark stays visible so the tree still shows review progress. */
+/* Row tools appear only while the row is hovered or focused, so the compact
+ * tree keeps the filename readable at rest. The reviewed mark stays visible. */
 .review-tree__file:not(:hover, :focus-within) .review-panel__stage-actions {
-  opacity: 0;
+  display: none;
 }
 
 .review-tree__stage {
@@ -473,4 +478,215 @@
 
 .review-tree__status--untracked {
   color: var(--diff-untracked-ink);
+}
+
+/* Whole-comparison actions sit between the line totals and Refresh. */
+.review-panel__whole-actions {
+  display: flex;
+  flex-shrink: 0;
+  gap: 4px;
+}
+
+.review-panel__whole {
+  height: 24px;
+  padding: 0 8px;
+  font-size: 12px;
+}
+
+.review-panel__whole:disabled {
+  opacity: 0.45;
+}
+
+/* Per-hunk stage/unstage/discard buttons stay hidden until their hunk row is hovered. */
+.review-panel .diff-line {
+  position: relative;
+}
+
+.diff-line__hunk-actions {
+  position: absolute;
+  top: 0;
+  right: 8px;
+  display: none;
+  align-items: center;
+  gap: 4px;
+}
+
+.review-panel .diff-line:hover .diff-line__hunk-actions {
+  display: inline-flex;
+}
+
+.diff-hunk-action {
+  height: 20px;
+  padding: 0 6px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-xs);
+  background: var(--surface);
+  color: var(--muted-strong);
+  font-size: 11px;
+  line-height: 1;
+}
+
+.diff-hunk-action:hover:not(:disabled) {
+  background: var(--overlay-hover);
+  color: var(--text-strong);
+}
+
+.diff-hunk-action:disabled {
+  opacity: 0.45;
+}
+
+/* The aggregated view stacks one tree per repository under a repository title. */
+.review-panel__groups {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.review-panel__group {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.review-panel__group-title {
+  padding: 6px 8px 4px;
+  overflow: hidden;
+  color: var(--muted-strong);
+  font-size: 12px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.review-panel__pr {
+  height: 26px;
+  padding: 0 8px;
+  font-size: 12px;
+}
+
+/* GitHub PR review: fetch a diff with a read-only token, review it locally. */
+.pr-review {
+  position: fixed;
+  inset: 0;
+  z-index: 130;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: min(520px, calc(100vw - 32px));
+  height: fit-content;
+  margin: auto;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  box-shadow: var(--shadow-xl);
+  outline: none;
+}
+
+.pr-review h2 {
+  margin: 0;
+  color: var(--text-strong);
+  font-size: 15px;
+}
+
+.pr-review__note {
+  margin: 0;
+  color: var(--muted-strong);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.pr-review__form {
+  display: flex;
+  gap: 8px;
+}
+
+.pr-review__input {
+  flex: 1;
+  min-width: 0;
+  height: 32px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text-strong);
+  font: inherit;
+  font-size: 12px;
+}
+
+.pr-review__error {
+  margin: 0;
+  color: var(--danger, #b42318);
+  font-size: 12px;
+}
+
+/* Line comments: hover affordance on a diff row, the saved note and its editor. */
+.diff-line__comment-action {
+  position: absolute;
+  top: 0;
+  right: 8px;
+  display: none;
+  align-items: center;
+}
+
+.review-panel .diff-line:hover .diff-line__comment-action,
+.diff-line__comment-action:focus-within {
+  display: inline-flex;
+}
+
+.diff-line__comment-button {
+  width: 18px;
+  height: 18px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--muted-strong);
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.diff-line__comment-button:hover {
+  color: var(--text-strong);
+  border-color: var(--border-strong, var(--border));
+}
+
+.diff-line__comment {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0 0 2px 3.5ch;
+  padding: 4px 8px;
+  border-left: 2px solid var(--accent);
+  background: var(--surface-raised, rgba(127, 127, 127, 0.08));
+  color: var(--text-strong);
+  font-style: italic;
+  white-space: pre-wrap;
+}
+
+.diff-line__comment-text {
+  flex: 1;
+}
+
+.diff-line__comment-remove {
+  border: 0;
+  background: transparent;
+  color: var(--muted-strong);
+  cursor: pointer;
+  font-size: 14px;
+}
+
+.diff-line__comment-editor {
+  padding: 4px 8px 6px 3.5ch;
+}
+
+.diff-line__comment-editor input {
+  width: 100%;
+  padding: 4px 8px;
+  border: 1px solid var(--border-strong, var(--border));
+  border-radius: 4px;
+  background: var(--surface, transparent);
+  color: var(--text-strong);
+  font: inherit;
 }

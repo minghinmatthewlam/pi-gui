@@ -1,11 +1,12 @@
+import { renameFileAtomic } from "@pi-gui/catalogs/node/atomic-write";
 import { randomUUID } from "node:crypto";
-import { copyFile, mkdir, open, readFile, rename, unlink } from "node:fs/promises";
+import { copyFile, mkdir, open, readFile, unlink } from "node:fs/promises";
 import { dirname } from "node:path";
 
 const writeQueueByPath = new Map<string, Promise<void>>();
 
 /**
- * Write a file durably via temp-file + rename, serializing concurrent writes to
+ * Write a file durably via temp-file + serializing concurrent writes to
  * the same path. The temp file is fsync'd before it is renamed into place and
  * the containing directory is fsync'd afterwards, so a crash or power loss can
  * never leave a renamed-but-empty target that later reads back as `{}`. The
@@ -163,19 +164,7 @@ async function promoteToTarget(
 }
 
 async function renameReplace(src: string, dest: string): Promise<void> {
-  try {
-    await rename(src, dest);
-    return;
-  } catch (error) {
-    if (!isReplaceRenameError(error)) {
-      throw error;
-    }
-  }
-
-  // Windows rename cannot atomically replace an existing file; remove the
-  // destination first, then rename into the now-free path.
-  await cleanupTempFile(dest);
-  await rename(src, dest);
+  await renameFileAtomic(src, dest);
 }
 
 async function fsyncDir(dir: string): Promise<void> {
@@ -194,15 +183,6 @@ async function fsyncDir(dir: string): Promise<void> {
 
 function isMissingFileError(error: unknown): boolean {
   return typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT";
-}
-
-function isReplaceRenameError(error: unknown): boolean {
-  return (
-    typeof error === "object" &&
-    error !== null &&
-    "code" in error &&
-    (error.code === "EEXIST" || error.code === "EPERM")
-  );
 }
 
 async function cleanupTempFile(filePath: string): Promise<void> {

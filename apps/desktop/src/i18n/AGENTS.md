@@ -97,8 +97,9 @@ language the app is showing. Pass `locale` from `useTranslation()` to `Intl`.
 
 ## Coverage
 
-- Translated: Settings (every section and the Settings navigation) and the shell
-  around it (`src/app/secondary-surface.tsx`).
-- Still English: every other renderer surface, and the Electron main process (native
-  menus, dialogs, OS notifications). The preference lives in renderer `localStorage`,
-  which the main process cannot read, so main needs its own locale channel.
+- Shipped languages: English and Russian; system mode resolves to one of them.
+- Translated: Settings and the main shell, sidebar, composer, standard timeline labels,
+  MCP inventory and owned goal/checklist cards. New keys may still fall back to English.
+- User content, tool output and third-party extension text retain their original language.
+  Electron main-process copy (native menus, dialogs, OS notifications) needs a separate
+  locale channel; the current preference lives in renderer `localStorage`.

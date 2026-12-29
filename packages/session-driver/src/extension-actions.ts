@@ -13,6 +13,17 @@ export type ExtensionAction =
     }
   /** Adds text to the composer. Nothing is sent: the user reads it and sends it. */
   | { readonly type: "composer"; readonly label: string; readonly text: string }
+  /** Sends its text as a user message in the thread, like typing it and pressing Enter. */
+  | { readonly type: "send"; readonly label: string; readonly text: string }
+  /**
+   * Asks the user to answer: drawn as `options` clickable buttons plus a free-text input.
+   * Each answer is sent as a user message; the action itself is never run as a whole.
+   */
+  | {
+      readonly type: "question";
+      readonly label: string;
+      readonly options: readonly string[];
+    }
   /** Opens an https link in the browser. */
   | { readonly type: "url"; readonly label: string; readonly url: string }
   /** Runs one of the thread's extension commands, such as "/ci rerun". Never starts a model turn. */
@@ -26,6 +37,8 @@ const MAX_LABEL_LENGTH = 80;
 const MAX_TEXT_LENGTH = 10_000;
 const MAX_COMMAND_LENGTH = 1_000;
 const MAX_URL_LENGTH = 2_048;
+const MAX_OPTION_LENGTH = 200;
+const MAX_QUESTION_OPTIONS = 8;
 const SESSION_ID = /^[A-Za-z0-9._-]{1,200}$/;
 
 /**
@@ -50,6 +63,21 @@ export function parseExtensionAction(value: unknown): ExtensionAction | undefine
     case "composer": {
       const text = boundedText(value.text, MAX_TEXT_LENGTH);
       return text ? { type: "composer", label, text } : undefined;
+    }
+    case "send": {
+      const text = boundedText(value.text, MAX_TEXT_LENGTH);
+      return text ? { type: "send", label, text } : undefined;
+    }
+    case "question": {
+      if (!Array.isArray(value.options) || value.options.length === 0) return undefined;
+      if (value.options.length > MAX_QUESTION_OPTIONS) return undefined;
+      const options: string[] = [];
+      for (const option of value.options) {
+        const text = boundedText(option, MAX_OPTION_LENGTH);
+        if (!text) return undefined;
+        options.push(text);
+      }
+      return { type: "question", label, options };
     }
     case "url": {
       const url = typeof value.url === "string" ? parseExtensionUrl(value.url) : undefined;

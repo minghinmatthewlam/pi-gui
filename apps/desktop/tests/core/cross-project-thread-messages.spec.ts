@@ -1,3 +1,4 @@
+import { chooseAgentPermissionMode } from "../helpers/host-command-approval";
 import { writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
@@ -34,10 +35,23 @@ async function selectedSessionRef(window: Page): Promise<SessionRef> {
 /** The model a real pi agent loop talks to: it lists threads, then messages the one it found. */
 function scriptAgents(receiverProject: string) {
   return (request: ScriptedChatRequest): ScriptedReply => {
-    if (!request.toolNames.includes("send_message_to_thread")) return { text: "Thread title" };
+    if (!request.toolNames.length) return { text: "Thread title" };
     const last = request.messages[request.messages.length - 1];
     const ask =
       [...request.messages].reverse().find((message) => message.role === "user")?.content ?? "";
+    const delegation = ask.includes(CROSS_PROJECT_ASK) || ask.includes(SAME_PROJECT_ASK);
+    if (delegation && !request.toolNames.includes("send_message_to_thread")) {
+      return {
+        tool: "tool_search",
+        args: { query: "list_threads send_message_to_thread", limit: 2 },
+      };
+    }
+    if (last?.role === "tool" && /^Loaded \d+ tools?\./.test(last.content)) {
+      return {
+        tool: "list_threads",
+        args: ask.includes(CROSS_PROJECT_ASK) ? { workspace: receiverProject } : {},
+      };
+    }
     if (last?.role === "tool") {
       if (/message to thread/.test(last.content)) return { text: "Delegated." };
       const cross = ask.includes(CROSS_PROJECT_ASK);
@@ -126,9 +140,20 @@ test("an agent messages a thread in another project, which shows where it came f
     });
 
     await test.step("the agent lists the other project and messages its thread", async () => {
+      await chooseAgentPermissionMode(window, "Full access");
       await window.getByTestId("composer").fill(CROSS_PROJECT_ASK);
       await window.getByTestId("composer").press("Enter");
       await expect(transcript).toContainText("Delegated.");
+      const senderRequests = server.requests.filter(
+        (request) =>
+          request.toolNames.length > 0 &&
+          request.messages.some((message) => message.content.includes(CROSS_PROJECT_ASK)),
+      );
+      expect(senderRequests[0]?.toolNames).toContain("tool_search");
+      expect(senderRequests[0]?.toolNames).not.toContain("send_message_to_thread");
+      expect(
+        senderRequests.some((request) => request.toolNames.includes("send_message_to_thread")),
+      ).toBe(true);
     });
 
     await test.step("the receiver runs it, labelled with the sending project", async () => {

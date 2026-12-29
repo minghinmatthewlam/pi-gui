@@ -35,6 +35,12 @@ test("opens /tree from the composer, navigates branches, and blocks it on the ne
     await waitForSelectedSessionReady(window, fixture);
 
     const composer = window.getByTestId("composer");
+    await composer.fill("/tree");
+    await composer.press("Enter");
+    await expect(window.getByTestId("tree-modal")).toBeVisible();
+    await window.getByRole("button", { name: "Close tree modal", exact: true }).click();
+    await expect(window.getByTestId("tree-modal")).toHaveCount(0);
+    await expect(composer).toHaveValue("/tree");
     await composer.fill("/tre");
     await expect(window.getByTestId("slash-menu")).toContainText("Tree");
     await composer.press("Enter");

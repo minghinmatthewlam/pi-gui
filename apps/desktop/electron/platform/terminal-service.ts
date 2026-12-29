@@ -440,6 +440,11 @@ export class TerminalService {
 
   private resolveShell(): string {
     const configuredShell = this.options.getIntegratedTerminalShell()?.trim();
+    // A configured shell is a path on every platform; a bare name would be resolved
+    // through PATH at spawn time and could launch an unintended binary.
+    if (configuredShell && !path.isAbsolute(configuredShell)) {
+      throw new Error(`Integrated terminal shell must be an absolute path: ${configuredShell}`);
+    }
     const shellPath = configuredShell || process.env.SHELL || defaultShellForPlatform();
     if (process.platform !== "win32" && !path.isAbsolute(shellPath)) {
       throw new Error(`Integrated terminal shell must be an absolute path: ${shellPath}`);
@@ -485,6 +490,10 @@ function ensureDirectory(directoryPath: string): void {
 
 function ensureExecutable(shellPath: string): void {
   if (process.platform === "win32") {
+    // Only absolute paths can be checked here; the ComSpec fallback may be a bare name.
+    if (path.isAbsolute(shellPath)) {
+      accessSync(shellPath, constants.F_OK);
+    }
     return;
   }
   accessSync(shellPath, constants.X_OK);

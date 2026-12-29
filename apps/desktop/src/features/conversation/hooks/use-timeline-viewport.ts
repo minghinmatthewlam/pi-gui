@@ -73,7 +73,6 @@ export function useTimelineViewport({
   });
   const [, setVersion] = useState(0);
   const [pane, setPane] = useState<HTMLDivElement | null>(null);
-  const [searchMode, setSearchMode] = useState(false);
   const [showJumpToLatest, setShowJumpToLatest] = useState(false);
   const destination = (state: ScrollState): TimelinePosition =>
     state.kind === "restoring" ? state.destination : state;
@@ -165,7 +164,7 @@ export function useTimelineViewport({
     position.kind === "following"
       ? Math.max(0, totalHeight - current.height)
       : (resolveAnchor(layout, position.anchor) ?? 0);
-  const placements = searchMode ? layout : visibleRows(layout, target, current.height || 800);
+  const placements = visibleRows(layout, target, current.height || 800);
   const placedFromEstimates = placements.some((row) => !current.heights.has(row.item.id));
 
   useLayoutEffect(() => {
@@ -287,7 +286,7 @@ export function useTimelineViewport({
     // The Working line is always last while a run goes; new activity is the content above it.
     const contentCount = rows.at(-1)?.kind === "working" ? rows.length - 1 : rows.length;
     const last = rows[contentCount - 1];
-    const marker = `${contentCount}:${last?.id ?? ""}:${last?.kind === "message" ? last.text.length : last?.kind === "tool" ? last.status : ""}`;
+    const marker = `${contentCount}:${last?.id ?? ""}:${last?.kind === "message" ? last.text.length : last?.kind === "tool" ? last.status : last?.kind === "tool-group" ? last.calls.length : ""}`;
     if (destination(current.state).kind === "following") current.newActivity = false;
     else if (current.activityMarker && marker !== current.activityMarker)
       current.newActivity = true;
@@ -407,19 +406,21 @@ export function useTimelineViewport({
     model.current.userIntent = 0;
     schedule();
   }, [schedule]);
-  const navigateToElement = useCallback(
-    (element: HTMLElement) => {
-      const pane = paneRef.current;
-      if (!pane || !pane.contains(element)) return;
-      const top =
-        pane.scrollTop +
-        element.getBoundingClientRect().top -
-        pane.getBoundingClientRect().top -
-        pane.clientHeight / 2;
-      const anchor = anchorAt(model.current.layout, Math.max(0, top));
-      if (anchor) model.current.state = { kind: "reading", anchor };
-      model.current.pendingNavigation = true;
-      model.current.userIntent = 0;
+  const navigateToRow = useCallback(
+    (rowId: string) => {
+      const current = model.current;
+      const row = current.layout.find((candidate) => candidate.item.id === rowId);
+      if (!row) return;
+      const height = paneRef.current?.clientHeight ?? current.height;
+      const maximum = Math.max(0, totalRowHeight(current.layout) - height);
+      const desiredTop = Math.max(0, Math.min(maximum, row.top + row.height / 2 - height / 2));
+      const anchor = anchorAt(current.layout, desiredTop) ?? {
+        rowId: row.item.id,
+        offsetWithinRow: 0,
+      };
+      current.state = { kind: "reading", anchor };
+      current.pendingNavigation = true;
+      current.userIntent = 0;
       schedule();
     },
     [paneRef, schedule],
@@ -433,8 +434,7 @@ export function useTimelineViewport({
     measureRow,
     savePosition,
     jumpToLatest,
-    navigateToElement,
-    setSearchMode,
+    navigateToRow,
   };
 }
 export type TimelineViewport = ReturnType<typeof useTimelineViewport>;

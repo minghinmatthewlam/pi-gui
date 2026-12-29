@@ -60,15 +60,25 @@ test(
       baseRefOid: base,
     };
     // The process-local fixture executable cannot contact GitHub or read user credentials.
-    const gh = join(bin, "gh");
+    const ghScript = join(bin, "gh.cjs");
     await writeFile(
-      gh,
-      `#!/usr/bin/env node\nprocess.stdout.write(${JSON.stringify(JSON.stringify(metadata))});\n`,
+      ghScript,
+      `process.stdout.write(${JSON.stringify(JSON.stringify(metadata))});\n`,
     );
-    await chmod(gh, 0o755);
+    if (process.platform === "win32") {
+      await writeFile(
+        join(bin, "gh.cmd"),
+        `@echo off\r\n"${process.execPath}" "${ghScript}" %*\r\n`,
+      );
+    } else {
+      const gh = join(bin, "gh");
+      await writeFile(gh, `#!/bin/sh\nexec "${process.execPath}" "${ghScript}" "$@"\n`);
+      await chmod(gh, 0o755);
+    }
 
-    const previousPath = process.env.PATH;
-    process.env.PATH = `${bin}:${previousPath ?? ""}`;
+    const pathKey = Object.keys(process.env).find((key) => key.toLowerCase() === "path") ?? "PATH";
+    const previousPath = process.env[pathKey];
+    process.env[pathKey] = `${bin}${process.platform === "win32" ? ";" : ":"}${previousPath ?? ""}`;
     const bus = createEventBus();
     const declarations = [];
     bus.on(DESKTOP_VIEW_REGISTER, (event) => {
@@ -154,8 +164,8 @@ test(
       session?.dispose();
       loader.getExtensions().runtime.invalidate();
       bus.clear();
-      if (previousPath === undefined) delete process.env.PATH;
-      else process.env.PATH = previousPath;
+      if (previousPath === undefined) delete process.env[pathKey];
+      else process.env[pathKey] = previousPath;
     }
   },
 );

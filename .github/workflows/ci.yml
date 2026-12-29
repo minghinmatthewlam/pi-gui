@@ -18,6 +18,7 @@ jobs:
       - typecheck
       - website-build
       - desktop-core
+      - desktop-windows-smoke
       - desktop-package-linux
       - desktop-package-windows
     runs-on: ubuntu-latest
@@ -100,9 +101,8 @@ jobs:
 
   desktop-core-shards:
     name: Desktop Core (${{ matrix.shard }}/4)
-    # PRs run Core on Linux, which doesn't queue behind the account's few macOS slots.
-    # Pushes to main keep macOS coverage.
-    runs-on: ${{ github.event_name == 'pull_request' && 'ubuntu-latest' || 'macos-latest' }}
+    # Core runs on Linux for PRs and main pushes alike.
+    runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
       fail-fast: false
@@ -121,12 +121,6 @@ jobs:
 
       - name: Install
         run: pnpm install --frozen-lockfile
-
-      - name: Desktop Core (macOS)
-        if: ${{ runner.os == 'macOS' }}
-        env:
-          PLAYWRIGHT_JSON_OUTPUT_NAME: ${{ github.workspace }}/apps/desktop/test-results/core-report.json
-        run: pnpm --filter @pi-gui/desktop run test:e2e:ci:mac --shard=${{ matrix.shard }}/4 --reporter=line,json
 
       - name: Install Linux display dependencies
         if: ${{ runner.os == 'Linux' }}
@@ -161,6 +155,56 @@ jobs:
           path: apps/desktop/test-results/
           retention-days: 7
           if-no-files-found: error
+
+  desktop-windows-smoke:
+    name: Desktop Windows smoke
+    # Windows is a shipping target but the Core lane above is Linux-only. These specs
+    # are platform-neutral and were verified on Windows in background test mode, so
+    # the main desktop flows stay honest on the platform the app ships to.
+    runs-on: windows-latest
+    timeout-minutes: 20
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: pnpm/action-setup@v6
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Build desktop
+        run: pnpm --filter @pi-gui/desktop run build
+
+      - name: Desktop smoke (Windows)
+        env:
+          PI_APP_TEST_LANE: core
+          PI_APP_REAL_AUTH: "0"
+          PI_APP_TEST_MODE: background
+          PI_APP_TEST_WORKERS: "1"
+        run: >-
+          pnpm exec playwright test -c apps/desktop/playwright.config.ts
+          apps/desktop/tests/core/agent-diagnostics.spec.ts
+          apps/desktop/tests/core/changed-files.spec.ts
+          apps/desktop/tests/core/command-risk-dialog.spec.ts
+          apps/desktop/tests/core/composer-controls.spec.ts
+          apps/desktop/tests/core/persistence.spec.ts
+          apps/desktop/tests/core/settings-theme.spec.ts
+          apps/desktop/tests/core/tool-search-preload.spec.ts
+          --reporter=line
+
+      - name: Upload smoke results
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: desktop-windows-smoke-results
+          path: apps/desktop/test-results/
+          retention-days: 7
+          if-no-files-found: ignore
 
   desktop-package-linux:
     runs-on: ubuntu-latest

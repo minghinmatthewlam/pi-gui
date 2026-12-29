@@ -1,3 +1,6 @@
+import { RESPONSE_TIMING_ENTRY } from "./transcript-identity.js";
+import { deletedMessageIds } from "./message-deletion.js";
+import { accumulateResponseUsage, type AssistantResponseDetails } from "@pi-gui/session-driver";
 import { basename } from "node:path";
 import {
   sessionEntryToContextMessages,
@@ -13,7 +16,9 @@ import type {
   SessionAttachment,
   SessionConfig,
   SessionErrorInfo,
+  MicroSkillStatus,
   SessionRef,
+  SessionRetryStatus,
   SessionSnapshot,
   SessionStatus,
   SessionTranscriptAttachment,
@@ -36,6 +41,9 @@ const FILE_ATTACHMENT_BLOCK_START = "<pi-gui-file-attachments>";
 const FILE_ATTACHMENT_BLOCK_END = "</pi-gui-file-attachments>";
 
 export interface SnapshotSource {
+  readonly activityPhase?: "compacting" | "retrying";
+  readonly retry?: SessionRetryStatus;
+  readonly microSkill?: MicroSkillStatus | undefined;
   readonly ref: SessionRef;
   readonly workspace: WorkspaceRef;
   readonly title: string;
@@ -50,7 +58,10 @@ export interface SnapshotSource {
   readonly session?:
     | {
         readonly messages: readonly unknown[];
-        readonly sessionManager?: { getBranch(): readonly unknown[] };
+        readonly sessionManager?: {
+          getBranch(): readonly unknown[];
+          buildSessionContext?(): { readonly messages: readonly unknown[] };
+        };
       }
     | undefined;
   readonly stoppedReplyId?: string | undefined;
@@ -80,7 +91,9 @@ export function lastRunOutcome(messages: readonly unknown[]): SessionRunOutcome 
         return "incomplete";
     }
   }
-  return undefined;
+  // An input with no assistant reply at all is the first-turn crash case: the
+  // newest input was never answered.
+  return unansweredUserMessage ? "incomplete" : undefined;
 }
 
 /** The entry id of the newest assistant reply on a pi session branch. */
@@ -111,11 +124,21 @@ export function sessionRunOutcome(source: {
   readonly session: NonNullable<SnapshotSource["session"]>;
   readonly stoppedReplyId?: string | undefined;
 }): SessionRunOutcome | undefined {
-  const outcome = lastRunOutcome(source.session.messages);
+  const outcome = lastRunOutcome(outcomeMessages(source.session));
   if (outcome !== "completed" || source.stoppedReplyId === undefined) return outcome;
   // Without the branch the mark cannot be ruled out, so it counts: an archive is refused.
   const branch = source.session.sessionManager?.getBranch();
   return !branch || newestReplyEntryId(branch) === source.stoppedReplyId ? "stopped" : outcome;
+}
+
+/**
+ * A freshly opened session can have an empty agent state until its first run; the
+ * persisted context is then the authority for what the last turn did.
+ */
+function outcomeMessages(session: NonNullable<SnapshotSource["session"]>): readonly unknown[] {
+  const messages = session.messages;
+  if (messages.some((message) => isRecord(message) && message.role !== "system")) return messages;
+  return session.sessionManager?.buildSessionContext?.().messages ?? messages;
 }
 
 export function buildSnapshot(source: SnapshotSource): SessionSnapshot {
@@ -126,7 +149,10 @@ export function buildSnapshot(source: SnapshotSource): SessionSnapshot {
     ref: { ...source.ref },
     workspace: { ...source.workspace },
     title: source.title.trim() || deriveWorkspaceTitle(source.workspace),
-    status: source.status,
+    status: source.activityPhase || source.retry ? "running" : source.status,
+    ...(source.activityPhase ? { activityPhase: source.activityPhase } : {}),
+    ...(source.retry ? { retry: source.retry } : {}),
+    ...(source.microSkill ? { microSkill: source.microSkill } : {}),
     updatedAt: source.updatedAt,
     ...(source.archivedAt !== undefined ? { archivedAt: source.archivedAt } : {}),
     ...(source.preview !== undefined ? { preview: source.preview } : {}),
@@ -250,6 +276,9 @@ export function extractPreview(message: unknown): string | undefined {
     return truncate(text);
   }
 
+  // A stopped reply keeps what the thread said; the stop is visible in the timeline and status.
+  if (message.stopReason === "aborted") return undefined;
+
   if (typeof message.stopReason === "string" && typeof message.errorMessage === "string") {
     return truncate(message.errorMessage);
   }
@@ -272,6 +301,16 @@ export function determineRunOutcome(
     const stopReason = typeof message.stopReason === "string" ? message.stopReason : undefined;
     if (stopReason === "aborted" && cancellationRequested) {
       return { status: "cancelled" };
+    }
+    if (stopReason === "length") {
+      return {
+        status: "failed",
+        error: {
+          message:
+            "The model reached its response token limit. Increase the output token budget or ask it to continue with a shorter response.",
+          code: "LENGTH",
+        },
+      };
     }
     if (stopReason === "error" || stopReason === "aborted") {
       const messageText =
@@ -380,6 +419,8 @@ function transcriptFromSources(
   const transcript: SessionTranscriptItem[] = [];
   const toolIndexByCallId = new Map<string, number>();
   const cardIndexById = new Map<string, number>();
+  let response: AssistantResponseDetails | undefined;
+  let userTimestamp: number | undefined;
 
   for (const [index, source] of sources.entries()) {
     if (source.kind === "card") {
@@ -426,6 +467,23 @@ function transcriptFromSources(
       continue;
     }
 
+    if (role === "user") {
+      response = undefined;
+      userTimestamp = typeof message.timestamp === "number" ? message.timestamp : undefined;
+    }
+    if (role === "assistant") {
+      const details = assistantResponseDetails(message);
+      const durationMs =
+        typeof message.persistedAt === "string" && userTimestamp !== undefined
+          ? Date.parse(message.persistedAt) - userTimestamp
+          : undefined;
+      response = accumulateResponseUsage(response, {
+        ...details,
+        ...(durationMs !== undefined && Number.isFinite(durationMs) && durationMs >= 0
+          ? { durationMs }
+          : {}),
+      });
+    }
     const text = messageText(message);
     const attachments = messageAttachments(message);
     if (text || attachments.length > 0) {
@@ -435,6 +493,15 @@ function transcriptFromSources(
         ...(typeof message.id === "string" ? { sourceMessageId: message.id } : {}),
         role,
         text,
+        ...(role === "compactionSummary" && typeof message.tokensBefore === "number"
+          ? {
+              compaction: {
+                tokensBefore: message.tokensBefore,
+                summaryTokens: Math.ceil(text.length / 4),
+              },
+            }
+          : {}),
+        ...(role === "assistant" && response ? { response } : {}),
         ...(attachments.length > 0 ? { attachments } : {}),
         createdAt,
       });
@@ -489,7 +556,24 @@ export function displayMessagesFromSession(
 function displaySourcesFromSession(
   sessionManager: Pick<SessionManager, "buildContextEntries">,
 ): DisplaySource[] {
-  return sessionManager.buildContextEntries().flatMap((entry, index): DisplaySource[] => {
+  const entries = sessionManager.buildContextEntries();
+  const deleted = deletedMessageIds(entries);
+  const firstChunkByMessage = new Map<string, number>();
+  for (const entry of entries) {
+    if (entry.type !== "custom" || entry.customType !== RESPONSE_TIMING_ENTRY) continue;
+    const data: unknown = entry.data;
+    if (
+      isRecord(data) &&
+      typeof data.messageId === "string" &&
+      typeof data.firstChunkMs === "number" &&
+      Number.isFinite(data.firstChunkMs) &&
+      data.firstChunkMs >= 0
+    ) {
+      firstChunkByMessage.set(data.messageId, data.firstChunkMs);
+    }
+  }
+  return entries.flatMap((entry, index): DisplaySource[] => {
+    if (deleted.has(entry.id)) return [];
     if (isExtensionCardEntry(entry)) {
       return [{ kind: "card", item: transcriptItemFromCardEntry(entry) }];
     }
@@ -503,7 +587,12 @@ function displaySourcesFromSession(
     if (entry.type === "compaction" && index > 0) return [];
     return sessionEntryToContextMessages(entry).map((message) => ({
       kind: "message",
-      message: { ...message, id: entry.id },
+      message: {
+        ...message,
+        id: entry.id,
+        persistedAt: entry.timestamp,
+        firstChunkMs: firstChunkByMessage.get(entry.id),
+      },
     }));
   });
 }
@@ -590,6 +679,7 @@ export function transcriptItemFromCardEntry(
 const CARD_KEY_PATTERN = /^[A-Za-z0-9._:-]{1,64}$/;
 /** More buttons than this on one card are dropped. */
 const MAX_CARD_ACTIONS = 8;
+const MAX_CARD_SELECTED_LENGTH = 2_000;
 
 function parseExtensionCard(data: unknown): ExtensionCard | string {
   if (!isRecord(data)) return "its data must be an object";
@@ -607,7 +697,15 @@ function parseExtensionCard(data: unknown): ExtensionCard | string {
   const rows = Array.isArray(data.rows)
     ? data.rows.flatMap((row): ExtensionCardRow[] =>
         isRecord(row) && nonEmptyString(row.label) && isCardValue(row.value)
-          ? [{ label: row.label, value: String(row.value) }]
+          ? [
+              {
+                label: row.label,
+                value: String(row.value),
+                ...(row.kind === "criterion" || row.kind === "stage" || row.kind === "next"
+                  ? { kind: row.kind }
+                  : {}),
+              },
+            ]
           : [],
       )
     : [];
@@ -619,7 +717,16 @@ function parseExtensionCard(data: unknown): ExtensionCard | string {
         })
         .slice(0, MAX_CARD_ACTIONS)
     : [];
-  return { ...(key ? { key } : {}), title, ...(subtitle ? { subtitle } : {}), tone, rows, actions };
+  const selected = typeof data.selected === "string" ? data.selected.trim() : "";
+  return {
+    ...(key ? { key } : {}),
+    title,
+    ...(subtitle ? { subtitle } : {}),
+    tone,
+    rows,
+    actions,
+    ...(selected ? { selected: selected.slice(0, MAX_CARD_SELECTED_LENGTH) } : {}),
+  };
 }
 
 /** A pin's card, null for `{ key, remove: true }`, or what is wrong with it. */
@@ -925,4 +1032,31 @@ export function singleFlight<T>(
   });
   inFlight.set(key, promise);
   return promise;
+}
+
+export function assistantResponseDetails(
+  message: Record<string, unknown>,
+): AssistantResponseDetails {
+  const usage = isRecord(message.usage) ? message.usage : undefined;
+  const startedAt = typeof message.timestamp === "number" ? message.timestamp : NaN;
+  const endedAt = typeof message.persistedAt === "string" ? Date.parse(message.persistedAt) : NaN;
+  return {
+    ...(Number.isFinite(endedAt - startedAt) && endedAt >= startedAt
+      ? { durationMs: endedAt - startedAt }
+      : {}),
+    ...(typeof message.firstChunkMs === "number" ? { firstChunkMs: message.firstChunkMs } : {}),
+    ...(typeof message.model === "string" ? { model: message.model } : {}),
+    ...(typeof message.stopReason === "string" ? { stopReason: message.stopReason } : {}),
+    ...(usage ? { reports: 1 } : {}),
+    ...(Array.isArray(message.content)
+      ? {
+          toolCount: message.content.filter(
+            (part: unknown) => isRecord(part) && part.type === "toolCall",
+          ).length,
+        }
+      : {}),
+    ...(typeof usage?.input === "number" ? { input: usage.input } : {}),
+    ...(typeof usage?.output === "number" ? { output: usage.output } : {}),
+    ...(typeof usage?.cacheRead === "number" ? { cacheRead: usage.cacheRead } : {}),
+  };
 }

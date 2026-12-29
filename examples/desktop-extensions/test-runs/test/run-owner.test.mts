@@ -2,12 +2,19 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { setTimeout } from "node:timers/promises";
-import { createLocalBashOperations, type BashOperations } from "@earendil-works/pi-coding-agent";
+import {
+  createLocalBashOperations,
+  createLocalPowerShellOperations,
+  type BashOperations,
+} from "@earendil-works/pi-coding-agent";
 import { ENTRY_TYPE, OUTPUT_LIMIT, type RunRecord, type Suite } from "../contract.ts";
 import { TestRunOwner } from "../run-owner.ts";
 
 const cwd = fileURLToPath(new URL("..", import.meta.url));
-const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
+const quote = (value: string) =>
+  process.platform === "win32"
+    ? `'${value.replaceAll("'", "''")}'`
+    : `'${value.replaceAll("'", "'\\''")}'`;
 const command = (fixture: string) =>
   `node --test --test-reporter=tap ${quote(fileURLToPath(new URL(`../fixtures/${fixture}.test.mjs`, import.meta.url)))}`;
 const suites: Suite[] = [
@@ -18,7 +25,8 @@ const suites: Suite[] = [
 ];
 
 function realOperations(): BashOperations {
-  const operations = createLocalBashOperations();
+  const operations =
+    process.platform === "win32" ? createLocalPowerShellOperations() : createLocalBashOperations();
   // The child is an independent node:test invocation, not this runner's worker.
   const env = { ...process.env };
   delete env.NODE_TEST_CONTEXT;

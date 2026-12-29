@@ -5,6 +5,9 @@ export interface PaneWidthBounds {
   readonly max: number;
 }
 
+/** Apply live layout without rerendering its owner; onResize commits when the drag ends. */
+export type PaneResizePreview = (width: number, pane: HTMLElement, container: HTMLElement) => void;
+
 /**
  * Drag and keyboard handle on one vertical edge of a pane. The handle must be a
  * direct child of the pane; `bounds` receives the pane and the pane's parent.
@@ -17,6 +20,7 @@ export function PaneResizeHandle({
   edge,
   bounds,
   onResize,
+  onPreviewResize,
   onReset,
 }: {
   readonly className: string;
@@ -25,6 +29,7 @@ export function PaneResizeHandle({
   readonly edge: "left" | "right";
   readonly bounds: (pane: HTMLElement, container: HTMLElement) => PaneWidthBounds;
   readonly onResize: (width: number) => void;
+  readonly onPreviewResize?: PaneResizePreview;
   readonly onReset?: () => void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -33,6 +38,41 @@ export function PaneResizeHandle({
   boundsRef.current = bounds;
   const [size, setSize] = useState({ width: 0, min: 0, max: 0 });
   const [resizing, setResizing] = useState(false);
+  const pendingWidth = useRef<number | null>(null);
+  const resizeFrame = useRef(0);
+  const onResizeRef = useRef(onResize);
+  onResizeRef.current = onResize;
+  const previewRef = useRef(onPreviewResize);
+  previewRef.current = onPreviewResize;
+  const previewedWidth = useRef<number | null>(null);
+  const flushResize = () => {
+    if (resizeFrame.current) cancelAnimationFrame(resizeFrame.current);
+    resizeFrame.current = 0;
+    const width = pendingWidth.current;
+    pendingWidth.current = null;
+    if (width === null) return;
+    const pane = ref.current?.parentElement;
+    const container = pane?.parentElement;
+    if (previewRef.current && pane && container) {
+      previewRef.current(width, pane, container);
+      previewedWidth.current = width;
+    } else onResizeRef.current(width);
+  };
+  const commitResize = () => {
+    flushResize();
+    const width = previewedWidth.current;
+    previewedWidth.current = null;
+    if (width !== null) onResizeRef.current(width);
+  };
+
+  useEffect(
+    () => () => {
+      if (resizeFrame.current) cancelAnimationFrame(resizeFrame.current);
+      const width = pendingWidth.current ?? previewedWidth.current;
+      if (width !== null) onResizeRef.current(width);
+    },
+    [],
+  );
 
   useEffect(() => {
     const pane = ref.current?.parentElement;
@@ -40,11 +80,16 @@ export function PaneResizeHandle({
     if (!pane || !container) return;
     const measure = () => {
       const { min, max } = boundsRef.current(pane, container);
-      setSize({
+      const next = {
         width: Math.round(pane.getBoundingClientRect().width),
         min: Math.min(min, max),
         max,
-      });
+      };
+      setSize((current) =>
+        current.width === next.width && current.min === next.min && current.max === next.max
+          ? current
+          : next,
+      );
     };
     const observer = new ResizeObserver(measure);
     observer.observe(pane);
@@ -78,18 +123,26 @@ export function PaneResizeHandle({
         event.currentTarget.focus();
         event.currentTarget.setPointerCapture(event.pointerId);
         drag.current = { pointerId: event.pointerId, x: event.clientX, width: currentWidth() };
+        previewedWidth.current = null;
         setResizing(true);
       }}
       onPointerMove={(event) => {
         const start = drag.current;
-        if (start && start.pointerId === event.pointerId)
-          resize(start.width + widen * (event.clientX - start.x));
+        if (start && start.pointerId === event.pointerId) {
+          pendingWidth.current = Math.max(
+            size.min,
+            Math.min(size.max, start.width + widen * (event.clientX - start.x)),
+          );
+          if (!resizeFrame.current) resizeFrame.current = requestAnimationFrame(flushResize);
+        }
       }}
       onPointerUp={(event) => {
         if (drag.current?.pointerId !== event.pointerId) return;
+        commitResize();
         event.currentTarget.releasePointerCapture(event.pointerId);
       }}
       onLostPointerCapture={() => {
+        commitResize();
         drag.current = null;
         setResizing(false);
       }}

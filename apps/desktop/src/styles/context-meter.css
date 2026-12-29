@@ -9,6 +9,11 @@
   align-items: center;
 }
 
+.context-meter__low-label {
+  font-size: 12px;
+  color: var(--error-ink);
+}
+
 .context-meter__ring {
   display: inline-flex;
   align-items: center;

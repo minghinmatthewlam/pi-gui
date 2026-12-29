@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, writeFile, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -58,7 +58,7 @@ function assistantMessage(
  * A driver with one session on a scripted model that answers only when the test opens the
  * current turn's gate, and a builtin extension that counts how often it is loaded.
  */
-async function startHarness(t: test.TestContext) {
+async function startHarness(t: test.TestContext, baseUrl = "http://127.0.0.1:9/never-contact") {
   const root = await mkdtemp(join(tmpdir(), "pi-gui-deferred-reload-"));
   const agentDir = join(root, "agent");
   const cwd = join(root, "workspace");
@@ -83,7 +83,7 @@ async function startHarness(t: test.TestContext) {
     JSON.stringify({
       providers: {
         "reload-test": {
-          baseUrl: "http://127.0.0.1:9/never-contact",
+          baseUrl,
           apiKey: "LOCAL_TEST_CANARY",
           api: "openai-completions",
           models: [{ id: "scripted", input: ["text"], contextWindow: 128000, maxTokens: 4096 }],
@@ -172,8 +172,51 @@ async function startHarness(t: test.TestContext) {
     loadGate,
     promptHook,
     session: () => runtime.session,
+    modelsPath: join(agentDir, "models.json"),
   };
 }
+
+await test("reloading an existing local session adopts changed model token budgets", async (t) => {
+  const { driver, ref, session, modelsPath } = await startHarness(t);
+  assert.equal(session().model?.contextWindow, 128000);
+  const config = JSON.parse(await readFile(modelsPath, "utf8")) as {
+    providers: Record<string, { models: { contextWindow: number }[] }>;
+  };
+  config.providers["reload-test"].models[0].contextWindow = 204800;
+  await writeFile(modelsPath, JSON.stringify(config));
+  assert.equal(await driver.reloadSessionWhenIdle(ref), "reloaded");
+  assert.equal(session().model?.contextWindow, 204800);
+});
+
+await test("reloading an existing session adopts changed image capability", async (t) => {
+  const { driver, ref, session, modelsPath } = await startHarness(t);
+  const config = JSON.parse(await readFile(modelsPath, "utf8")) as {
+    providers: Record<string, { models: { input: string[] }[] }>;
+  };
+  config.providers["reload-test"].models[0].input = ["text", "image"];
+  await writeFile(modelsPath, JSON.stringify(config));
+  assert.equal(await driver.reloadSessionWhenIdle(ref), "reloaded");
+  assert.deepEqual(session().model?.input, ["text", "image"]);
+  config.providers["reload-test"].models[0].input = ["text"];
+  await writeFile(modelsPath, JSON.stringify(config));
+  assert.equal(await driver.reloadSessionWhenIdle(ref), "reloaded");
+  assert.deepEqual(session().model?.input, ["text"]);
+});
+
+await test("reloading an existing cloud session adopts the million-token context", async (t) => {
+  const { driver, ref, session, modelsPath } = await startHarness(
+    t,
+    "https://opencode.ai/inference/go/v1",
+  );
+  assert.equal(session().model?.contextWindow, 128000);
+  const config = JSON.parse(await readFile(modelsPath, "utf8")) as {
+    providers: Record<string, { models: { contextWindow: number }[] }>;
+  };
+  config.providers["reload-test"].models[0].contextWindow = 1_000_000;
+  await writeFile(modelsPath, JSON.stringify(config));
+  assert.equal(await driver.reloadSessionWhenIdle(ref), "reloaded");
+  assert.equal(session().model?.contextWindow, 1_000_000);
+});
 
 await test("a reload asked for during a turn waits for the turn to end", async (t) => {
   const { driver, ref, state, session } = await startHarness(t);

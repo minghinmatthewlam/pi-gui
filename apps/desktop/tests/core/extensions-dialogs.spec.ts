@@ -159,8 +159,13 @@ test("renders extension dialogs in the Electron surface and routes responses bac
     await composer.press("Enter");
     const dialog = window.getByTestId("extension-dialog");
     await expect(window.getByRole("dialog", { name: "Confirm change?" })).toBeVisible();
+    const waitingRow = window.locator(".session-row--active");
+    await expect(waitingRow).toHaveAttribute("data-sidebar-state", "waiting");
+    await expect(waitingRow.locator(".session-row__state")).toHaveText("Needs permission");
+    await expect(waitingRow.locator(".session-row__status--waiting")).toHaveCount(1);
     await expect(dialog).toContainText("Confirm change?");
     await expect(dialog).toContainText("Approve this change.");
+    await expect(dialog.locator(".extension-dialog__body")).toHaveCSS("white-space", "pre-wrap");
     await expect(dialog.getByTestId("extension-dialog-cancel")).toBeFocused();
     await dialog.getByTestId("extension-dialog-cancel").press("Shift+Tab");
     await expect(dialog.getByTestId("extension-dialog-confirm")).toBeFocused();
@@ -168,6 +173,8 @@ test("renders extension dialogs in the Electron surface and routes responses bac
     await expect(dialog.getByTestId("extension-dialog-cancel")).toBeFocused();
     await dialog.getByTestId("extension-dialog-confirm").click();
     await expect(dialog).toHaveCount(0);
+    await expect(waitingRow).not.toHaveAttribute("data-sidebar-state", "waiting");
+    await expect(waitingRow.locator(".session-row__status--waiting")).toHaveCount(0);
     await expect(window.getByTestId("extension-notices")).toContainText("Confirm accepted");
 
     await composer.fill("/dialog-confirm-timeout ");

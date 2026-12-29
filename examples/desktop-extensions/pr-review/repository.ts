@@ -40,6 +40,8 @@ export class ReviewRepository {
         encoding: "utf8",
         // Reads must not take the index lock a concurrent git commit needs.
         env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" },
+        // Windows installs often expose gh as a .cmd shim; args here are fixed.
+        ...(process.platform === "win32" && program === "gh" ? { shell: true } : {}),
       });
       return stdout;
     } catch (error) {

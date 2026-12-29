@@ -1,0 +1,120 @@
+/* =============================================================================
+ * Remaining plan usage beside the context ring: a pill per provider window and
+ * the card they open on hover. Shares the context meter's card surface.
+ * ========================================================================== */
+
+.usage-limits {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.usage-limits__pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+  padding: 4px 8px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: var(--surface-muted);
+  color: var(--muted-strong);
+  font-size: 12px;
+  cursor: default;
+  transition: background var(--motion-base) var(--ease-out);
+}
+
+.usage-limits__pill:hover,
+.usage-limits__pill:focus-visible {
+  background: var(--overlay-hover);
+  border-color: var(--focus-ring-border);
+}
+
+.usage-limits__pill:focus-visible {
+  outline: none;
+}
+
+.usage-limits__text {
+  color: var(--text-strong);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.usage-limits__track,
+.usage-limits__bar {
+  display: block;
+  overflow: hidden;
+  border-radius: var(--radius-pill);
+  background: var(--border-heavy);
+}
+
+.usage-limits__track {
+  width: 28px;
+  height: 3px;
+}
+
+.usage-limits__bar {
+  height: 4px;
+  margin-top: 6px;
+}
+
+.usage-limits__fill {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+  transition: width var(--motion-base) var(--ease-out);
+}
+
+.usage-limits__fill[data-tone="warning"] {
+  background: var(--warning);
+}
+
+.usage-limits__fill[data-tone="danger"] {
+  background: var(--error);
+}
+
+/* The pills sit at the end of the footer row, so the card opens towards the left. */
+.usage-limits__panel {
+  left: auto;
+  right: 0;
+  transform: none;
+}
+
+.usage-limits__title {
+  margin: 0 0 10px;
+  color: var(--text-strong);
+  font-size: 13px;
+  font-weight: var(--font-medium);
+}
+
+.usage-limits__cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(72px, 1fr));
+  gap: 12px;
+}
+
+.usage-limits__card {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.usage-limits__card-label {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.usage-limits__card-value {
+  color: var(--text-strong);
+  font-size: 13px;
+  font-weight: var(--font-medium);
+  font-variant-numeric: tabular-nums;
+}
+
+.usage-limits__card-meta {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: var(--font-normal);
+}

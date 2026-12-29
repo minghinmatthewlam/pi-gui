@@ -202,25 +202,16 @@ test("dark mode keeps the send button visible before and after typing", async ()
   const harness = await launchDesktop(userDataDir, {
     agentDir,
     initialWorkspaces: [workspacePath],
+    envOverrides: { PI_GUI_LOCAL_ONLY: "0" },
     testMode: "background",
   });
 
   try {
     const window = await harness.firstWindow();
     await createNamedThread(window, "Dark send button session");
-
-    await window.keyboard.press(desktopShortcut(","));
-    const settingsSurface = window.getByTestId("settings-surface");
-    await expect(settingsSurface).toBeVisible();
-    await settingsSurface.getByRole("button", { name: "Appearance", exact: true }).click();
-    await expect(window.locator(".view-header__title")).toHaveText("Appearance");
-    await settingsSurface.getByRole("radio", { name: "Dark", exact: true }).click();
     await expect
       .poll(() => window.evaluate(() => document.documentElement.classList.contains("dark")))
       .toBe(true);
-
-    await settingsSurface.getByRole("button", { name: "Back to app" }).click();
-    await selectSession(window, "Dark send button session");
 
     const sendButton = window.getByTestId("send");
     await expect(sendButton).toBeDisabled();
@@ -251,6 +242,52 @@ test("dark mode keeps the send button visible before and after typing", async ()
         return contrastRatio(styles.color, styles.backgroundColor);
       })
       .toBeGreaterThan(4.5);
+  } finally {
+    await harness.close();
+  }
+});
+
+test("the skill command prefills a reusable SKILL.md prompt", async () => {
+  test.setTimeout(60_000);
+  const userDataDir = await makeUserDataDir();
+  const workspacePath = await makeWorkspace("skill-command");
+  const harness = await launchDesktop(userDataDir, {
+    initialWorkspaces: [workspacePath],
+    testMode: "background",
+  });
+  try {
+    const window = await harness.firstWindow();
+    await createNamedThread(window, "Skill command session");
+    const composer = window.getByTestId("composer");
+    await composer.fill("/skill");
+    const menu = window.getByTestId("slash-menu");
+    await expect(menu).toContainText("Save as skill");
+    await menu.getByText("Save as skill").click();
+    await expect(composer).toHaveValue(/Create a reusable skill from this thread/);
+    await expect(composer).toHaveValue(/SKILL\.md/);
+  } finally {
+    await harness.close();
+  }
+});
+
+test("the review command opens the Review tab", async () => {
+  test.setTimeout(60_000);
+  const userDataDir = await makeUserDataDir();
+  const workspacePath = await makeWorkspace("review-command");
+  const harness = await launchDesktop(userDataDir, {
+    initialWorkspaces: [workspacePath],
+    testMode: "background",
+  });
+  try {
+    const window = await harness.firstWindow();
+    await createNamedThread(window, "Review command session");
+    const composer = window.getByTestId("composer");
+    await composer.fill("/review");
+    const menu = window.getByTestId("slash-menu");
+    await expect(menu).toContainText("Open the Review tab");
+    await menu.getByText("Review", { exact: true }).click();
+    await expect(window.locator(".diff-panel")).toBeVisible();
+    await expect(composer).toHaveValue("");
   } finally {
     await harness.close();
   }

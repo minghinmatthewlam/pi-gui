@@ -1,157 +1,163 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type { DisplayTimelineItem } from "../../../../contracts/timeline-types";
 
-export function useThreadSearch(
-  timelinePaneRef: React.RefObject<HTMLDivElement | null>,
-  navigateToElement: (element: HTMLElement) => void,
-  setSearchMode: (enabled: boolean) => void,
-) {
+export interface ThreadSearchMatch {
+  readonly rowId: string;
+  /** Zero-based occurrence index within this row's searchable text. */
+  readonly occurrence: number;
+}
+
+function itemSearchText(item: DisplayTimelineItem): string {
+  switch (item.kind) {
+    case "message":
+      return item.text;
+    case "custom":
+      return `${item.customType}\n${item.text}`;
+    case "tool":
+      return [item.toolName, item.label, item.detail, item.metadata].filter(Boolean).join("\n");
+    case "tool-group":
+      return item.calls.map((call) => itemSearchText(call)).join("\n");
+    case "activity":
+      return [item.label, item.detail, item.metadata].filter(Boolean).join("\n");
+    case "summary":
+      return [item.label, item.metadata].filter(Boolean).join("\n");
+    case "card":
+      return JSON.stringify(item.card);
+    case "run-status":
+      return item.label;
+    case "turn-changes":
+      return item.turn.files.join("\n");
+    case "turn-marker":
+    case "working":
+      return "";
+  }
+}
+
+export function findThreadSearchMatches(
+  rows: readonly DisplayTimelineItem[],
+  query: string,
+): readonly ThreadSearchMatch[] {
+  const normalized = query.trim().toLowerCase();
+  if (!normalized) return [];
+  const matches: ThreadSearchMatch[] = [];
+  for (const row of rows) {
+    const text = itemSearchText(row).toLowerCase();
+    if (!text) continue;
+    let occurrence = 0;
+    let index = text.indexOf(normalized);
+    while (index !== -1) {
+      matches.push({ rowId: row.id, occurrence });
+      occurrence += 1;
+      index = text.indexOf(normalized, index + normalized.length);
+    }
+  }
+  return matches;
+}
+
+export function useThreadSearch({
+  sessionKey,
+  rows,
+  navigateToRow,
+}: {
+  readonly sessionKey: string;
+  readonly rows: readonly DisplayTimelineItem[];
+  readonly navigateToRow: (rowId: string) => void;
+}) {
   const [isOpen, setIsOpen] = useState(false);
   const [query, setQuery] = useState("");
-  const [matchCount, setMatchCount] = useState(0);
   const [activeIndex, setActiveIndex] = useState(-1);
-  const matchElements = useRef<HTMLElement[]>([]);
   const inputRef = useRef<HTMLInputElement | null>(null);
-  const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const matches = useMemo(() => findThreadSearchMatches(rows, query), [rows, query]);
+  const matchSignature = useMemo(
+    () => matches.map((match) => `${match.rowId}:${match.occurrence}`).join("|"),
+    [matches],
+  );
+  const effectiveActiveIndex =
+    matches.length === 0 ? -1 : Math.min(activeIndex < 0 ? 0 : activeIndex, matches.length - 1);
+  const activeMatch = effectiveActiveIndex >= 0 ? matches[effectiveActiveIndex] : undefined;
+  const activeMatchKey = activeMatch
+    ? `${sessionKey}:${query.trim().toLowerCase()}:${effectiveActiveIndex}:${activeMatch.rowId}:${activeMatch.occurrence}`
+    : "";
+  const navigatedKeyRef = useRef("");
 
-  const clearMarks = useCallback(() => {
-    const pane = timelinePaneRef.current;
-    if (!pane) return;
-    const marks = pane.querySelectorAll("mark.thread-find-match, mark.thread-find-active");
-    marks.forEach((mark) => {
-      const parent = mark.parentNode;
-      if (parent) {
-        parent.replaceChild(document.createTextNode(mark.textContent || ""), mark);
-        parent.normalize();
-      }
+  // A thread switch replaces the result set instead of leaving the old thread's counter.
+  const previousSessionRef = useRef(sessionKey);
+  useLayoutEffect(() => {
+    if (previousSessionRef.current === sessionKey) return;
+    previousSessionRef.current = sessionKey;
+    navigatedKeyRef.current = "";
+    setActiveIndex(matches.length > 0 ? 0 : -1);
+  }, [sessionKey, matches.length]);
+
+  useEffect(() => {
+    setActiveIndex((current) => {
+      const next =
+        matches.length === 0 ? -1 : current < 0 ? 0 : Math.min(current, matches.length - 1);
+      return next === current ? current : next;
     });
-    matchElements.current = [];
-    setMatchCount(0);
-    setActiveIndex(-1);
-  }, [timelinePaneRef]);
+  }, [matches.length]);
 
-  const searchImmediate = useCallback(
-    (q: string) => {
-      clearMarks();
-      if (!q.trim()) return;
+  useLayoutEffect(() => {
+    if (!isOpen || !activeMatch) return;
+    if (navigatedKeyRef.current === activeMatchKey) return;
+    navigatedKeyRef.current = activeMatchKey;
+    navigateToRow(activeMatch.rowId);
+  }, [activeMatch, activeMatchKey, isOpen, navigateToRow]);
 
-      const pane = timelinePaneRef.current;
-      if (!pane) return;
-
-      const timeline = pane.querySelector(".timeline");
-      if (!timeline) return;
-
-      const lowerQuery = q.toLowerCase();
-      const walker = document.createTreeWalker(timeline, NodeFilter.SHOW_TEXT);
-      const textNodes: Text[] = [];
-      let node: Text | null;
-      while ((node = walker.nextNode() as Text | null)) {
-        if (node.textContent && node.textContent.toLowerCase().includes(lowerQuery)) {
-          textNodes.push(node);
-        }
-      }
-
-      const elements: HTMLElement[] = [];
-      for (const textNode of textNodes) {
-        const text = textNode.textContent || "";
-        const parent = textNode.parentNode;
-        if (!parent) continue;
-
-        const fragment = document.createDocumentFragment();
-        let lastIndex = 0;
-        const lowerText = text.toLowerCase();
-        let idx = lowerText.indexOf(lowerQuery, lastIndex);
-
-        while (idx !== -1) {
-          if (idx > lastIndex) {
-            fragment.appendChild(document.createTextNode(text.slice(lastIndex, idx)));
-          }
-          const mark = document.createElement("mark");
-          mark.className = "thread-find-match";
-          mark.textContent = text.slice(idx, idx + q.length);
-          fragment.appendChild(mark);
-          elements.push(mark);
-          lastIndex = idx + q.length;
-          idx = lowerText.indexOf(lowerQuery, lastIndex);
-        }
-
-        if (lastIndex < text.length) {
-          fragment.appendChild(document.createTextNode(text.slice(lastIndex)));
-        }
-
-        parent.replaceChild(fragment, textNode);
-      }
-
-      matchElements.current = elements;
-      setMatchCount(elements.length);
-      const first = elements[0];
-      if (first) {
-        setActiveIndex(0);
-        first.className = "thread-find-active";
-        navigateToElement(first);
-      }
-    },
-    [clearMarks, timelinePaneRef, navigateToElement],
-  );
-
-  const search = useCallback(
-    (q: string) => {
-      setQuery(q);
-      if (debounceRef.current) clearTimeout(debounceRef.current);
-      if (!q.trim()) {
-        clearMarks();
-        return;
-      }
-      debounceRef.current = setTimeout(() => searchImmediate(q), 150);
-    },
-    [clearMarks, searchImmediate],
-  );
+  const search = useCallback((nextQuery: string) => {
+    setQuery(nextQuery);
+    setActiveIndex(0);
+  }, []);
 
   const goToMatch = useCallback(
     (direction: 1 | -1) => {
-      const elements = matchElements.current;
-      if (elements.length === 0) return;
-
-      // Remove active from current
-      const current = activeIndex >= 0 ? elements[activeIndex] : undefined;
-      if (current) {
-        current.className = "thread-find-match";
-      }
-
-      const next = (activeIndex + direction + elements.length) % elements.length;
-      const nextEl = elements[next];
-      setActiveIndex(next);
-      if (nextEl) {
-        nextEl.className = "thread-find-active";
-        navigateToElement(nextEl);
-      }
+      if (matches.length === 0) return;
+      setActiveIndex((current) => {
+        const base = current < 0 ? 0 : current;
+        return (base + direction + matches.length) % matches.length;
+      });
     },
-    [activeIndex, navigateToElement],
+    [matches.length],
   );
 
   const open = useCallback(() => {
-    setSearchMode(true);
     setIsOpen(true);
     setTimeout(() => inputRef.current?.focus(), 0);
-  }, [setSearchMode]);
+  }, []);
 
   const close = useCallback(() => {
-    setSearchMode(false);
     setIsOpen(false);
     setQuery("");
-    if (debounceRef.current) clearTimeout(debounceRef.current);
-    clearMarks();
-  }, [clearMarks, setSearchMode]);
-
-  // Clean up debounce timer on unmount
-  useEffect(
-    () => () => {
-      if (debounceRef.current) clearTimeout(debounceRef.current);
-    },
-    [],
-  );
+    setActiveIndex(-1);
+    navigatedKeyRef.current = "";
+  }, []);
 
   return useMemo(
-    () => ({ isOpen, query, matchCount, activeIndex, inputRef, open, close, search, goToMatch }),
-    [isOpen, query, matchCount, activeIndex, open, close, search, goToMatch],
+    () => ({
+      isOpen,
+      query,
+      matches,
+      matchSignature,
+      matchCount: matches.length,
+      activeIndex: effectiveActiveIndex,
+      activeMatch,
+      inputRef,
+      open,
+      close,
+      search,
+      goToMatch,
+    }),
+    [
+      isOpen,
+      query,
+      matches,
+      matchSignature,
+      effectiveActiveIndex,
+      activeMatch,
+      open,
+      close,
+      search,
+      goToMatch,
+    ],
   );
 }

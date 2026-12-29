@@ -30,7 +30,7 @@ test("custom frontend exchanges Chord state while its opaque frame cannot access
   await installFixture(workspace, `http://127.0.0.1:${address.port}/forbidden`);
   const harness = await launchDesktop(await makeUserDataDir(), {
     initialWorkspaces: [workspace],
-    testMode: "background",
+    testMode: process.env.PI_APP_TEST_MODE === "foreground" ? "foreground" : "background",
   });
   try {
     const window = await harness.firstWindow();
@@ -54,7 +54,12 @@ test("custom frontend exchanges Chord state while its opaque frame cannot access
     const increment = frame.getByRole("button", { name: "Increment", exact: true });
     await increment.click();
     await expect(increment).toHaveAttribute("data-clicks", "1");
-    await expect(frame.locator("#counter")).toHaveText("Count 1 · activations 1");
+    await expect
+      .poll(async () => ({
+        counter: await frame.locator("#counter").innerText(),
+        error: await increment.getAttribute("data-error"),
+      }))
+      .toEqual({ counter: "Count 1 · activations 1", error: null });
     await frame.getByRole("button", { name: "Try network", exact: true }).click();
     await expect(frame.locator("#network-result")).toHaveText("Network blocked");
     await frame.getByRole("button", { name: "Try navigation", exact: true }).click();

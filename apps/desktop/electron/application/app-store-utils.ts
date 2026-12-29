@@ -10,6 +10,8 @@ import type {
   SessionConfig,
   SessionQueuedMessage,
   SessionRef,
+  SessionRetryStatus,
+  SessionRunOutcome,
 } from "@pi-gui/session-driver";
 import type {
   ComposerAttachment,
@@ -43,6 +45,13 @@ const transcriptsForWindow = new WeakMap<
   readonly TranscriptMessage[]
 >();
 const messagesForWindow = new WeakMap<TranscriptMessage, TranscriptMessage>();
+// Transcript arrays are replaced on writes, so these WeakMaps are invalidated with them.
+const contentActivityByTranscript = new WeakMap<readonly TranscriptMessage[], string | null>();
+const latestActivityByTranscript = new WeakMap<readonly TranscriptMessage[], string>();
+const previewByTranscript = new WeakMap<
+  readonly TranscriptMessage[],
+  { readonly value: string | undefined }
+>();
 
 /**
  * The transcript as sent to a window: each tool-output image it can show becomes a URL main serves,
@@ -112,6 +121,32 @@ export function transcriptImageResponse(
   });
 }
 
+/**
+ * Reference-equality skip for selected-transcript publishes. schemaInfo changes
+ * independently of the transcript array (a late version-skew read lands after
+ * the transcript settled), so it must participate in the comparison — otherwise
+ * the "written by a newer runtime" republish is swallowed.
+ */
+export function shouldSkipSelectedTranscriptPublish(
+  last:
+    | {
+        readonly sessionKey: string;
+        readonly transcript: readonly TranscriptMessage[] | null;
+        readonly schemaInfo: unknown;
+      }
+    | undefined,
+  sessionKey: string,
+  transcript: readonly TranscriptMessage[] | null,
+  schemaInfo: unknown,
+): boolean {
+  return (
+    last !== undefined &&
+    last.sessionKey === sessionKey &&
+    last.transcript === transcript &&
+    last.schemaInfo === schemaInfo
+  );
+}
+
 export function mapToRecord<V>(map: Map<string, V>): Record<string, V> {
   return Object.fromEntries(map.entries());
 }
@@ -126,6 +161,9 @@ export function buildWorkspaceRecords(
   lastViewedAtBySession: Map<string, string>,
   lastInteractedAtBySession: Map<string, string>,
   pinnedAtBySession: Map<string, string>,
+  lastRunOutcomeBySession: Map<string, SessionRunOutcome>,
+  activityPhaseBySession?: ReadonlyMap<string, NonNullable<SessionRecord["activityPhase"]>>,
+  retryBySession?: ReadonlyMap<string, SessionRetryStatus>,
 ): WorkspaceRecord[] {
   const workspaceRoots = resolveWorkspaceRoots(workspaces, worktrees);
 
@@ -155,6 +193,9 @@ export function buildWorkspaceRecords(
             lastViewedAtBySession,
             lastInteractedAtBySession,
             pinnedAtBySession,
+            lastRunOutcomeBySession,
+            activityPhaseBySession,
+            retryBySession,
           ),
         ),
     };
@@ -253,6 +294,9 @@ function buildSessionRecord(
   lastViewedAtBySession: Map<string, string>,
   lastInteractedAtBySession: Map<string, string>,
   pinnedAtBySession: Map<string, string>,
+  lastRunOutcomeBySession: Map<string, SessionRunOutcome>,
+  activityPhaseBySession?: ReadonlyMap<string, NonNullable<SessionRecord["activityPhase"]>>,
+  retryBySession?: ReadonlyMap<string, SessionRetryStatus>,
 ): SessionRecord {
   const key = sessionKey(session.sessionRef);
   const transcript = transcriptCache.get(key) ?? [];
@@ -270,7 +314,10 @@ function buildSessionRecord(
     archivedAt: session.archivedAt,
     preview,
     status: session.status,
+    activityPhase: activityPhaseBySession?.get(key),
+    retry: retryBySession?.get(key),
     runningSince: runningSinceBySession.get(key),
+    lastRunOutcome: lastRunOutcomeBySession.get(key),
     hasUnseenUpdate: hasUnseenSessionUpdate(
       session.status,
       session.updatedAt,
@@ -291,21 +338,40 @@ export function hasUnseenSessionUpdate(
     return false;
   }
 
-  const activityAt = latestSessionActivityAt(updatedAt, transcript);
+  // Catalog mtime and local "Resumed session" rows can advance without a new reply.
+  // When content is loaded, use its timestamps; unloaded threads still use the catalog.
+  const contentActivityAt = transcriptContentActivityAt(transcript);
+  const activityAt =
+    contentActivityAt !== null ? contentActivityAt : transcript.length > 0 ? "" : updatedAt;
   return activityAt > lastViewedAt;
+}
+
+function transcriptContentActivityAt(transcript: readonly TranscriptMessage[]): string | null {
+  if (contentActivityByTranscript.has(transcript)) {
+    return contentActivityByTranscript.get(transcript) ?? null;
+  }
+  let latest: string | null = null;
+  for (const item of transcript) {
+    if (item.kind !== "message" && item.kind !== "tool" && item.kind !== "custom") continue;
+    if (latest === null || item.createdAt > latest) latest = item.createdAt;
+  }
+  contentActivityByTranscript.set(transcript, latest);
+  return latest;
 }
 
 export function latestSessionActivityAt(
   updatedAt: string,
   transcript: readonly TranscriptMessage[],
 ): string {
-  let latest = updatedAt;
-  for (const item of transcript) {
-    if (item.createdAt > latest) {
-      latest = item.createdAt;
+  let latest = latestActivityByTranscript.get(transcript);
+  if (latest === undefined) {
+    latest = "";
+    for (const item of transcript) {
+      if (item.createdAt > latest) latest = item.createdAt;
     }
+    latestActivityByTranscript.set(transcript, latest);
   }
-  return latest;
+  return latest > updatedAt ? latest : updatedAt;
 }
 
 export function toSessionRef(target: WorkspaceSessionTarget): SessionRef {
@@ -591,7 +657,7 @@ export function makeToolItem(
   label: string,
   options: Pick<
     Extract<TranscriptMessage, { kind: "tool" }>,
-    "detail" | "metadata" | "input" | "output"
+    "detail" | "metadata" | "input" | "output" | "durationMs"
   > = {},
 ): TranscriptMessage {
   return {
@@ -609,29 +675,33 @@ export function makeToolItem(
 export function previewFromTranscript(
   transcript: readonly TranscriptMessage[],
 ): string | undefined {
+  const cached = previewByTranscript.get(transcript);
+  if (cached) return cached.value;
+  let value: string | undefined;
   for (let index = transcript.length - 1; index >= 0; index -= 1) {
     const item = transcript[index];
-    if (!item) {
-      continue;
-    }
+    if (!item) continue;
     if (item.kind === "message" && item.role === "assistant") {
-      return item.text;
+      value = item.text;
+      break;
     }
   }
-
-  for (let index = transcript.length - 1; index >= 0; index -= 1) {
-    const item = transcript[index];
-    if (!item) {
-      continue;
-    }
-    if (item.kind === "message") {
-      return item.text;
-    }
-    if (item.kind === "tool" || item.kind === "activity") {
-      return item.label;
+  if (value === undefined) {
+    for (let index = transcript.length - 1; index >= 0; index -= 1) {
+      const item = transcript[index];
+      if (!item) continue;
+      if (item.kind === "message") {
+        value = item.text;
+        break;
+      }
+      if (item.kind === "tool" || item.kind === "activity") {
+        value = item.label;
+        break;
+      }
     }
   }
-  return undefined;
+  previewByTranscript.set(transcript, { value });
+  return value;
 }
 
 export function formatElapsedDuration(startedAt: string, endedAt: string): string {

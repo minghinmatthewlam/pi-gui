@@ -83,24 +83,24 @@ test("right-click thread menu supports rename, archive/restore, mark read, and c
     await row.hover();
     await expect(row.locator(".session-row__menu-button")).toHaveCount(0);
     await row.click({ button: "right" });
-    const menu = row.getByRole("menu");
+    const menu = window.getByRole("menu");
     expect(await menuItemTitles(menu)).toEqual([
       "Rename thread",
       "Pin thread",
       "Archive thread",
       "Mark as read",
-      "Add scheduled task…",
       "Copy session ID",
+      "Delete chat…",
     ]);
     await captureProof(window, "01-open-menu.png");
 
-    await menu.getByRole("button", { name: "Copy session ID" }).click();
+    await menu.getByRole("menuitem", { name: "Copy session ID" }).click();
     await expect
       .poll(() => window.evaluate(() => navigator.clipboard.readText()))
       .toBe(target!.sessionId);
 
     await row.click({ button: "right" });
-    await row.getByRole("menu").getByRole("button", { name: "Mark as read" }).click();
+    await window.getByRole("menu").getByRole("menuitem", { name: "Mark as read" }).click();
     await expect(row).toHaveAttribute("data-sidebar-indicator", "none");
     await captureProof(window, "02-marked-read.png");
 
@@ -136,7 +136,7 @@ test("right-click thread menu supports rename, archive/restore, mark read, and c
     await captureProof(window, "06-gap-fixed.png");
 
     await row.click({ button: "right" });
-    await row.getByRole("menu").getByRole("button", { name: "Rename thread" }).click();
+    await window.getByRole("menu").getByRole("menuitem", { name: "Rename thread" }).click();
     const renameInput = window.getByLabel(`Rename thread ${targetTitle}`);
     await renameInput.fill(renamedTitle);
     await window.getByRole("button", { name: "Save" }).click();
@@ -145,9 +145,9 @@ test("right-click thread menu supports rename, archive/restore, mark read, and c
     await captureProof(window, "03-renamed.png");
 
     await row.click({ button: "right" });
-    await row.getByRole("menu").getByRole("button", { name: "Archive thread" }).click();
+    await window.getByRole("menu").getByRole("menuitem", { name: "Archive thread" }).click();
     await expect(
-      window.locator(".session-list > .session-row", { hasText: renamedTitle }),
+      window.locator(".session-row:not(.session-row--archived)", { hasText: renamedTitle }),
     ).toHaveCount(0);
     const archivedToggle = window.locator(".archived-thread-group__toggle");
     await expect(archivedToggle).toBeVisible();
@@ -158,9 +158,9 @@ test("right-click thread menu supports rename, archive/restore, mark read, and c
       hasText: renamedTitle,
     });
     await archivedRow.click({ button: "right" });
-    await archivedRow.getByRole("menu").getByRole("button", { name: "Restore thread" }).click();
+    await window.getByRole("menu").getByRole("menuitem", { name: "Restore thread" }).click();
     await expect(
-      window.locator(".session-list > .session-row", { hasText: renamedTitle }),
+      window.locator(".session-row:not(.session-row--archived)", { hasText: renamedTitle }),
     ).toHaveCount(1);
   } finally {
     await harness.close();
@@ -189,20 +189,22 @@ test("header and right-click menus match, show shortcuts, and Shift chords renam
 
     const row = window.locator(".session-row", { hasText: targetTitle }).first();
     await row.click({ button: "right" });
-    const rowMenu = row.getByRole("menu");
+    const rowMenu = window.getByRole("menu");
     const rowItems = await menuItemTitles(rowMenu);
     await expect(
-      rowMenu.getByRole("button", { name: "Rename thread" }).locator(".workspace-menu__shortcut"),
+      rowMenu.getByRole("menuitem", { name: "Rename thread" }).locator(".workspace-menu__shortcut"),
     ).toHaveText(isMac ? "⇧⌘R" : "Ctrl+Shift+R");
     await expect(
-      rowMenu.getByRole("button", { name: "Archive thread" }).locator(".workspace-menu__shortcut"),
+      rowMenu
+        .getByRole("menuitem", { name: "Archive thread" })
+        .locator(".workspace-menu__shortcut"),
     ).toHaveText(isMac ? "⇧⌘A" : "Ctrl+Shift+A");
     await captureProof(window, "07-row-menu-hints.png");
     await window.keyboard.press("Escape");
     await expect(rowMenu).toHaveCount(0);
 
-    await window.getByTestId("thread-header-menu").click();
-    const headerMenu = window.locator(".chat-header__menu");
+    await window.locator(".session-row--active").click({ button: "right" });
+    const headerMenu = window.getByRole("menu");
     expect(await menuItemTitles(headerMenu)).toEqual(rowItems);
     await captureProof(window, "08-header-menu.png");
     await window.keyboard.press("Escape");
@@ -228,7 +230,7 @@ test("header and right-click menus match, show shortcuts, and Shift chords renam
 
     await window.keyboard.press(`${modifier}+Shift+A`);
     await expect(
-      window.locator(".session-list > .session-row", { hasText: renamedTitle }),
+      window.locator(".session-row:not(.session-row--archived)", { hasText: renamedTitle }),
     ).toHaveCount(0);
     await expect(window.locator(".archived-thread-group__toggle")).toBeVisible();
     // Archiving moves to the next thread; one press archives only one.

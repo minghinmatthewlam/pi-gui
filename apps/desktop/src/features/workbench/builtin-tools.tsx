@@ -1,6 +1,6 @@
 import type { ComponentType, ReactNode } from "react";
 import { BUILTIN_TOOL_KINDS, type BuiltinToolKind } from "../../../contracts/workbench";
-import { DiffIcon, FileIcon, TerminalIcon } from "../../ui/icons";
+import { BrowserPreviewIcon, DiffIcon, FileIcon, TerminalIcon } from "../../ui/icons";
 
 interface BuiltinToolDefinition {
   readonly label: string;
@@ -25,6 +25,11 @@ export const BUILTIN_TOOLS = {
     description: "Run commands in this task's checkout",
     Icon: TerminalIcon,
     shortcutKey: "J",
+  },
+  browser: {
+    label: "Browser",
+    description: "Browse any page the agent drives with you",
+    Icon: BrowserPreviewIcon,
   },
 } as const satisfies Record<BuiltinToolKind, BuiltinToolDefinition>;
 

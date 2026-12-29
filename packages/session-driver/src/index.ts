@@ -1,5 +1,7 @@
 export type {
+  AgentPermissionMode,
   AssistantDeltaEvent,
+  AssistantThinkingEvent,
   AssistantMessageEndedEvent,
   AssistantMessagePersistedEvent,
   TranscriptItemAppendedEvent,
@@ -14,6 +16,8 @@ export type {
   NavigateSessionTreeOptions,
   NavigateSessionTreeResult,
   HostUiRequest,
+  MicroSkillPhase,
+  MicroSkillStatus,
   HostUiRequestEvent,
   RunCompletedEvent,
   RunFailedEvent,
@@ -34,8 +38,13 @@ export type {
   SessionRef,
   SessionSnapshot,
   SessionSchemaInfo,
+  SessionRetryReason,
+  SessionRetryStatus,
   SessionRunOutcome,
   SessionStatus,
+  SubagentEffort,
+  SubagentModelMode,
+  SubagentSettings,
   SessionTreeNodeKind,
   SessionTreeNodeSnapshot,
   SessionTreeSnapshot,
@@ -47,6 +56,12 @@ export type {
   Unsubscribe,
   WorkspaceId,
   WorkspaceRef,
+} from "./types.js";
+export {
+  DEFAULT_SUBAGENT_SETTINGS,
+  SUBAGENT_EFFORT_VALUES,
+  SUBAGENT_MAX_PARALLEL_MAX,
+  SUBAGENT_MAX_PARALLEL_MIN,
 } from "./types.js";
 export type {
   RuntimeAuthType,
@@ -64,7 +79,9 @@ export type {
   RuntimeProviderRecord,
   RuntimeResourceDriver,
   RuntimeSettingsSnapshot,
+  RuntimeSkillExposure,
   RuntimeSkillRecord,
+  RuntimeSkillSetRecord,
   RuntimeSourceInfo,
   RuntimeSourceOrigin,
   RuntimeSourceScope,
@@ -83,9 +100,11 @@ export type {
   SessionTranscriptItem,
   SessionTranscriptMessage,
   SessionTranscriptPin,
+  AssistantResponseDetails,
   SessionTranscriptRole,
   SessionTranscriptToolCall,
 } from "./transcript.js";
+export { accumulateResponseUsage } from "./transcript.js";
 
 export {
   EXTENSION_CARD_CUSTOM_TYPE,
@@ -102,6 +121,7 @@ export type {
   TurnCaptureObserver,
 } from "./turn-capture.js";
 export type {
+  SessionCacheWarming,
   SessionContextUsage,
   SessionPlanLimit,
   SessionPlanLimits,

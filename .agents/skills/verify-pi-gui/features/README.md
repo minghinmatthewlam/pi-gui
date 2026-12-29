@@ -85,8 +85,8 @@ of depending on how long the model chooses to write. This run aborted the comman
 in 568 ms; both tasks and their independent drafts survived restart. The conversation
 and follow-up traces were inspected in the trace viewer and showed no errors.
 Owned Electron processes exited. Separate real-provider PR Review and local macOS
-packaged-app checks also passed; see the [redesign verification report](../../../../docs/workspace-redesign-verification.md)
-for their scope and retained evidence. Windows/Linux packaging and notarization
+packaged-app checks also passed; their scope and retained evidence are recorded in the
+historical verification report in repository history. Windows/Linux packaging and notarization
 were not part of this proof.
 
 ## Earlier observed proof (2026-09-19)

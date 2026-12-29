@@ -14,12 +14,28 @@ import type {
   ReviewResult,
   ReviewScope,
 } from "../../../contracts/review";
-import { isWorkingReviewScope, reviewStageActions } from "../../../contracts/review";
+import {
+  isWorkingReviewScope,
+  reviewHunkActions,
+  reviewStageActions,
+} from "../../../contracts/review";
 import { InlineDiff } from "../../ui/diff-inline";
-import { ChevronDownIcon, FileIcon, MoreIcon, RefreshIcon, SidePanelIcon } from "../../ui/icons";
+import {
+  CheckIcon,
+  ChevronDownIcon,
+  CommentIcon,
+  FileIcon,
+  MoreIcon,
+  PullRequestIcon,
+  RefreshIcon,
+  RestoreIcon,
+  SidePanelIcon,
+} from "../../ui/icons";
+import { LoadingSkeleton } from "../../ui/loading-skeleton";
 import { extensionToLanguage } from "../../ui/syntax-highlight";
 import { formatPathForDisplay, ReviewFileTree, reviewTreeOrder } from "./review-file-tree";
 import { ReviewMenu } from "./review-menu";
+import { PrReviewDialog } from "./pr-review-dialog";
 
 interface DiffPanelProps {
   readonly workspaceId: string;
@@ -34,6 +50,8 @@ interface DiffPanelProps {
     readonly workspaceId: string;
     readonly path: string;
   }) => void | Promise<void>;
+  /** Add review comments to the session composer. */
+  readonly onAddToChat?: (text: string) => void;
 }
 
 export function DiffPanel({
@@ -46,10 +64,23 @@ export function DiffPanel({
   selection,
   onSelectionChange,
   onOpenFile,
+  onAddToChat,
 }: DiffPanelProps) {
   const scopeKey = JSON.stringify(selection.scope);
   const requestedScope = useMemo(() => selection.scope, [scopeKey]);
-  const queryKey = JSON.stringify([workspaceId, sessionId, selection.workspaceId, scopeKey]);
+  // Session deltas replace state.workspaces, so the contexts array is new even
+  // when its checkouts are unchanged. Keep the last array for refresh and key
+  // the dependency by checkout id; a loading loop must not follow every delta.
+  const contextsRef = useRef(contexts);
+  contextsRef.current = contexts;
+  const contextIds = contexts.map((context) => context.workspace.id).join("\n");
+  const queryKey = JSON.stringify([
+    workspaceId,
+    sessionId,
+    selection.workspaceId,
+    selection.allCheckouts === true,
+    scopeKey,
+  ]);
   const activeQueryKey = useRef(queryKey);
   activeQueryKey.current = queryKey;
   const [loaded, setLoaded] = useState<{
@@ -61,6 +92,14 @@ export function DiffPanel({
   const [fileLoading, setFileLoading] = useState(false);
   const [actionIssue, setActionIssue] = useState<ReviewIssue | null>(null);
   const [busyFiles, setBusyFiles] = useState<ReadonlySet<string>>(new Set());
+  const [wholeBusy, setWholeBusy] = useState(false);
+  const [aggregatedGroups, setAggregatedGroups] = useState<{
+    readonly queryKey: string;
+    readonly groups: readonly {
+      readonly context: FileWorkbenchContext;
+      readonly result: ReviewResult;
+    }[];
+  } | null>(null);
   const [baseDraft, setBaseDraft] = useState(
     selection.scope.kind === "branch" ? (selection.scope.baseRef ?? "") : "",
   );
@@ -69,12 +108,50 @@ export function DiffPanel({
   const quietPending = useRef(false);
   const fileNonce = useRef(0);
   const [treeVisible, setTreeVisible] = useReviewTreeVisible();
+  const [prOpen, setPrOpen] = useState(false);
   const selectedCheckout = contexts.find(
     (context) => context.workspace.id === selection.workspaceId,
   );
   const checkoutAvailable = selectedCheckout !== undefined;
+  // The aggregated view groups every checkout's working changes per repository.
+  const aggregated = selection.allCheckouts === true && isWorkingReviewScope(requestedScope);
   const result = loaded?.queryKey === queryKey ? loaded.result : null;
-  const review = result?.state === "available" ? result : null;
+  const aggregatedLoaded =
+    aggregated && aggregatedGroups?.queryKey === queryKey ? aggregatedGroups : null;
+  const aggregatedFiles = aggregatedLoaded
+    ? aggregatedLoaded.groups.flatMap((group) =>
+        group.result.state === "available" ? group.result.files : [],
+      )
+    : [];
+  const selectedCheckoutForAggregation = useMemo(() => {
+    if (!aggregatedLoaded) return null;
+    for (const path of [selection.selectedPath]) {
+      if (!path) continue;
+      const group = aggregatedLoaded.groups.find(
+        (entry) =>
+          entry.result.state === "available" &&
+          entry.result.files.some((file) => file.path === path),
+      );
+      if (group?.result.state === "available") {
+        const file = group.result.files.find((entry) => entry.path === path);
+        if (file) return { group, file };
+      }
+    }
+    for (const group of aggregatedLoaded.groups) {
+      if (group.result.state !== "available" || !group.result.files.length) continue;
+      const first = reviewTreeOrder(group.result.files)[0];
+      const file = group.result.files.find((entry) => entry.path === first);
+      if (file) return { group, file };
+    }
+    return null;
+  }, [aggregatedLoaded, selection.selectedPath]);
+  const review = aggregated
+    ? selectedCheckoutForAggregation?.group.result.state === "available"
+      ? selectedCheckoutForAggregation.group.result
+      : null
+    : result?.state === "available"
+      ? result
+      : null;
   const reviewRef = useRef(review);
   reviewRef.current = review;
   // Without a chosen file in this comparison (none yet, or it was staged away or reverted),
@@ -83,11 +160,77 @@ export function DiffPanel({
   const [heldPath, setHeldPath] = useState<{ readonly queryKey: string; readonly path: string }>();
   const shownFallback = heldPath?.queryKey === queryKey ? heldPath.path : null;
   useEffect(() => setHeldPath(undefined), [selection.selectedPath]);
-  const selectedFile = useMemo(
-    () => (review ? pickReviewFile(review, [selection.selectedPath, shownFallback]) : undefined),
-    [review, selection.selectedPath, shownFallback],
-  );
+  const selectedFile = useMemo(() => {
+    if (aggregated) return selectedCheckoutForAggregation?.file;
+    return review ? pickReviewFile(review, [selection.selectedPath, shownFallback]) : undefined;
+  }, [aggregated, review, selectedCheckoutForAggregation, selection.selectedPath, shownFallback]);
   const stale = actionIssue?.state === "stale" || fileResult?.state === "stale";
+  // Line comments are per session and survive switching review files or panels.
+  const [comments, setComments] = useState<Record<string, Record<string, string>>>({});
+  const [commentTarget, setCommentTarget] = useState<string | null>(null);
+  const commentsStorageKey = `pi-gui.review-comments:${workspaceId}:${sessionId}`;
+  useEffect(() => {
+    try {
+      const raw = sessionStorage.getItem(commentsStorageKey);
+      setComments(raw ? (JSON.parse(raw) as Record<string, Record<string, string>>) : {});
+    } catch {
+      setComments({});
+    }
+    setCommentTarget(null);
+  }, [commentsStorageKey]);
+  useEffect(() => {
+    try {
+      sessionStorage.setItem(commentsStorageKey, JSON.stringify(comments));
+    } catch {
+      // Storage may be unavailable; the comments remain in memory.
+    }
+  }, [comments, commentsStorageKey]);
+  useEffect(() => setCommentTarget(null), [selectedFile?.id]);
+  const fileComments = useMemo(
+    () => (selectedFile ? (comments[selectedFile.id] ?? {}) : {}),
+    [comments, selectedFile],
+  );
+  const saveComment = useCallback(
+    (key: string, note: string) => {
+      const fileId = selectedFile?.id;
+      if (!fileId || !note) {
+        setCommentTarget(null);
+        return;
+      }
+      setComments((current) => ({
+        ...current,
+        [fileId]: { ...(current[fileId] ?? {}), [key]: note },
+      }));
+      setCommentTarget(null);
+    },
+    [selectedFile?.id],
+  );
+  const deleteComment = useCallback(
+    (key: string) => {
+      const fileId = selectedFile?.id;
+      if (!fileId) return;
+      setComments((current) => {
+        const next = { ...current };
+        const file = { ...(next[fileId] ?? {}) };
+        delete file[key];
+        if (Object.keys(file).length) next[fileId] = file;
+        else delete next[fileId];
+        return next;
+      });
+    },
+    [selectedFile?.id],
+  );
+  const sendComments = useCallback(() => {
+    if (!selectedFile || !onAddToChat) return;
+    const entries = Object.entries(fileComments);
+    if (!entries.length) return;
+    const lines = entries.map(([key, note]) => {
+      const [type, lineNumber, ...content] = key.split(":");
+      const where = lineNumber && lineNumber !== "x" ? `:${lineNumber}` : "";
+      return `- ${selectedFile.path}${where} (${type}) "${content.join(":").slice(0, 160)}" — ${note}`;
+    });
+    onAddToChat(`Review comments:\n${lines.join("\n")}`);
+  }, [fileComments, onAddToChat, selectedFile]);
 
   useEffect(() => {
     setBaseDraft(requestedScope.kind === "branch" ? (requestedScope.baseRef ?? "") : "");
@@ -103,7 +246,7 @@ export function DiffPanel({
     setFileLoading(false);
     setActionIssue(null);
     setBusyFiles(new Set());
-    if (!checkoutAvailable) {
+    if (!checkoutAvailable && !aggregated) {
       setLoaded({
         queryKey,
         result: {
@@ -113,6 +256,57 @@ export function DiffPanel({
         },
       });
       setLoading(false);
+      return;
+    }
+    if (aggregated) {
+      setAggregatedGroups(null);
+      if (!contextsRef.current.length) {
+        setLoaded({
+          queryKey,
+          result: {
+            state: "unavailable",
+            code: "checkout-unavailable",
+            message: "No checkout is available for this task.",
+          },
+        });
+        setLoading(false);
+        return;
+      }
+      void Promise.all(
+        contextsRef.current.map(async (context) => ({
+          context,
+          result: await api
+            .getReview({
+              target: { workspaceId, sessionId },
+              checkoutId: context.workspace.id,
+              scope: requestedScope,
+            })
+            .catch(
+              (error: unknown) =>
+                ({
+                  state: "failed",
+                  code: "review-read-failed",
+                  message: errorMessage(error),
+                }) as ReviewIssue,
+            ),
+        })),
+      )
+        .then((groups) => {
+          if (requestNonce.current !== nonce || activeQueryKey.current !== queryKey) return;
+          setAggregatedGroups({ queryKey, groups });
+          setLoading(false);
+        })
+        .catch((error: unknown) => {
+          if (requestNonce.current !== nonce || activeQueryKey.current !== queryKey) return;
+          setAggregatedGroups({
+            queryKey,
+            groups: contextsRef.current.map((context) => ({
+              context,
+              result: { state: "failed", code: "review-read-failed", message: errorMessage(error) },
+            })),
+          });
+          setLoading(false);
+        });
       return;
     }
     void api
@@ -137,8 +331,10 @@ export function DiffPanel({
         },
       );
   }, [
+    aggregated,
     api,
     checkoutAvailable,
+    contextIds,
     queryKey,
     requestedScope,
     selection.workspaceId,
@@ -184,6 +380,11 @@ export function DiffPanel({
   const actionCount = useRef(0);
   const refreshQuietlyRef = useRef<() => void>(() => undefined);
   const refreshQuietly = useCallback(() => {
+    // The aggregated view has no per-file prefetch; a full reload is the quiet path.
+    if (aggregated) {
+      refresh();
+      return;
+    }
     if (!checkoutAvailable) return;
     if (quietInFlight.current || loadingRef.current || busyRef.current.size > 0) {
       quietPending.current = true;
@@ -240,9 +441,11 @@ export function DiffPanel({
         if (quietPending.current) refreshQuietlyRef.current();
       });
   }, [
+    aggregated,
     api,
     checkoutAvailable,
     queryKey,
+    refresh,
     requestedScope,
     selection.workspaceId,
     sessionId,
@@ -379,13 +582,99 @@ export function DiffPanel({
       });
   };
 
+  const changeHunk = (
+    comparison: AvailableReview,
+    file: ReviewFileEntry,
+    hunkIndex: number,
+    action: "stage" | "unstage" | "revert",
+  ) => {
+    const nonce = requestNonce.current;
+    setBusy(file.id, true);
+    void api
+      .changeReviewHunk({ reviewId: comparison.reviewId, fileId: file.id, hunkIndex, action })
+      .then(
+        (next) => {
+          if (!stillShowing(comparison, nonce)) return;
+          if (next.state === "applied") refresh();
+          else setActionIssue(next);
+        },
+        (error: unknown) => {
+          if (stillShowing(comparison, nonce))
+            setActionIssue({
+              state: "failed",
+              code: "review-hunk-failed",
+              message: errorMessage(error),
+            });
+        },
+      )
+      .finally(() => {
+        if (stillShowing(comparison, nonce)) setBusy(file.id, false);
+      });
+  };
+
+  const revertFile = (comparison: AvailableReview, file: ReviewFileEntry) => {
+    const nonce = requestNonce.current;
+    setBusy(file.id, true);
+    void api
+      .revertReviewFile({ reviewId: comparison.reviewId, fileId: file.id })
+      .then(
+        (next) => {
+          if (!stillShowing(comparison, nonce)) return;
+          if (next.state === "applied") refresh();
+          else setActionIssue(next);
+        },
+        (error: unknown) => {
+          if (stillShowing(comparison, nonce))
+            setActionIssue({
+              state: "failed",
+              code: "review-revert-failed",
+              message: errorMessage(error),
+            });
+        },
+      )
+      .finally(() => {
+        if (stillShowing(comparison, nonce)) setBusy(file.id, false);
+      });
+  };
+
+  const changeWhole = (comparison: AvailableReview, action: "stage" | "unstage" | "revert") => {
+    const nonce = requestNonce.current;
+    setWholeBusy(true);
+    void api
+      .changeReviewWhole({ reviewId: comparison.reviewId, action })
+      .then(
+        (next) => {
+          if (!stillShowing(comparison, nonce)) return;
+          if (next.state === "applied") refresh();
+          else setActionIssue(next);
+        },
+        (error: unknown) => {
+          if (stillShowing(comparison, nonce))
+            setActionIssue({
+              state: "failed",
+              code: "review-whole-failed",
+              message: errorMessage(error),
+            });
+        },
+      )
+      .finally(() => {
+        if (stillShowing(comparison, nonce)) setWholeBusy(false);
+      });
+  };
+
   const chooseScope = (id: string) => {
     if (id === "selected-turn") return;
     const scope: ReviewScope =
       id === "branch" || id === "turn" || id === "staged" || id === "unstaged"
         ? { kind: id }
         : { kind: "uncommitted" };
-    onSelectionChange({ ...selection, selectedPath: null, scope });
+    onSelectionChange({
+      ...selection,
+      selectedPath: null,
+      scope,
+      // A turn comparison belongs to one checkout; the aggregated view is for working scopes.
+      ...(id === "turn" ? { allCheckouts: false } : {}),
+    });
   };
   const openCurrentFile = (comparison: AvailableReview, file: ReviewFileEntry) => {
     const nonce = requestNonce.current;
@@ -409,7 +698,12 @@ export function DiffPanel({
     requestedScope.kind === "turn" && requestedScope.checkpointId
       ? "selected-turn"
       : requestedScope.kind;
-  const totals = review && !loading ? lineTotals(review.files) : null;
+  const totalsFiles = aggregated
+    ? aggregatedLoaded
+      ? aggregatedFiles
+      : null
+    : (review?.files ?? null);
+  const totals = !loading && totalsFiles ? lineTotals(totalsFiles) : null;
   const displayedFileResult =
     fileResult?.state === "available" &&
     (fileResult.reviewId !== review?.reviewId || fileResult.fileId !== selectedFile?.id)
@@ -423,6 +717,29 @@ export function DiffPanel({
           ...(review.capturedAt ? [`Captured ${formatCaptureTime(review.capturedAt)}`] : []),
         ]
       : [];
+  // What the diff viewer's guards read: the single comparison, or the aggregated view's
+  // combined file list when at least one checkout loaded.
+  const aggregatedAvailable = aggregatedLoaded?.groups.some(
+    (group) => group.result.state === "available",
+  );
+  const viewerResult: ReviewResult | null = aggregated
+    ? aggregatedLoaded === null
+      ? null
+      : aggregatedAvailable
+        ? ({
+            state: "available",
+            reviewId: review?.reviewId ?? "",
+            scope: requestedScope,
+            checkoutId: selection.workspaceId,
+            baseLabel: "",
+            headOid: null,
+            baseOid: null,
+            files: aggregatedFiles,
+            coverage: { state: "complete", notes: [] },
+          } as const)
+        : (aggregatedLoaded.groups.find((group) => group.result.state !== "available")?.result ??
+          null)
+    : result;
 
   return (
     <section className="side-panel diff-panel review-panel" aria-label="Review">
@@ -444,6 +761,58 @@ export function DiffPanel({
             <span className="review-panel__removed">-{totals.removed}</span>
           </span>
         ) : null}
+        {onAddToChat ? (
+          <button
+            className="button review-panel__pr"
+            data-testid="review-pr-open"
+            title="Fetch a GitHub pull request and review its diff"
+            type="button"
+            onClick={() => setPrOpen(true)}
+          >
+            <PullRequestIcon />
+            PR…
+          </button>
+        ) : null}
+        {review && !loading && viewerResult?.state === "available" && totalsFiles?.length ? (
+          <span className="review-panel__whole-actions">
+            {reviewStageActions(review.scope).includes("stage") ? (
+              <button
+                className="button review-panel__whole"
+                type="button"
+                data-testid="review-stage-all"
+                title="Stage every file of this comparison"
+                disabled={wholeBusy || stale}
+                onClick={() => changeWhole(review, "stage")}
+              >
+                Stage all
+              </button>
+            ) : null}
+            {reviewStageActions(review.scope).includes("unstage") ? (
+              <button
+                className="button review-panel__whole"
+                type="button"
+                data-testid="review-unstage-all"
+                title="Unstage every file of this comparison"
+                disabled={wholeBusy || stale}
+                onClick={() => changeWhole(review, "unstage")}
+              >
+                Unstage all
+              </button>
+            ) : null}
+            {isWorkingReviewScope(review.scope) ? (
+              <button
+                className="button review-panel__whole"
+                type="button"
+                data-testid="review-discard-all"
+                title="Discard every file's changes in this comparison"
+                disabled={wholeBusy || stale}
+                onClick={() => changeWhole(review, "revert")}
+              >
+                Discard all
+              </button>
+            ) : null}
+          </span>
+        ) : null}
         <span className="review-panel__toolbar-spacer" />
         <button
           className="icon-button review-panel__tool"
@@ -462,23 +831,32 @@ export function DiffPanel({
           align="end"
           details={comparisonDetails}
           options={[
-            ...(!selectedCheckout
+            ...(contexts.length > 1
+              ? [{ id: ALL_CHECKOUTS_OPTION, label: "All checkouts", checked: aggregated }]
+              : []),
+            ...(!selectedCheckout && !aggregated
               ? [{ id: selection.workspaceId, label: "Unavailable checkout", checked: true }]
               : []),
             ...contexts.map((context) => ({
               id: context.workspace.id,
-              label: `${context.role === "thread" ? "Current task · " : ""}${
-                context.worktree?.branchName ??
-                context.workspace.branchName ??
-                context.workspace.name
-              }`,
-              checked: context.workspace.id === selection.workspaceId,
+              label: checkoutLabel(context),
+              checked: !aggregated && context.workspace.id === selection.workspaceId,
             })),
           ]}
           onSelect={(checkoutId) => {
-            if (checkoutId === selection.workspaceId) return;
+            if (checkoutId === ALL_CHECKOUTS_OPTION) {
+              onSelectionChange({
+                ...selection,
+                allCheckouts: true,
+                selectedPath: null,
+                scope: requestedScope.kind === "turn" ? { kind: "uncommitted" } : requestedScope,
+              });
+              return;
+            }
+            if (checkoutId === selection.workspaceId && !aggregated) return;
             onSelectionChange({
               workspaceId: checkoutId,
+              allCheckouts: false,
               selectedPath: null,
               scope: requestedScope.kind === "turn" ? { kind: "uncommitted" } : requestedScope,
             });
@@ -531,24 +909,23 @@ export function DiffPanel({
       {review && !loading ? <CoverageNotice coverage={review.coverage} /> : null}
       <div className={`review-panel__body${treeVisible ? "" : " review-panel__body--no-tree"}`}>
         <div className="diff-panel__viewer review-panel__viewer">
-          {loading || !result ? (
-            <div className="diff-panel__empty" role="status">
-              Loading comparison…
-            </div>
-          ) : result.state !== "available" ? (
+          {loading || !viewerResult ? (
+            <LoadingSkeleton className="diff-panel__empty" label="Loading comparison…" lines={5} />
+          ) : viewerResult.state !== "available" ? (
             <div
               className="diff-panel__empty diff-panel__unavailable"
               data-testid="changed-files-unavailable"
               role="status"
             >
-              <p>{result.message}</p>
+              <p>{viewerResult.message}</p>
               <button className="button" type="button" onClick={refresh}>
                 Retry
               </button>
             </div>
-          ) : result.files.length === 0 ? (
-            <div className="diff-panel__empty">
-              {result.coverage.state === "partial"
+          ) : viewerResult.files.length === 0 ? (
+            <div className="diff-panel__empty" role="status">
+              <CheckIcon />
+              {viewerResult.coverage.state === "partial"
                 ? "No changes in the captured files."
                 : "No changes"}
             </div>
@@ -572,13 +949,42 @@ export function DiffPanel({
                   </span>
                 ) : null}
                 <span className="review-panel__toolbar-spacer" />
+                {Object.keys(fileComments).length > 0 ? (
+                  <button
+                    className="button review-panel__send-comments"
+                    type="button"
+                    data-testid="review-send-comments"
+                    disabled={!onAddToChat}
+                    onClick={sendComments}
+                  >
+                    <CommentIcon />
+                    Send {Object.keys(fileComments).length} comment
+                    {Object.keys(fileComments).length === 1 ? "" : "s"}
+                  </button>
+                ) : null}
+                {review && isWorkingReviewScope(review.scope) ? (
+                  <button
+                    className="button review-panel__discard"
+                    type="button"
+                    data-testid="review-discard-file"
+                    title={
+                      review.scope.kind === "unstaged"
+                        ? "Discard this file's working-tree changes"
+                        : "Discard all changes to this file"
+                    }
+                    disabled={busyFiles.has(selectedFile.id) || wholeBusy || stale}
+                    onClick={() => revertFile(review!, selectedFile)}
+                  >
+                    Discard
+                  </button>
+                ) : null}
                 {selectedFile.status !== "deleted" ? (
                   <button
                     className="icon-button review-panel__open-file"
                     type="button"
                     aria-label="Open in Files"
                     title="Open in Files"
-                    onClick={() => openCurrentFile(result, selectedFile)}
+                    onClick={() => review && openCurrentFile(review, selectedFile)}
                   >
                     <FileIcon />
                   </button>
@@ -591,7 +997,7 @@ export function DiffPanel({
               ) : null}
               <div className="review-panel__patches">
                 {fileLoading ? (
-                  <div className="diff-panel__empty">Loading diff…</div>
+                  <LoadingSkeleton className="diff-panel__empty" label="Loading diff…" lines={4} />
                 ) : displayedFileResult?.state === "available" ? (
                   <>
                     <CoverageNotice coverage={displayedFileResult.coverage} />
@@ -604,6 +1010,24 @@ export function DiffPanel({
                           diff={displayedFileResult.patch}
                           language={extensionToLanguage(selectedFile.path)}
                           unmodifiedGaps
+                          hunkActions={
+                            review && isWorkingReviewScope(review.scope)
+                              ? reviewHunkActions(review.scope)
+                              : []
+                          }
+                          hunkActionsDisabled={busyFiles.has(selectedFile.id) || wholeBusy || stale}
+                          onHunkAction={
+                            review
+                              ? (hunkIndex, action) =>
+                                  changeHunk(review, selectedFile, hunkIndex, action)
+                              : undefined
+                          }
+                          comments={fileComments}
+                          commentTarget={commentTarget}
+                          onComment={(line) => setCommentTarget(line.key ?? null)}
+                          onCommentSave={saveComment}
+                          onCommentCancel={() => setCommentTarget(null)}
+                          onCommentDelete={deleteComment}
                         />
                       </section>
                     ) : displayedFileResult.summary ? null : (
@@ -613,26 +1037,67 @@ export function DiffPanel({
                 ) : displayedFileResult ? (
                   <ReviewIssueBanner issue={displayedFileResult} onRefresh={refresh} />
                 ) : (
-                  <div className="diff-panel__empty">Loading diff…</div>
+                  <LoadingSkeleton className="diff-panel__empty" label="Loading diff…" lines={4} />
                 )}
               </div>
             </>
           )}
         </div>
-        {treeVisible && review && !loading && review.files.length > 0 ? (
-          <ReviewFileTree
-            checkoutId={review.checkoutId}
-            files={review.files}
-            selectedPath={selectedFile?.path ?? null}
-            stageActions={reviewStageActions(review.scope)}
-            busyFiles={busyFiles}
-            stale={stale}
-            onSelect={(path) => onSelectionChange({ ...selection, selectedPath: path })}
-            onToggleReviewed={(file) => markReviewed(review, file)}
-            onStage={(file, action) => stageFile(review, file, action)}
-          />
+        {treeVisible &&
+        !loading &&
+        (aggregated ? aggregatedLoaded !== null : Boolean(review && review.files.length > 0)) ? (
+          aggregated ? (
+            <div className="review-panel__groups" data-testid="review-aggregated-groups">
+              {(aggregatedLoaded?.groups ?? []).map((group) => {
+                const groupResult = group.result;
+                const title = (
+                  <div className="review-panel__group-title" title={checkoutLabel(group.context)}>
+                    {checkoutLabel(group.context)}
+                    {groupResult.state === "available" ? ` · ${groupResult.files.length}` : ""}
+                  </div>
+                );
+                return (
+                  <div className="review-panel__group" key={group.context.workspace.id}>
+                    {title}
+                    {groupResult.state === "available" ? (
+                      <ReviewFileTree
+                        checkoutId={groupResult.checkoutId}
+                        files={groupResult.files}
+                        selectedPath={selectedFile?.path ?? null}
+                        stageActions={reviewStageActions(groupResult.scope)}
+                        busyFiles={busyFiles}
+                        stale={stale}
+                        onSelect={(path) => onSelectionChange({ ...selection, selectedPath: path })}
+                        onToggleReviewed={(file) => markReviewed(groupResult, file)}
+                        onStage={(file, action) => stageFile(groupResult, file, action)}
+                        onRevert={(file) => revertFile(groupResult, file)}
+                      />
+                    ) : (
+                      <ReviewIssueBanner issue={groupResult} onRefresh={refresh} />
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            <ReviewFileTree
+              checkoutId={review!.checkoutId}
+              files={review!.files}
+              selectedPath={selectedFile?.path ?? null}
+              stageActions={reviewStageActions(review!.scope)}
+              busyFiles={busyFiles}
+              stale={stale}
+              onSelect={(path) => onSelectionChange({ ...selection, selectedPath: path })}
+              onToggleReviewed={(file) => markReviewed(review!, file)}
+              onStage={(file, action) => stageFile(review!, file, action)}
+              onRevert={(file) => revertFile(review!, file)}
+            />
+          )
         ) : null}
       </div>
+      {prOpen && onAddToChat ? (
+        <PrReviewDialog api={api} onAddToChat={onAddToChat} onClose={() => setPrOpen(false)} />
+      ) : null}
     </section>
   );
 }
@@ -655,6 +1120,15 @@ function fileKey(reviewId: string, fileId: string, requestNonce: number | undefi
 }
 
 type ScopeOptionId = "turn" | "selected-turn" | "uncommitted" | "unstaged" | "staged" | "branch";
+
+/** The Review options menu entry that shows every checkout of the task. */
+const ALL_CHECKOUTS_OPTION = "__all_checkouts__";
+
+function checkoutLabel(context: FileWorkbenchContext): string {
+  return `${context.role === "thread" ? "Current task · " : ""}${
+    context.worktree?.branchName ?? context.workspace.branchName ?? context.workspace.name
+  }`;
+}
 
 const SCOPE_LABELS: Record<ScopeOptionId, string> = {
   turn: "Last Turn",

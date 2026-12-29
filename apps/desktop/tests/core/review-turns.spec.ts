@@ -1,3 +1,4 @@
+import { chooseAgentPermissionMode } from "../helpers/host-command-approval";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, test, type Locator, type Page } from "@playwright/test";
@@ -128,7 +129,11 @@ test("Last turn captures actual tool edits and a response pins its own saved com
       .click();
     await window.getByLabel("New thread prompt", { exact: true }).fill("capture first");
     await window.getByRole("button", { name: "Start thread", exact: true }).click();
+    const permission = window.getByTestId("extension-dialog");
+    await expect(permission).toContainText("result.txt");
+    await permission.getByTestId("extension-dialog-confirm").click();
     await expectCompleted(window, "First capture complete");
+    await chooseAgentPermissionMode(window, "Full access");
     expect(await readFile(join(workspacePath, "result.txt"), "utf8")).toBe("FIRST_TURN_OUTPUT\n");
     await selectSidePanel(window, "Review");
     await chooseReviewScope(window, "Last Turn");

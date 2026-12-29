@@ -1,3 +1,4 @@
+import { useTranslation } from "../../i18n";
 import {
   memo,
   useCallback,
@@ -11,24 +12,28 @@ import type {
   DisplayTimelineItem,
   TimelineTranscriptItem,
 } from "../../../contracts/timeline-types";
-import type { ScheduledTaskOrigin } from "../../../contracts/scheduled-tasks";
 import type { ExtensionToolLabels } from "../../../contracts/tool-labels";
 import { ExtensionToolLabelsContext } from "../extensions/extension-tool-labels";
 import type { TimelineViewport } from "./hooks/use-timeline-viewport";
 import type { AnnotationMarker, OpenAnnotation } from "./annotations/annotation-markers";
 import { useAnnotationSelection } from "./annotations/annotation-selection";
 import type { TranscriptAnnotations } from "./annotations/use-transcript-annotations";
-import { ThreadSearchBar } from "./thread-search";
+import { ThreadSearchBar, ThreadSearchHighlights } from "./thread-search";
+import type { ThreadSearchMatch } from "./hooks/use-thread-search";
 import type { RunExtensionAction } from "./extension-card";
-import { TimelineItem } from "./timeline-item";
+import { TimelineItem, type ReplayMessage, type ReplayMessageAction } from "./timeline-item";
 import { sameRowContent, type TimelineRow } from "./timeline-layout";
-import type { OpenTurnChange } from "./turn-changes-card";
+import { toolGroupExpansionId } from "./timeline-tool-groups";
+import { completedResponseMessageIds } from "./timeline-turns";
+import type { LoadTurnFileDiff, OpenTurnChange } from "./turn-changes-card";
 import type { WorkspaceFileLine } from "./workspace-file-line";
-import { SparkIcon } from "../../ui/icons";
+import { PiLogoMark } from "../../ui/icons";
+import { StatusPill } from "../../ui/status-pill";
 
 interface ThreadSearchModel {
   readonly isOpen: boolean;
   readonly query: string;
+  readonly matches: readonly ThreadSearchMatch[];
   readonly matchCount: number;
   readonly activeIndex: number;
   readonly inputRef: RefObject<HTMLInputElement | null>;
@@ -40,6 +45,8 @@ interface ConversationTimelineProps {
   readonly transcript: readonly TimelineTranscriptItem[];
   /** A run with nothing in the transcript yet still shows its Working line, not the empty state. */
   readonly running: boolean;
+  /** The run is paused on a confirm dialog; surfaced as a "Waiting for permission" banner. */
+  readonly waitingForPermission?: boolean;
   readonly isTranscriptLoading: boolean;
   readonly transcriptFailed?: { readonly retrying: boolean } | null;
   readonly onRetryTranscript?: () => void;
@@ -47,12 +54,14 @@ interface ConversationTimelineProps {
   readonly threadSearch: ThreadSearchModel;
   readonly onViewFileInDiff?: (path: string) => void;
   readonly onOpenTurnChange?: OpenTurnChange;
+  readonly onLoadTurnFileDiff?: LoadTurnFileDiff;
+  readonly onReplayMessage?: ReplayMessageAction;
+  readonly onDeleteMessage?: (messageId: string) => Promise<void>;
   readonly onForkFromMessage?: (messageIndex: number, preview?: string) => void;
   readonly onOpenWorkspaceFileLine?: (target: WorkspaceFileLine) => void;
   readonly onExtensionAction?: RunExtensionAction;
   readonly extensionToolLabels: ExtensionToolLabels;
-  readonly scheduledOrigins?: ReadonlyMap<string, ScheduledTaskOrigin>;
-  readonly workspacePath?: string;
+  readonly workspace?: { readonly id: string; readonly path: string };
   readonly annotations?: TranscriptAnnotations;
   readonly platform: NodeJS.Platform;
 }
@@ -60,6 +69,7 @@ const NO_MARKERS: readonly AnnotationMarker[] = [];
 export function ConversationTimeline({
   transcript,
   running,
+  waitingForPermission = false,
   isTranscriptLoading,
   transcriptFailed = null,
   onRetryTranscript,
@@ -67,15 +77,18 @@ export function ConversationTimeline({
   threadSearch,
   onViewFileInDiff,
   onOpenTurnChange,
+  onLoadTurnFileDiff,
+  onReplayMessage,
+  onDeleteMessage,
   onForkFromMessage,
   onOpenWorkspaceFileLine,
   onExtensionAction,
   extensionToolLabels,
-  scheduledOrigins,
-  workspacePath,
+  workspace,
   annotations,
   platform,
 }: ConversationTimelineProps) {
+  const { t } = useTranslation();
   const surfaceRef = useRef<HTMLDivElement | null>(null);
   const annotationSelection = useAnnotationSelection({
     paneRef: surfaceRef,
@@ -108,7 +121,9 @@ export function ConversationTimeline({
   );
   useLayoutEffect(() => {
     const available = new Set(
-      transcript.filter((item) => item.kind === "tool").map((item) => item.callId),
+      transcript
+        .filter((item) => item.kind === "tool")
+        .flatMap((item) => [item.callId, toolGroupExpansionId(item.callId)]),
     );
     setExpandedToolCallIds((current) => {
       if ([...current].every((id) => available.has(id))) return current;
@@ -121,10 +136,47 @@ export function ConversationTimeline({
     for (const item of transcript) if (item.kind === "message") indices.set(item.id, index++);
     return indices;
   }, [transcript]);
+  const responseMessageIds = useMemo(
+    () => completedResponseMessageIds(transcript, running),
+    [transcript, running],
+  );
+  const streamingMessageId = useMemo(() => {
+    if (!running) return undefined;
+    for (let index = transcript.length - 1; index >= 0; index -= 1) {
+      const item = transcript[index];
+      if (item?.kind === "message" && item.role === "assistant")
+        return item.response?.stopReason ? undefined : item.id;
+    }
+    return undefined;
+  }, [transcript, running]);
+  const replayUsers = useMemo(() => {
+    const users = new Map<string, ReplayMessage>();
+    let user: ReplayMessage | undefined;
+    for (const item of transcript) {
+      if (item.kind !== "message") continue;
+      const index = renderedMessageIndexById.get(item.id);
+      if (item.role === "user" && index !== undefined) {
+        user = { index, message: item };
+      }
+      if (user) users.set(item.id, user);
+    }
+    return users;
+  }, [transcript, renderedMessageIndexById]);
   return (
     <ExtensionToolLabelsContext.Provider value={extensionToolLabels}>
       <div className="timeline-surface" ref={surfaceRef}>
         <div className="timeline-column">
+          {waitingForPermission ? (
+            <div
+              className="timeline-status-banner"
+              role="status"
+              data-testid="timeline-permission-banner"
+            >
+              <StatusPill tone="warning" mark="permission" testId="permission-status-pill">
+                {t("shell.waiting.for.permission")}
+              </StatusPill>
+            </div>
+          ) : null}
           {threadSearch.isOpen ? (
             <ThreadSearchBar
               query={threadSearch.query}
@@ -155,7 +207,7 @@ export function ConversationTimeline({
                 <TranscriptSkeleton />
               </div>
             ) : transcript.length === 0 && !running ? (
-              <div className="timeline" data-testid="transcript">
+              <div className="timeline timeline--empty" data-testid="transcript">
                 <TranscriptEmptyState />
               </div>
             ) : (
@@ -164,6 +216,16 @@ export function ConversationTimeline({
                 data-testid="transcript"
                 style={{ height: viewport.totalHeight }}
               >
+                <ThreadSearchHighlights
+                  surfaceRef={surfaceRef}
+                  query={threadSearch.query}
+                  matches={threadSearch.matches}
+                  activeIndex={threadSearch.activeIndex}
+                  visibleSignature={viewport.visibleRows
+                    .map((row) => `${row.item.id}:${row.top}:${row.height}`)
+                    .join("|")}
+                  layoutGeneration={viewport.layoutGeneration}
+                />
                 {viewport.visibleRows.map(({ item, top, height }, index, rows) => (
                   <MeasuredTimelineItem
                     key={item.id}
@@ -177,11 +239,18 @@ export function ConversationTimeline({
                     onToggleToolCall={toggleToolCall}
                     onViewFileInDiff={onViewFileInDiff}
                     onOpenTurnChange={onOpenTurnChange}
+                    onLoadTurnFileDiff={onLoadTurnFileDiff}
                     sourceMessageIndex={renderedMessageIndexById.get(item.id)}
+                    showResponseDetails={responseMessageIds.has(item.id)}
+                    streaming={item.id === streamingMessageId}
                     onForkFromMessage={onForkFromMessage}
+                    onReplayMessage={onReplayMessage}
+                    onDeleteMessage={onDeleteMessage}
+                    replayUser={replayUsers.get(item.id)}
                     onOpenWorkspaceFileLine={onOpenWorkspaceFileLine}
                     onExtensionAction={onExtensionAction}
-                    workspacePath={workspacePath}
+                    workspaceId={workspace?.id}
+                    workspacePath={workspace?.path}
                     annotationMarkers={
                       markersByMessage.get(item.id) ??
                       (item.kind === "message" && item.sourceMessageId
@@ -190,9 +259,6 @@ export function ConversationTimeline({
                       NO_MARKERS
                     }
                     onOpenAnnotation={annotationSelection.openAnnotation}
-                    scheduledOrigin={
-                      item.kind === "message" ? scheduledOrigins?.get(item.id) : undefined
-                    }
                   />
                 ))}
               </div>
@@ -204,7 +270,7 @@ export function ConversationTimeline({
                 type="button"
                 onClick={viewport.jumpToLatest}
               >
-                New activity below
+                {t("shell.new.activity.below")}
               </button>
             ) : null}
           </div>
@@ -216,6 +282,7 @@ export function ConversationTimeline({
 }
 
 function TranscriptSkeleton() {
+  const { t } = useTranslation();
   return (
     <div className="transcript-skeleton" data-testid="transcript-skeleton" aria-hidden="true">
       <div className="transcript-skeleton__row transcript-skeleton__row--user">
@@ -233,7 +300,7 @@ function TranscriptSkeleton() {
         <span className="skeleton-line" style={{ width: "80%" }} />
         <span className="skeleton-line" style={{ width: "72%" }} />
       </div>
-      <span className="sr-only">Loading transcript…</span>
+      <span className="sr-only">{t("shell.loading.transcript")}</span>
     </div>
   );
 }
@@ -245,10 +312,11 @@ function TranscriptHydrateError({
   readonly retrying: boolean;
   readonly onRetry?: () => void;
 }) {
+  const { t } = useTranslation();
   return (
     <div className="transcript-hydrate-error" data-testid="transcript-hydrate-error">
-      <h2>Couldn't load this thread</h2>
-      <p>The selected conversation couldn't be restored. Retry to try again.</p>
+      <h2>{t("shell.couldn.t.load.this.thread")}</h2>
+      <p>{t("shell.the.selected.conversation.couldn.t.be.restored.retry.to.try.again")}</p>
       <div className="transcript-hydrate-error__actions">
         <button
           className="button button--primary"
@@ -265,18 +333,24 @@ function TranscriptHydrateError({
 }
 
 function TranscriptEmptyState() {
+  const { t } = useTranslation();
   return (
     <div className="transcript-empty" data-testid="transcript-empty">
       <span className="transcript-empty__glyph" aria-hidden="true">
-        <SparkIcon />
+        <PiLogoMark />
       </span>
-      <p className="transcript-empty__title">Start the conversation</p>
-      <p className="transcript-empty__hint">Send a prompt below to begin this session.</p>
+      <p className="transcript-empty__title">{t("shell.start.the.conversation")}</p>
+      <p className="transcript-empty__hint">
+        {t("shell.send.a.prompt.below.to.begin.this.session")}
+      </p>
     </div>
   );
 }
 
 interface MeasuredTimelineItemProps {
+  readonly streaming: boolean;
+  readonly showResponseDetails: boolean;
+  readonly replayUser?: ReplayMessage;
   readonly item: DisplayTimelineItem;
   readonly className?: string;
   /** Space above the row: its layout top less the previous row's bottom. */
@@ -288,17 +362,23 @@ interface MeasuredTimelineItemProps {
   readonly onToggleToolCall: (callId: string) => void;
   readonly onViewFileInDiff?: (path: string) => void;
   readonly onOpenTurnChange?: OpenTurnChange;
+  readonly onLoadTurnFileDiff?: LoadTurnFileDiff;
   readonly sourceMessageIndex?: number;
+  readonly onReplayMessage?: ReplayMessageAction;
+  readonly onDeleteMessage?: (messageId: string) => Promise<void>;
   readonly onForkFromMessage?: (messageIndex: number, preview?: string) => void;
   readonly onOpenWorkspaceFileLine?: (target: WorkspaceFileLine) => void;
   readonly onExtensionAction?: RunExtensionAction;
-  readonly scheduledOrigin?: ScheduledTaskOrigin;
+  readonly workspaceId?: string;
   readonly workspacePath?: string;
   readonly annotationMarkers: readonly AnnotationMarker[];
   readonly onOpenAnnotation: OpenAnnotation;
 }
 
 function MeasuredTimelineItemBase({
+  streaming,
+  showResponseDetails,
+  replayUser,
   item,
   className,
   offset,
@@ -309,11 +389,14 @@ function MeasuredTimelineItemBase({
   onToggleToolCall,
   onViewFileInDiff,
   onOpenTurnChange,
+  onLoadTurnFileDiff,
   sourceMessageIndex,
+  onReplayMessage,
+  onDeleteMessage,
   onForkFromMessage,
   onOpenWorkspaceFileLine,
   onExtensionAction,
-  scheduledOrigin,
+  workspaceId,
   workspacePath,
   annotationMarkers,
   onOpenAnnotation,
@@ -352,16 +435,22 @@ function MeasuredTimelineItemBase({
     >
       <div className="timeline__virtual-row-content" ref={rowRef}>
         <TimelineItem
+          streaming={streaming}
+          showResponseDetails={showResponseDetails}
           item={item}
           expandedToolCallIds={expandedToolCallIds}
           onToggleToolCall={onToggleToolCall}
           onViewFileInDiff={onViewFileInDiff}
           onOpenTurnChange={onOpenTurnChange}
+          onLoadTurnFileDiff={onLoadTurnFileDiff}
           sourceMessageIndex={sourceMessageIndex}
           onForkFromMessage={onForkFromMessage}
+          onReplayMessage={onReplayMessage}
+          onDeleteMessage={onDeleteMessage}
+          replayUser={replayUser}
           onOpenWorkspaceFileLine={onOpenWorkspaceFileLine}
           onExtensionAction={onExtensionAction}
-          scheduledOrigin={scheduledOrigin}
+          workspaceId={workspaceId}
           workspacePath={workspacePath}
           annotationMarkers={annotationMarkers}
           onOpenAnnotation={onOpenAnnotation}
@@ -383,9 +472,14 @@ function isSameDisplayItem(a: DisplayTimelineItem, b: DisplayTimelineItem): bool
   if (a.kind !== b.kind || a.id !== b.id) {
     return false;
   }
+  if (a.kind === "tool-group" && b.kind === "tool-group") {
+    return sameRowContent(a, b);
+  }
   if (a.kind === "message" && b.kind === "message") {
     return (
       a.role === b.role &&
+      a.createdAt === b.createdAt &&
+      a.response === b.response &&
       a.text === b.text &&
       a.attachments === b.attachments &&
       a.sourceMessageId === b.sourceMessageId
@@ -416,8 +510,8 @@ function isSameDisplayItem(a: DisplayTimelineItem, b: DisplayTimelineItem): bool
     return a.durationMs === b.durationMs;
   }
   if (a.kind === "working" && b.kind === "working") {
-    // The line ticks its own elapsed time, so only a new run start redraws it.
-    return a.startedAt === b.startedAt;
+    // Elapsed time ticks locally; native phase changes must still redraw the label.
+    return a.startedAt === b.startedAt && a.phase === b.phase;
   }
   if (a.kind === "turn-changes" && b.kind === "turn-changes") {
     // A card's id is its checkpoint, and a captured turn's files never change.
@@ -449,13 +543,20 @@ function areMeasuredTimelineItemPropsEqual(
     prev.onViewFileInDiff === next.onViewFileInDiff &&
     prev.onOpenTurnChange === next.onOpenTurnChange &&
     prev.sourceMessageIndex === next.sourceMessageIndex &&
+    prev.showResponseDetails === next.showResponseDetails &&
+    prev.streaming === next.streaming &&
+    prev.onReplayMessage === next.onReplayMessage &&
+    prev.onDeleteMessage === next.onDeleteMessage &&
+    prev.replayUser?.index === next.replayUser?.index &&
+    prev.replayUser?.message.text === next.replayUser?.message.text &&
+    prev.replayUser?.message.attachments === next.replayUser?.message.attachments &&
     prev.onForkFromMessage === next.onForkFromMessage &&
     prev.onOpenWorkspaceFileLine === next.onOpenWorkspaceFileLine &&
     prev.onExtensionAction === next.onExtensionAction &&
+    prev.workspaceId === next.workspaceId &&
     prev.workspacePath === next.workspacePath &&
     prev.annotationMarkers === next.annotationMarkers &&
-    prev.onOpenAnnotation === next.onOpenAnnotation &&
-    prev.scheduledOrigin?.taskId === next.scheduledOrigin?.taskId
+    prev.onOpenAnnotation === next.onOpenAnnotation
   );
 }
 

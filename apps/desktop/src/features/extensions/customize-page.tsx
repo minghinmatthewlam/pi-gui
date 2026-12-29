@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import type {
   RuntimeExtensionRecord,
+  RuntimeSkillExposure,
   RuntimeSkillRecord,
   RuntimeSnapshot,
 } from "@pi-gui/session-driver/runtime-types";
@@ -8,7 +9,7 @@ import type {
   ExtensionCommandCompatibilityRecord,
   WorkspaceRecord,
 } from "../../../contracts/desktop-state";
-import { RefreshIcon, SearchIcon } from "../../ui/icons";
+import { FolderIcon, RefreshIcon, SearchIcon } from "../../ui/icons";
 import { extensionScopeLabel } from "./extension-display";
 import { ExtensionsTab } from "./extensions-view";
 import { SkillsTab } from "./skills-view";
@@ -26,9 +27,20 @@ interface CustomizePageProps {
   readonly commandCompatibility: readonly ExtensionCommandCompatibilityRecord[];
   readonly onRefresh: () => void;
   readonly onToggleSkill: (filePath: string, enabled: boolean) => void;
+  readonly onSetSkillExposure: (filePath: string, exposure: RuntimeSkillExposure | null) => void;
+  readonly onSetSkillSetMembership: (filePath: string, setId: string) => void;
+  readonly onCreateSkillSet: (name: string, mode: RuntimeSkillExposure) => void;
+  readonly onUpdateSkillSet: (
+    setId: string,
+    patch: { readonly name?: string; readonly mode?: RuntimeSkillExposure },
+  ) => void;
+  readonly onDeleteSkillSet: (setId: string) => void;
+  readonly localOnly?: boolean;
   readonly onOpenSkillFolder: (filePath: string) => void;
   readonly onTryCommand: (command: string) => void;
   readonly onToggleExtension: (path: string, enabled: boolean) => void;
+  /** Toggle failure for the selected extension, shown near its switch. */
+  readonly toggleError?: { filePath: string; message: string } | null;
   readonly onOpenExtensionFolder: (path: string) => void;
 }
 
@@ -46,9 +58,16 @@ export function CustomizePage({
   commandCompatibility,
   onRefresh,
   onToggleSkill,
+  onSetSkillExposure,
+  onSetSkillSetMembership,
+  onCreateSkillSet,
+  onUpdateSkillSet,
+  onDeleteSkillSet,
+  localOnly,
   onOpenSkillFolder,
   onTryCommand,
   onToggleExtension,
+  toggleError,
   onOpenExtensionFolder,
 }: CustomizePageProps) {
   const [query, setQuery] = useState("");
@@ -75,11 +94,13 @@ export function CustomizePage({
     setSelectedId(id);
   };
   const skills = skillsRuntime?.skills ?? [];
+  const skillSets = skillsRuntime?.skillSets ?? [];
   const extensions = extensionsRuntime?.extensions ?? [];
   const normalizedQuery = query.trim().toLowerCase();
   const filteredSkills = useMemo(
-    () => skills.filter((skill) => matchesQuery(skillSearchText(skill), normalizedQuery)),
-    [skills, normalizedQuery],
+    () =>
+      skills.filter((skill) => matchesQuery(skillSearchText(skill, skillSets), normalizedQuery)),
+    [skills, skillSets, normalizedQuery],
   );
   const filteredExtensions = useMemo(
     () =>
@@ -178,6 +199,7 @@ export function CustomizePage({
         >
           {!workspace ? (
             <div className="settings-group resource-empty">
+              <FolderIcon />
               <div className="resource-empty__title">Open a folder first</div>
               <p className="resource-empty__body">
                 Skills and extensions are discovered per workspace, plus your user folders.
@@ -185,14 +207,21 @@ export function CustomizePage({
             </div>
           ) : tab === "skills" ? (
             <SkillsTab
+              localOnly={localOnly}
               searching={normalizedQuery.length > 0}
               selected={skills.find((skill) => skill.filePath === selectedId)}
+              skillSets={skillSets}
               skills={filteredSkills}
               workspace={workspace}
+              onCreateSkillSet={onCreateSkillSet}
+              onDeleteSkillSet={onDeleteSkillSet}
               onOpenSkillFolder={onOpenSkillFolder}
               onSelect={selectItem}
+              onSetSkillExposure={onSetSkillExposure}
+              onSetSkillSetMembership={onSetSkillSetMembership}
               onToggleSkill={onToggleSkill}
               onTrySkill={(skill) => onTryCommand(`${skill.slashCommand} `)}
+              onUpdateSkillSet={onUpdateSkillSet}
             />
           ) : (
             <ExtensionsTab
@@ -204,6 +233,7 @@ export function CustomizePage({
               onOpenExtensionFolder={onOpenExtensionFolder}
               onSelect={selectItem}
               onToggleExtension={onToggleExtension}
+              toggleError={toggleError}
             />
           )}
         </div>
@@ -252,8 +282,19 @@ function matchesQuery(text: string, normalizedQuery: string): boolean {
   return !normalizedQuery || text.includes(normalizedQuery);
 }
 
-function skillSearchText(skill: RuntimeSkillRecord): string {
-  return [skill.name, skill.description, skill.source, skill.slashCommand].join(" ").toLowerCase();
+function skillSearchText(skill: RuntimeSkillRecord, sets: RuntimeSnapshot["skillSets"]): string {
+  const setName = sets.find((set) => set.id === skill.setId)?.name ?? "";
+  return [
+    skill.name,
+    skill.description,
+    skill.source,
+    skill.slashCommand,
+    setName,
+    skill.exposure,
+    skill.toolName ?? "",
+  ]
+    .join(" ")
+    .toLowerCase();
 }
 
 function extensionSearchText(extension: RuntimeExtensionRecord): string {

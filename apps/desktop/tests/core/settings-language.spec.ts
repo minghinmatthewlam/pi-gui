@@ -10,18 +10,18 @@ import {
 } from "../helpers/electron-app";
 
 const english = translatorFor("en");
-const chinese = translatorFor("zh-CN");
+const russian = translatorFor("ru");
 
-async function openAppearance(window: Page) {
+async function openGeneral(window: Page) {
   await window.keyboard.press(desktopShortcut(","));
   const surface = window.getByTestId("settings-surface");
   await expect(surface).toBeVisible();
-  await surface.getByRole("button", { name: /^(Appearance|外观)$/ }).click();
+  await surface.getByRole("button", { name: /^(General|Основные)$/ }).click();
   return surface;
 }
 
 function languagePicker(window: Page) {
-  return window.getByRole("combobox", { name: /^(Language|语言)$/ });
+  return window.getByRole("combobox", { name: /^(Language|Язык)$/ });
 }
 
 async function openSecondWindow(harness: DesktopHarness): Promise<Page> {
@@ -44,7 +44,7 @@ async function openSecondWindow(harness: DesktopHarness): Promise<Page> {
   return opened;
 }
 
-test("Settings switches to Simplified Chinese and back, and the choice survives a restart", async () => {
+test("Settings switches to Russian and back, and the choice survives a restart", async () => {
   test.setTimeout(90_000);
   const userDataDir = await makeUserDataDir();
   const workspacePath = await makeWorkspace("settings-language");
@@ -53,7 +53,7 @@ test("Settings switches to Simplified Chinese and back, and the choice survives 
   const firstRun = await launch();
   try {
     const window = await firstRun.firstWindow();
-    const surface = await openAppearance(window);
+    const surface = await openGeneral(window);
 
     // Until the user picks one, the language follows the OS.
     await expect(languagePicker(window)).toHaveValue("system");
@@ -61,24 +61,28 @@ test("Settings switches to Simplified Chinese and back, and the choice survives 
     const systemLocale = resolveLocale("system", systemLanguages);
     await expect(window.locator("html")).toHaveAttribute("lang", systemLocale);
 
-    await languagePicker(window).selectOption("zh-CN");
-    await expect(window.locator("html")).toHaveAttribute("lang", "zh-CN");
+    await languagePicker(window).selectOption("ru");
+    await expect(window.locator("html")).toHaveAttribute("lang", "ru");
     // The page re-renders in place: header, navigation and controls, no restart.
     await expect(
-      surface.getByRole("heading", { name: chinese("settings.nav.appearance") }),
+      surface.getByRole("heading", { name: russian("settings.nav.general"), exact: true }),
     ).toBeVisible();
     await expect(
-      surface.getByRole("button", { name: chinese("settings.nav.providers") }),
+      surface.getByRole("button", { name: russian("settings.nav.providers"), exact: true }),
     ).toBeVisible();
-    await expect(surface).toContainText(chinese("settings.appearance.transparency.title"));
-    await expect(surface).not.toContainText(english("settings.appearance.transparency.title"));
+    await expect(surface).toContainText(russian("settings.general.skillCommands.title"));
+    await expect(surface).not.toContainText(english("settings.general.skillCommands.title"));
 
-    // Other pages read Chinese too.
-    await surface.getByRole("button", { name: chinese("settings.nav.notifications") }).click();
+    // Other pages read Russian too.
+    await surface
+      .getByRole("button", { name: russian("settings.nav.notifications"), exact: true })
+      .click();
     await expect(
-      surface.getByRole("heading", { name: chinese("settings.nav.notifications") }),
+      surface.getByRole("heading", { name: russian("settings.nav.notifications"), exact: true }),
     ).toBeVisible();
-    await surface.getByRole("button", { name: chinese("settings.nav.appearance") }).click();
+    await surface
+      .getByRole("button", { name: russian("settings.nav.general"), exact: true })
+      .click();
   } finally {
     await firstRun.close();
   }
@@ -86,17 +90,17 @@ test("Settings switches to Simplified Chinese and back, and the choice survives 
   const secondRun = await launch();
   try {
     const window = await secondRun.firstWindow();
-    await expect(window.locator("html")).toHaveAttribute("lang", "zh-CN");
-    const surface = await openAppearance(window);
-    await expect(languagePicker(window)).toHaveValue("zh-CN");
-    await expect(surface).toContainText(chinese("settings.appearance.transparency.title"));
+    await expect(window.locator("html")).toHaveAttribute("lang", "ru");
+    const surface = await openGeneral(window);
+    await expect(languagePicker(window)).toHaveValue("ru");
+    await expect(surface).toContainText(russian("settings.general.skillCommands.title"));
 
     // Back to English: an explicit choice wins over the OS language.
     await languagePicker(window).selectOption("en");
     await expect(window.locator("html")).toHaveAttribute("lang", "en");
-    await expect(surface.getByRole("heading", { name: "Appearance" })).toBeVisible();
-    await expect(surface).toContainText("Window transparency");
-    await expect(surface).not.toContainText(chinese("settings.appearance.transparency.title"));
+    await expect(surface.getByRole("heading", { name: "General" })).toBeVisible();
+    await expect(surface).toContainText(english("settings.general.skillCommands.title"));
+    await expect(surface).not.toContainText(russian("settings.general.skillCommands.title"));
   } finally {
     await secondRun.close();
   }
@@ -110,13 +114,13 @@ test("a language picked in one window applies to the other open windows", async 
   try {
     const first = await harness.firstWindow();
     const second = await openSecondWindow(harness);
-    await openAppearance(first);
-    await languagePicker(first).selectOption("zh-CN");
-    await expect(first.locator("html")).toHaveAttribute("lang", "zh-CN");
-    await expect(second.locator("html")).toHaveAttribute("lang", "zh-CN");
-    const secondSurface = await openAppearance(second);
-    await expect(languagePicker(second)).toHaveValue("zh-CN");
-    await expect(secondSurface).toContainText(chinese("settings.appearance.transparency.title"));
+    await openGeneral(first);
+    await languagePicker(first).selectOption("ru");
+    await expect(first.locator("html")).toHaveAttribute("lang", "ru");
+    await expect(second.locator("html")).toHaveAttribute("lang", "ru");
+    const secondSurface = await openGeneral(second);
+    await expect(languagePicker(second)).toHaveValue("ru");
+    await expect(secondSurface).toContainText(russian("settings.general.skillCommands.title"));
   } finally {
     await harness.close();
   }

@@ -2,6 +2,8 @@ import type {
   AppView,
   ExtensionCommandCompatibilityRecord,
   ModelSettingsScopeMode,
+  AgentPermissionMode,
+  SubagentSettings,
   NotificationPreferences,
   OrchestrationEvidenceRecord,
   OrchestrationChildThread,
@@ -11,7 +13,15 @@ import type {
   ThemePresetId,
   ThreadGrouping,
 } from "../../contracts/desktop-state";
-import { isThemeMode, isThemePresetId, isThreadGrouping } from "../../contracts/desktop-state";
+import {
+  clampUiScalePercent,
+  clampAutoCompactThresholdPercent,
+  isThemeMode,
+  isThemePresetId,
+  isThreadGrouping,
+} from "../../contracts/desktop-state";
+import { isTextColor } from "../../contracts/theme";
+import { DEFAULT_SUBAGENT_SETTINGS, SUBAGENT_EFFORT_VALUES } from "@pi-gui/session-driver";
 import type { ExtensionFlagValues } from "@pi-gui/session-driver";
 import type { ModelSettingsSnapshot } from "@pi-gui/session-driver/runtime-types";
 import { readJsonWithBackup, writeFileAtomicQueued } from "./atomic-file-write";
@@ -22,7 +32,7 @@ import { decodeTaskWorkbenchTemplate, type TaskWorkbenchTemplate } from "../../c
 
 export interface PersistedUiState {
   readonly version?:
-    2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | 19;
+    2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | 19 | 20;
   readonly taskWorkbenchTemplatesBySession?: Record<string, TaskWorkbenchTemplate>;
   readonly selectedWorkspaceId?: string;
   readonly selectedSessionId?: string;
@@ -41,20 +51,32 @@ export interface PersistedUiState {
   /** Names of pi-gui built-in extensions the user switched off. */
   readonly disabledBuiltinExtensions?: readonly string[];
   readonly integratedTerminalShell?: string;
+  readonly composerSuggestionsEnabled?: boolean;
+  readonly modelBehaviorInstructions?: string;
   readonly lastViewedAtBySession?: Record<string, string>;
   readonly lastInteractedAtBySession?: Record<string, string>;
   readonly pinnedAtBySession?: Record<string, string>;
   readonly pinnedSessionOrder?: readonly string[];
   readonly workspaceOrder?: readonly string[];
+  readonly projectOrder?: readonly string[];
   readonly modelSettingsScopeMode?: ModelSettingsScopeMode;
+  readonly agentPermissionMode?: AgentPermissionMode;
+  readonly subagentSettings?: SubagentSettings;
+  readonly adaptationEnabled?: boolean;
+  readonly noEgressEnabled?: boolean;
   readonly appGlobalModelSettings?: ModelSettingsSnapshot;
   readonly sidebarCollapsed?: boolean;
   readonly threadGrouping?: ThreadGrouping;
   readonly collapsedWorkspaceIds?: readonly string[];
   readonly allowMultiple?: boolean;
   readonly enableTransparency?: boolean;
+  readonly uiScalePercent?: number;
   readonly themeMode?: ThemeMode;
   readonly themePresetId?: ThemePresetId;
+  /** Text-colour override (`#rrggbb`); absent follows the theme preset. */
+  readonly textColor?: string;
+  /** Global auto-compaction threshold in percent of the context window; absent follows pi's own settings. */
+  readonly autoCompactThresholdPercent?: number;
   readonly orchestrationChildren?: readonly OrchestrationChildThread[];
 }
 
@@ -110,17 +132,37 @@ export function decodePersistedUiState(parsed: unknown): LegacyPersistedUiState 
       typeof candidate.integratedTerminalShell === "string"
         ? candidate.integratedTerminalShell
         : undefined,
+    composerSuggestionsEnabled:
+      typeof candidate.composerSuggestionsEnabled === "boolean"
+        ? candidate.composerSuggestionsEnabled
+        : undefined,
+    modelBehaviorInstructions:
+      typeof candidate.modelBehaviorInstructions === "string"
+        ? candidate.modelBehaviorInstructions
+        : undefined,
     lastViewedAtBySession: toStringRecord(candidate.lastViewedAtBySession),
     lastInteractedAtBySession: toStringRecord(candidate.lastInteractedAtBySession),
     pinnedAtBySession: toStringRecord(candidate.pinnedAtBySession),
     pinnedSessionOrder: toStringArray(candidate.pinnedSessionOrder),
     workspaceOrder: toStringArray(candidate.workspaceOrder),
+    projectOrder: toStringArray(candidate.projectOrder),
     modelSettingsScopeMode:
       candidate.modelSettingsScopeMode === "per-repo" ||
       candidate.modelSettingsScopeMode === "app-global"
         ? candidate.modelSettingsScopeMode
         : undefined,
+    agentPermissionMode:
+      candidate.agentPermissionMode === "ask" ||
+      candidate.agentPermissionMode === "auto" ||
+      candidate.agentPermissionMode === "full"
+        ? candidate.agentPermissionMode
+        : undefined,
+    subagentSettings: toSubagentSettings(candidate.subagentSettings),
     appGlobalModelSettings: toPersistedModelSettingsSnapshot(candidate.appGlobalModelSettings),
+    adaptationEnabled:
+      typeof candidate.adaptationEnabled === "boolean" ? candidate.adaptationEnabled : undefined,
+    noEgressEnabled:
+      typeof candidate.noEgressEnabled === "boolean" ? candidate.noEgressEnabled : undefined,
     sidebarCollapsed:
       typeof candidate.sidebarCollapsed === "boolean" ? candidate.sidebarCollapsed : undefined,
     threadGrouping: isThreadGrouping(candidate.threadGrouping)
@@ -131,8 +173,18 @@ export function decodePersistedUiState(parsed: unknown): LegacyPersistedUiState 
       typeof candidate.allowMultiple === "boolean" ? candidate.allowMultiple : undefined,
     enableTransparency:
       typeof candidate.enableTransparency === "boolean" ? candidate.enableTransparency : undefined,
+    uiScalePercent:
+      typeof candidate.uiScalePercent === "number" && Number.isFinite(candidate.uiScalePercent)
+        ? clampUiScalePercent(candidate.uiScalePercent)
+        : undefined,
     themeMode: toThemeMode(candidate.themeMode),
     themePresetId: toThemePresetId(candidate.themePresetId),
+    textColor: isTextColor(candidate.textColor) ? candidate.textColor : undefined,
+    autoCompactThresholdPercent:
+      typeof candidate.autoCompactThresholdPercent === "number" &&
+      Number.isFinite(candidate.autoCompactThresholdPercent)
+        ? clampAutoCompactThresholdPercent(candidate.autoCompactThresholdPercent)
+        : undefined,
     orchestrationChildren: toPersistedOrchestrationChildren(candidate.orchestrationChildren),
     composerAttachmentsBySession: toObjectArrayRecord(candidate.composerAttachmentsBySession),
     transcripts: toObjectArrayRecord(candidate.transcripts),
@@ -146,7 +198,7 @@ export async function writePersistedUiState(
   const serialized = `${JSON.stringify(
     {
       ...payload,
-      version: 19,
+      version: 20,
     } satisfies PersistedUiState,
     null,
     2,
@@ -155,7 +207,7 @@ export async function writePersistedUiState(
   await writeFileAtomicQueued(uiStateFilePath, serialized, decodePersistedUiState, {
     preserveExistingAs: (validated) => {
       const existing = validated as LegacyPersistedUiState;
-      if (existing.version === 19) return undefined;
+      if (existing.version === 20) return undefined;
       return join(
         dirname(uiStateFilePath),
         `${basename(uiStateFilePath, ".json")}.pre-workbench-v${existing.version ?? "legacy"}.${randomUUID()}.json`,
@@ -213,20 +265,30 @@ function validateUiState(value: unknown): Record<string, unknown> {
       "notificationPreferences",
       "disabledBuiltinExtensions",
       "integratedTerminalShell",
+      "composerSuggestionsEnabled",
+      "modelBehaviorInstructions",
       "lastViewedAtBySession",
       "lastInteractedAtBySession",
       "pinnedAtBySession",
       "pinnedSessionOrder",
       "workspaceOrder",
+      "projectOrder",
       "modelSettingsScopeMode",
+      "agentPermissionMode",
+      "subagentSettings",
+      "adaptationEnabled",
+      "noEgressEnabled",
       "appGlobalModelSettings",
       "sidebarCollapsed",
       "threadGrouping",
       "collapsedWorkspaceIds",
       "allowMultiple",
       "enableTransparency",
+      "uiScalePercent",
       "themeMode",
       "themePresetId",
+      "textColor",
+      "autoCompactThresholdPercent",
       "orchestrationChildren",
       "composerAttachmentsBySession",
       "transcripts",
@@ -260,6 +322,7 @@ function validateUiState(value: unknown): Record<string, unknown> {
     "selectedSessionId",
     "composerDraft",
     "integratedTerminalShell",
+    "modelBehaviorInstructions",
   ])
     optional(root, key, string);
   for (const key of [
@@ -272,27 +335,82 @@ function validateUiState(value: unknown): Record<string, unknown> {
   for (const key of [
     "pinnedSessionOrder",
     "workspaceOrder",
+    "projectOrder",
     "disabledBuiltinExtensions",
     "collapsedWorkspaceIds",
   ])
     optional(root, key, strings);
-  for (const key of ["sidebarCollapsed", "allowMultiple", "enableTransparency"])
+  for (const key of [
+    "sidebarCollapsed",
+    "allowMultiple",
+    "enableTransparency",
+    "composerSuggestionsEnabled",
+  ])
     optional(root, key, boolean);
   optional(root, "activeView", (v) => toAppView(v) !== undefined);
   optional(root, "threadGrouping", isThreadGrouping);
   optional(root, "themeMode", isThemeMode);
   optional(root, "themePresetId", isThemePresetId);
+  optional(root, "uiScalePercent", (v) => typeof v === "number" && Number.isFinite(v));
+  optional(root, "textColor", isTextColor);
+  optional(root, "autoCompactThresholdPercent", (v) => typeof v === "number" && Number.isFinite(v));
   optional(root, "modelSettingsScopeMode", (v) => v === "per-repo" || v === "app-global");
+  optional(root, "agentPermissionMode", (v) => v === "ask" || v === "auto" || v === "full");
+  if (root.subagentSettings !== undefined) {
+    const settings = objectRecord(root.subagentSettings) ?? fail("subagentSettings");
+    knownKeys(
+      settings,
+      ["modelMode", "provider", "modelId", "effort", "maxParallel"],
+      "subagentSettings",
+    );
+    optional(
+      settings,
+      "modelMode",
+      (v) => v === "inherit" || v === "default" || v === "model",
+      "subagentSettings.modelMode",
+    );
+    optional(settings, "provider", string, "subagentSettings.provider");
+    optional(settings, "modelId", string, "subagentSettings.modelId");
+    optional(
+      settings,
+      "effort",
+      (v) => typeof v === "string" && (SUBAGENT_EFFORT_VALUES as readonly string[]).includes(v),
+      "subagentSettings.effort",
+    );
+    optional(
+      settings,
+      "maxParallel",
+      (v) => typeof v === "number" && Number.isInteger(v) && v >= 1 && v <= 8,
+      "subagentSettings.maxParallel",
+    );
+    if (
+      settings.modelMode === "model" &&
+      (!string(settings.provider) ||
+        !String(settings.provider).trim() ||
+        !string(settings.modelId) ||
+        !String(settings.modelId).trim())
+    ) {
+      fail("subagentSettings model");
+    }
+  }
+  optional(root, "adaptationEnabled", (v) => typeof v === "boolean");
+  optional(root, "noEgressEnabled", (v) => typeof v === "boolean");
   if (root.notificationPreferences !== undefined) {
     const preferences =
       objectRecord(root.notificationPreferences) ?? fail("notificationPreferences");
     knownKeys(
       preferences,
-      ["backgroundCompletion", "backgroundFailure", "attentionNeeded"],
+      ["backgroundCompletion", "backgroundFailure", "attentionNeeded", "soundVolume"],
       "notificationPreferences",
     );
     for (const key of ["backgroundCompletion", "backgroundFailure", "attentionNeeded"])
       optional(preferences, key, boolean, `notificationPreferences.${key}`);
+    optional(
+      preferences,
+      "soundVolume",
+      (v) => typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= 1,
+      "notificationPreferences.soundVolume",
+    );
   }
   if (root.appGlobalModelSettings !== undefined) {
     const settings = objectRecord(root.appGlobalModelSettings) ?? fail("appGlobalModelSettings");
@@ -522,9 +640,12 @@ function toThemePresetId(value: unknown): ThemePresetId | undefined {
 }
 
 function toAppView(value: unknown): AppView | undefined {
+  // The scheduled-tasks view was removed; reopen legacy profiles on the thread view.
+  if (value === "scheduled") {
+    return "threads";
+  }
   return value === "threads" ||
     value === "new-thread" ||
-    value === "scheduled" ||
     value === "skills" ||
     value === "extensions" ||
     value === "settings"
@@ -533,7 +654,7 @@ function toAppView(value: unknown): AppView | undefined {
 }
 
 function toPersistedVersion(value: unknown): NonNullable<PersistedUiState["version"]> | undefined {
-  return typeof value === "number" && Number.isInteger(value) && value >= 2 && value <= 19
+  return typeof value === "number" && Number.isInteger(value) && value >= 2 && value <= 20
     ? (value as NonNullable<PersistedUiState["version"]>)
     : undefined;
 }
@@ -795,6 +916,12 @@ function toNotificationPreferences(value: unknown): Partial<NotificationPreferen
     return undefined;
   }
   const preferences = {
+    ...(typeof candidate.soundVolume === "number" &&
+    Number.isFinite(candidate.soundVolume) &&
+    candidate.soundVolume >= 0 &&
+    candidate.soundVolume <= 1
+      ? { soundVolume: candidate.soundVolume }
+      : {}),
     ...(typeof candidate.backgroundCompletion === "boolean"
       ? { backgroundCompletion: candidate.backgroundCompletion }
       : {}),
@@ -914,6 +1041,35 @@ function toOptionalOrchestrationStatus(
     value === "running"
     ? value
     : undefined;
+}
+
+function toSubagentSettings(value: unknown): SubagentSettings | undefined {
+  const record = objectRecord(value);
+  if (!record) return undefined;
+  const modelMode =
+    record.modelMode === "inherit" || record.modelMode === "default" || record.modelMode === "model"
+      ? record.modelMode
+      : DEFAULT_SUBAGENT_SETTINGS.modelMode;
+  const effort =
+    typeof record.effort === "string" &&
+    (SUBAGENT_EFFORT_VALUES as readonly string[]).includes(record.effort)
+      ? (record.effort as SubagentSettings["effort"])
+      : DEFAULT_SUBAGENT_SETTINGS.effort;
+  const maxParallel =
+    typeof record.maxParallel === "number" &&
+    Number.isInteger(record.maxParallel) &&
+    record.maxParallel >= 1 &&
+    record.maxParallel <= 8
+      ? record.maxParallel
+      : DEFAULT_SUBAGENT_SETTINGS.maxParallel;
+  const provider = typeof record.provider === "string" ? record.provider.trim() : "";
+  const modelId = typeof record.modelId === "string" ? record.modelId.trim() : "";
+  return {
+    modelMode,
+    ...(modelMode === "model" && provider && modelId ? { provider, modelId } : {}),
+    effort,
+    maxParallel,
+  };
 }
 
 function toPersistedModelSettingsSnapshot(value: unknown): ModelSettingsSnapshot | undefined {

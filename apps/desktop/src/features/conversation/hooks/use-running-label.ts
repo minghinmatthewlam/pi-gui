@@ -1,38 +1,41 @@
 import { useEffect, useState } from "react";
 
-export function useRunningLabel(startedAt: string | undefined) {
-  const [label, setLabel] = useState(() => formatRunningLabel(startedAt));
+/**
+ * Elapsed time for an in-flight status (e.g. a working indicator), derived from
+ * the real `startedAt` timestamp. Returns undefined until a start time exists;
+ * the surrounding component renders its own status label.
+ */
+export function useRunningLabel(startedAt: string | undefined): string | undefined {
+  const [elapsed, setElapsed] = useState(() => formatElapsed(startedAt));
 
   useEffect(() => {
-    setLabel(formatRunningLabel(startedAt));
+    setElapsed(formatElapsed(startedAt));
     if (!startedAt) {
-      return undefined;
+      return;
     }
-
-    const interval = window.setInterval(() => {
-      setLabel(formatRunningLabel(startedAt));
-    }, 1000);
-
-    return () => {
-      window.clearInterval(interval);
-    };
+    const timer = window.setInterval(() => {
+      setElapsed(formatElapsed(startedAt));
+    }, 1_000);
+    return () => window.clearInterval(timer);
   }, [startedAt]);
 
-  return label;
+  return elapsed;
 }
 
-function formatRunningLabel(startedAt: string | undefined): string {
+function formatElapsed(startedAt: string | undefined): string | undefined {
   if (!startedAt) {
-    return "Working…";
+    return undefined;
   }
-
-  const diffMs = Math.max(0, Date.now() - Date.parse(startedAt));
-  const seconds = Math.max(1, Math.floor(diffMs / 1000));
+  const startedMs = Date.parse(startedAt);
+  if (Number.isNaN(startedMs)) {
+    return undefined;
+  }
+  const diffMs = Math.max(0, Date.now() - startedMs);
+  const seconds = Math.floor(diffMs / 1000);
   if (seconds < 60) {
-    return `Working for ${seconds}s`;
+    return `${seconds}s`;
   }
-
   const minutes = Math.floor(seconds / 60);
-  const remaining = seconds % 60;
-  return remaining === 0 ? `Working for ${minutes}m` : `Working for ${minutes}m ${remaining}s`;
+  const remainingSeconds = seconds % 60;
+  return remainingSeconds === 0 ? `${minutes}m` : `${minutes}m ${remainingSeconds}s`;
 }

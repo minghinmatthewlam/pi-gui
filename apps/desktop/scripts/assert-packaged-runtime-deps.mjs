@@ -7,6 +7,8 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { fileURLToPath } from "node:url";
 import semver from "semver";
+import { parse as parseYaml } from "yaml";
+import { packagedDependencyRange } from "./packaged-dependency-version.mjs";
 
 const requiredPackages = [
   // Keep packaging-sensitive runtime transitive deps explicit; electron-builder
@@ -87,22 +89,14 @@ const requiredPackages = [
 
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const desktopDir = path.resolve(scriptDir, "..");
+const workspaceOverrides =
+  parseYaml(readFileSync(path.resolve(desktopDir, "../../pnpm-workspace.yaml"), "utf8"))
+    .overrides ?? {};
 const packagePlatform = (process.env.PI_APP_PACKAGE_PLATFORM ?? process.platform)
   .trim()
   .toLowerCase();
 const releaseDir = path.resolve(desktopDir, process.env.PI_APP_TEST_RELEASE_DIR ?? "release");
 const asarPath = resolveAsarPath(releaseDir, packagePlatform);
-const notificationHelperPath =
-  packagePlatform === "darwin"
-    ? path.join(
-        releaseDir,
-        "mac-arm64",
-        "pi-gui.app",
-        "Contents",
-        "MacOS",
-        "pi-gui-notification-status-helper",
-      )
-    : undefined;
 const pnpmBinary = process.platform === "win32" ? "pnpm.cmd" : "pnpm";
 const piCodingAgentPackageName = "@earendil-works/pi-coding-agent";
 const requiredPiCodingAgentVersion = "1.4.0";
@@ -174,10 +168,6 @@ if (!existsSync(asarPath)) {
   throw new Error(`Packaged app.asar not found at ${asarPath}. Run the packaging step first.`);
 }
 
-if (notificationHelperPath && !existsSync(notificationHelperPath)) {
-  throw new Error(`Packaged app is missing notification helper: ${notificationHelperPath}`);
-}
-
 const extractedDir = mkdtempSync(path.join(tmpdir(), "pi-gui-packaged-runtime-"));
 let cleanupError;
 try {
@@ -215,10 +205,6 @@ if (cleanupError) throw cleanupError;
 console.log(`Verified packaged runtime dependencies in ${asarPath}`);
 
 function resolveAsarPath(releaseDir, packagePlatform) {
-  if (packagePlatform === "darwin") {
-    return path.join(releaseDir, "mac-arm64", "pi-gui.app", "Contents", "Resources", "app.asar");
-  }
-
   if (packagePlatform === "linux") {
     const unpackedAsarPath = readdirSync(releaseDir, { withFileTypes: true })
       .filter((entry) => entry.isDirectory() && /^linux(?:-[\w]+)?-unpacked$/.test(entry.name))
@@ -285,9 +271,14 @@ function verifyPiDependencyVersions(extractedDir) {
       const actualVersion = dependencyFile
         ? JSON.parse(readFileSync(dependencyFile, "utf8")).version
         : undefined;
-      if (!actualVersion || !semver.satisfies(actualVersion, requiredVersion)) {
+      const effectiveRange = packagedDependencyRange(
+        dependency,
+        requiredVersion,
+        workspaceOverrides,
+      );
+      if (!actualVersion || !semver.satisfies(actualVersion, effectiveRange)) {
         mismatches.push(
-          `${path.relative(extractedDir, packageFile)} (${manifest.version}) requires ${dependency}@${requiredVersion}; packaged resolution is ${actualVersion ?? "missing"}`,
+          `${path.relative(extractedDir, packageFile)} (${manifest.version}) requires ${dependency}@${effectiveRange}; packaged resolution is ${actualVersion ?? "missing"}`,
         );
       }
       if (dependencyFile) pending.push(dependencyFile);

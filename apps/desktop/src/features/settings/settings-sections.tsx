@@ -2,7 +2,11 @@ import type { ReactNode } from "react";
 import { translate, type MessageKey, type Translate } from "../../i18n";
 import {
   BellIcon,
+  ChatIcon,
+  ChartIcon,
+  CheckIcon,
   ExtensionIcon,
+  InfoIcon,
   KeyboardIcon,
   ModelIcon,
   PlugIcon,
@@ -35,7 +39,14 @@ export const SETTINGS_SECTIONS = [
     titleKey: "settings.nav.general",
     groupKey: "settings.group.app",
     icon: <SettingsIcon />,
-    keywords: ["model settings scope", "per repo", "skill slash commands", "terminal", "shell"],
+    keywords: [
+      "model settings scope",
+      "per repo",
+      "skill slash commands",
+      "terminal",
+      "shell",
+      "language",
+    ],
     descriptionKey: "settings.section.general.description",
     needsWorkspace: false,
   },
@@ -44,7 +55,7 @@ export const SETTINGS_SECTIONS = [
     titleKey: "settings.nav.appearance",
     groupKey: "settings.group.app",
     icon: <SunIcon />,
-    keywords: ["theme", "light", "dark", "system", "preset", "colors", "transparency", "language"],
+    keywords: ["interface size", "zoom", "scale", "interface scaling"],
     descriptionKey: "settings.section.appearance.description",
     needsWorkspace: false,
   },
@@ -53,7 +64,16 @@ export const SETTINGS_SECTIONS = [
     titleKey: "settings.nav.notifications",
     groupKey: "settings.group.app",
     icon: <BellIcon />,
-    keywords: ["alerts", "background", "completion", "failures", "approval", "macos"],
+    keywords: [
+      "alerts",
+      "background",
+      "completion",
+      "failures",
+      "approval",
+      "macos",
+      "sound",
+      "volume",
+    ],
     descriptionKey: "settings.section.notifications.description",
     needsWorkspace: false,
   },
@@ -64,6 +84,24 @@ export const SETTINGS_SECTIONS = [
     icon: <KeyboardIcon />,
     keywords: ["keys", "hotkeys", "keybindings"],
     descriptionKey: "settings.section.shortcuts.description",
+    needsWorkspace: false,
+  },
+  {
+    id: "usage",
+    titleKey: "settings.nav.usage",
+    groupKey: "settings.group.app",
+    icon: <ChartIcon />,
+    keywords: ["tokens", "statistics", "history", "streak", "usage"],
+    descriptionKey: "settings.section.usage.description",
+    needsWorkspace: false,
+  },
+  {
+    id: "about",
+    titleKey: "settings.nav.about",
+    groupKey: "settings.group.app",
+    icon: <InfoIcon />,
+    keywords: ["about", "version", "license", "github", "releases", "issues", "credits"],
+    descriptionKey: "settings.section.about.description",
     needsWorkspace: false,
   },
   {
@@ -85,13 +123,70 @@ export const SETTINGS_SECTIONS = [
     needsWorkspace: true,
   },
   {
+    id: "subagents",
+    titleKey: "settings.nav.subagents",
+    groupKey: "settings.group.agent",
+    icon: <SkillIcon />,
+    keywords: [
+      "subagents",
+      "subagent",
+      "субагенты",
+      "model",
+      "effort",
+      "parallel",
+      "delegate_research",
+      "child thread",
+    ],
+    descriptionKey: "settings.section.subagents.description",
+    needsWorkspace: true,
+  },
+  {
+    id: "behavior",
+    titleKey: "settings.nav.behavior",
+    groupKey: "settings.group.agent",
+    icon: <ChatIcon />,
+    keywords: ["behavior", "instructions", "system prompt", "custom instructions", "personality"],
+    descriptionKey: "settings.section.behavior.description",
+    needsWorkspace: false,
+  },
+  {
+    id: "adaptation",
+    titleKey: "settings.nav.adaptation",
+    groupKey: "settings.group.agent",
+    icon: <SkillIcon />,
+    keywords: ["adaptation", "lessons", "micro-skills", "learning", "мастерство", "обучение"],
+    descriptionKey: "settings.section.adaptation.description",
+    needsWorkspace: true,
+  },
+  {
     id: "mcp",
     titleKey: "settings.nav.mcp",
     groupKey: "settings.group.agent",
     icon: <ExtensionIcon />,
-    keywords: ["mcp", "mcp.json", "model context protocol", "servers", "code mode", "codemode"],
+    keywords: [
+      "mcp",
+      "mcp.json",
+      "model context protocol",
+      "servers",
+      "code mode",
+      "codemode",
+      "exposure",
+      "deferred",
+      "tool search",
+      "direct",
+      "tool exposure",
+    ],
     descriptionKey: "settings.section.mcp.description",
     needsWorkspace: true,
+  },
+  {
+    id: "diagnostics",
+    titleKey: "settings.nav.diagnostics",
+    groupKey: "settings.group.agent",
+    icon: <CheckIcon />,
+    keywords: ["diagnostics", "lifecycle", "logs", "audit", "health"],
+    descriptionKey: "settings.diagnostics.description",
+    needsWorkspace: false,
   },
 ] as const satisfies readonly SettingsSectionDefinition[];
 
@@ -99,6 +194,9 @@ export type SettingsSection = (typeof SETTINGS_SECTIONS)[number]["id"];
 
 /** Skills and extensions live in the settings nav but are their own app views. */
 export const CUSTOMIZE_SECTION_ID = "customize";
+
+/** Agent Test lives in the settings nav under Tests but is its own app view. */
+export const AGENT_TEST_SECTION_ID = "agent-test";
 
 /** The settings nav in one language: every section, then Skills and extensions. */
 export function settingsNavItems(t: Translate) {
@@ -110,6 +208,13 @@ export function settingsNavItems(t: Translate) {
       icon: section.icon,
       keywords: section.keywords,
     })),
+    {
+      id: AGENT_TEST_SECTION_ID,
+      title: t("settings.nav.agentTest"),
+      group: t("settings.group.tests"),
+      icon: <CheckIcon />,
+      keywords: ["agent test", "tests", "verification", "stages"],
+    },
     {
       id: CUSTOMIZE_SECTION_ID,
       title: t("settings.nav.customize"),

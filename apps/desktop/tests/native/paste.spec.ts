@@ -32,6 +32,11 @@ test("pastes an image from the real Electron clipboard into the composer", async
       })
       .toEqual(["image/png"]);
 
+    await window
+      .getByTestId("composer")
+      .press(process.platform === "darwin" ? "Meta+V" : "Control+V");
+    await expect(window.locator(".composer-attachment")).toHaveCount(2);
+
     await window.getByTestId("composer").fill("test with clipboard image");
     await window.getByTestId("composer").press("Enter");
     await expect(window.locator(".composer-attachment")).toHaveCount(0, { timeout: 2_000 });

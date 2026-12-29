@@ -357,6 +357,41 @@ await test("only setStoppedReplyId changes a stopped-reply mark; entry writes an
   });
 });
 
+await test("queued composer messages survive reopen and clear when the queue empties", async () => {
+  await withTempDir(async (dir) => {
+    const catalogFilePath = join(dir, "catalogs.json");
+    const queued = {
+      id: "queued-1",
+      mode: "followUp" as const,
+      text: "Run the tests after this",
+      createdAt: timestamp,
+      updatedAt: timestamp,
+    };
+    const store = new JsonCatalogStore({ catalogFilePath });
+    await store.sessions.upsertSession({ ...validSession, queuedMessages: [queued] });
+
+    const reopened = new JsonCatalogStore({ catalogFilePath });
+    assert.deepEqual(
+      (await reopened.sessions.getSession(validSession.sessionRef))?.queuedMessages,
+      [queued],
+    );
+
+    // A workspace scan does not see the queue; it must not erase it.
+    await reopened.replaceWorkspaceSessions("workspace", [validSession], {});
+    const synced = new JsonCatalogStore({ catalogFilePath });
+    assert.deepEqual((await synced.sessions.getSession(validSession.sessionRef))?.queuedMessages, [
+      queued,
+    ]);
+
+    await synced.sessions.upsertSession({ ...validSession, queuedMessages: [] });
+    const cleared = new JsonCatalogStore({ catalogFilePath });
+    assert.deepEqual(
+      (await cleared.sessions.getSession(validSession.sessionRef))?.queuedMessages,
+      [],
+    );
+  });
+});
+
 await test("a catalog that kept the stopped-reply mark on its entry still reads it", async () => {
   await withTempDir(async (dir) => {
     const catalogFilePath = join(dir, "catalogs.json");

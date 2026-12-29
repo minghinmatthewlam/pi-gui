@@ -109,6 +109,49 @@ await test("card buttons parse into the fixed action list; anything else is drop
   assert.equal(many.card.actions.length, 8);
 });
 
+await test("send and question actions parse; malformed ones are dropped", () => {
+  const item = transcriptItemFromCardEntry(
+    cardEntry({
+      title: "Ask",
+      actions: [
+        { type: "send", label: "Yes", text: "  Yes, proceed  " },
+        {
+          type: "question",
+          label: "Which approach?",
+          options: ["  Refactor it  ", "Leave it alone"],
+        },
+        { type: "send", label: "Empty", text: " " },
+        { type: "question", label: "No options", options: [] },
+        {
+          type: "question",
+          label: "Too many",
+          options: Array.from({ length: 9 }, (_, i) => `o${i}`),
+        },
+        { type: "question", label: "Blank option", options: ["ok", "  "] },
+      ],
+    }),
+  );
+  assert.ok(item.kind === "card");
+  assert.deepEqual(item.card.actions, [
+    { type: "send", label: "Yes", text: "Yes, proceed" },
+    { type: "question", label: "Which approach?", options: ["Refactor it", "Leave it alone"] },
+  ]);
+  const answered = transcriptItemFromCardEntry(
+    cardEntry({
+      title: "Which approach?",
+      selected: "  Refactor it  ",
+      actions: [{ type: "question", label: "Which approach?", options: ["Refactor it", "No"] }],
+    }),
+  );
+  assert.ok(answered.kind === "card");
+  assert.equal(answered.card.selected, "Refactor it");
+  const malformed = transcriptItemFromCardEntry(
+    cardEntry({ title: "Which approach?", selected: 7, actions: [] }),
+  );
+  assert.ok(malformed.kind === "card");
+  assert.equal(malformed.card.selected, undefined);
+});
+
 await test("a keyed card has a key-based id; a bad key is a visible error row", () => {
   const keyed = transcriptItemFromCardEntry(cardEntry({ key: "ci-main", title: "CI running" }));
   assert.ok(keyed.kind === "card");
@@ -126,7 +169,12 @@ await test("the projection keeps a keyed card where it first appeared with its l
   manager.appendCustomEntry("pi-gui.card", { key: "ci", title: "CI running" });
   const userId = manager.appendMessage({ role: "user", content: "rerun", timestamp: Date.now() });
   const otherId = manager.appendCustomEntry("pi-gui.card", { title: "Unkeyed" });
-  manager.appendCustomEntry("pi-gui.card", { key: "ci", title: "CI passed", tone: "success" });
+  manager.appendCustomEntry("pi-gui.card", {
+    key: "ci",
+    title: "CI passed",
+    tone: "success",
+    selected: "Refactor it",
+  });
   const transcript = transcriptFromSession(manager);
   assert.deepEqual(
     transcript.map((item) => [item.kind, item.id]),
@@ -140,6 +188,7 @@ await test("the projection keeps a keyed card where it first appeared with its l
   assert.ok(first?.kind === "card");
   assert.equal(first.card.title, "CI passed");
   assert.equal(first.card.tone, "success");
+  assert.equal(first.card.selected, "Refactor it");
 });
 
 await test("a card without a title is a visible custom row saying what is wrong", () => {

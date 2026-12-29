@@ -74,10 +74,13 @@ async function run(
   describeFailure: (stderr: string) => string,
 ): Promise<string> {
   options.signal.throwIfAborted();
+  const gh = options.gh ?? "gh";
+  // Test fixtures are Node scripts; Windows cannot execute their shebang directly.
+  const nodeScript = /\.[cm]?js$/i.test(gh);
   return new Promise((resolve, reject) => {
     execFile(
-      options.gh ?? "gh",
-      args,
+      nodeScript ? process.execPath : gh,
+      nodeScript ? [gh, ...args] : args,
       {
         cwd: options.cwd,
         env: { ...options.env, GH_PROMPT_DISABLED: "1", NO_COLOR: "1", GIT_OPTIONAL_LOCKS: "0" },

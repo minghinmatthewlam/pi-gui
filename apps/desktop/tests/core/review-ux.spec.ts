@@ -248,12 +248,18 @@ test("Files mode shows a file browser and reader instead of the changes reviewer
     await expect(window.getByTestId("file-editor").locator(".diff-inline")).toHaveCount(0);
     await expect(
       window.getByTestId("file-editor").getByRole("button", { name: "View source" }),
-    ).toBeVisible();
-    await window.getByTestId("file-editor").getByRole("button", { name: "View source" }).click();
-    await expect(window.getByTestId("file-workbench-preview")).toContainText("# notes");
+    ).toHaveCount(0);
+    await expect(window.locator(".file-editor__markdown")).toContainText("notes");
+    await window
+      .getByTestId("file-editor")
+      .getByTestId("file-workbench-tab")
+      .click({ button: "right" });
     await expect(
-      window.getByTestId("file-editor").getByRole("button", { name: "Open" }),
+      window
+        .getByRole("menu", { name: "File actions" })
+        .getByRole("menuitem", { name: "Show in Explorer" }),
     ).toBeVisible();
+    await window.keyboard.press("Escape");
   } finally {
     await harness.close();
   }
@@ -311,7 +317,10 @@ test("view-in-changes button on a write tool row opens the diff panel without to
   }
 });
 
-test("highlighting follows the theme when light or dark changes", async () => {
+test("highlighting stays stable when the pinned VS Code dark theme ignores variant changes", async () => {
+  // The product pins the VS Code dark appearance (settings-appearance invariant:
+  // saved variants migrate to dark, the theme set call normalizes to dark), so
+  // a variant request must not flip the document or repaint diff tokens.
   test.setTimeout(45_000);
   const { harness, window } = await launchSeeded("Review UX theme");
   try {
@@ -331,6 +340,7 @@ test("highlighting follows the theme when light or dark changes", async () => {
       document.documentElement.classList.contains("dark"),
     );
     const colorBefore = await token.evaluate((el) => getComputedStyle(el).color);
+    expect(initiallyDark).toBe(true);
 
     await window.evaluate(async (wasDark) => {
       await globalThis.window.piApp?.setThemeMode(wasDark ? "light" : "dark");
@@ -338,10 +348,40 @@ test("highlighting follows the theme when light or dark changes", async () => {
 
     await expect
       .poll(() => window.evaluate(() => document.documentElement.classList.contains("dark")))
-      .toBe(!initiallyDark);
-    await expect
-      .poll(() => token.evaluate((el) => getComputedStyle(el).color))
-      .not.toBe(colorBefore);
+      .toBe(true);
+    await expect.poll(() => token.evaluate((el) => getComputedStyle(el).color)).toBe(colorBefore);
+  } finally {
+    await harness.close();
+  }
+});
+
+test("a diff line comment is sent to the composer with its file and line", async () => {
+  test.setTimeout(45_000);
+  const { harness, window } = await launchSeeded("Review UX comments");
+  try {
+    await selectSidePanel(window, "Review");
+    const diffPanel = window.locator(".diff-panel");
+    await expect(diffPanel).toBeVisible();
+    const commentButton = diffPanel.getByTestId("review-line-comment").first();
+    // The affordance appears when its diff row is hovered.
+    await commentButton.locator("../..").hover();
+    await expect(commentButton).toBeVisible();
+    // A real pointer click: the panel refreshes in the background, so locator.click
+    // waits for stability that never comes; the coordinates are stable on hover.
+    const box = await commentButton.boundingBox();
+    if (!box) throw new Error("Comment button has no box");
+    await window.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+    const input = diffPanel.getByTestId("review-comment-input");
+    await input.fill("Проверить эту строку");
+    await input.press("Enter");
+    await expect(diffPanel.getByTestId("review-line-note").first()).toContainText(
+      "Проверить эту строку",
+    );
+    await diffPanel.getByTestId("review-send-comments").click();
+    const composer = window.getByTestId("composer");
+    await expect(composer).toHaveValue(/Review comments/);
+    await expect(composer).toHaveValue(/Проверить эту строку/);
+    await expect(composer).toHaveValue(/src\/foo\.ts|script\.py|notes\.md/);
   } finally {
     await harness.close();
   }

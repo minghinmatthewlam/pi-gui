@@ -48,6 +48,14 @@ export async function runExtensionAction(
     case "composer":
       // Nothing is sent: the renderer adds the text to the draft and the user decides.
       return { kind: "composer", text: action.text };
+    case "send":
+      // Main only checks the action's shape; the renderer sends it as a user message so the
+      // send goes through the same IPC path as typing into the composer.
+      return { kind: "send", text: action.text };
+    case "question":
+      // Never run as a whole: the renderer draws its options as "send" buttons and a free
+      // input, each of which arrives here as its own "send" action.
+      return undefined;
     case "url": {
       const url = parseExtensionUrl(action.url);
       if (!url) throw new Error("Extensions can only open https links");

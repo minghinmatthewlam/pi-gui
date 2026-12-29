@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { open, readdir, readFile } from "node:fs/promises";
+import { open, readdir, readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
 import ignore from "ignore";
@@ -46,6 +46,18 @@ export async function readWorkspaceFile(
   filePath: string,
 ): Promise<WorkspaceFilePreview> {
   const resolved = await resolveExistingWorkspacePath(workspacePath, filePath);
+  // Windows cannot open a directory as a file handle; classify it first.
+  const info = await stat(resolved);
+  if (info.isDirectory()) {
+    return {
+      path: filePath,
+      content: "",
+      truncated: false,
+      binary: true,
+      directory: true,
+      sizeBytes: info.size,
+    };
+  }
   const handle = await open(resolved, "r");
   try {
     const stats = await handle.stat();

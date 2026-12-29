@@ -1,6 +1,8 @@
 import type { MouseEvent as ReactMouseEvent, ReactNode } from "react";
 import type { AppView, WorkspaceRecord, WorktreeRecord } from "../../contracts/desktop-state";
-import { getSidePanelToggleShortcutLabel, type PiDesktopApi } from "../../contracts/ipc";
+import type { PiDesktopApi } from "../../contracts/ipc";
+import { HeaderMemory } from "./header-memory";
+import { HeaderTemperatures } from "./header-temperatures";
 import { SidePanelIcon } from "../ui/icons";
 
 interface TopbarProps {
@@ -71,28 +73,27 @@ export function Topbar({
           </>
         ) : null}
       </div>
+      <div className="topbar__health" data-testid="header-health">
+        <HeaderMemory api={api} />
+        <span className="topbar__health-divider" aria-hidden="true" />
+        <HeaderTemperatures api={api} />
+      </div>
       <div className="topbar__actions">
         {children}
         {editorControl}
         {!panelVisible ? (
-          <div className="shortcut-tooltip-wrap topbar__tooltip-wrap">
-            <button
-              type="button"
-              aria-label="Toggle side panel"
-              aria-pressed={panelVisible}
-              aria-controls="task-workbench"
-              data-testid="toggle-side-panel"
-              className={`icon-button topbar__icon${panelVisible ? " icon-button--active" : ""}`}
-              disabled={!panelAvailable}
-              onClick={onTogglePanel}
-            >
-              <SidePanelIcon />
-            </button>
-            <span className="shortcut-tooltip topbar__tooltip" role="tooltip">
-              <span>{panelVisible ? "Hide side panel" : "Show side panel"}</span>
-              <kbd>{getSidePanelToggleShortcutLabel(api.platform)}</kbd>
-            </span>
-          </div>
+          <button
+            type="button"
+            aria-label="Toggle side panel"
+            aria-pressed={panelVisible}
+            aria-controls="task-workbench"
+            data-testid="toggle-side-panel"
+            className={`icon-button topbar__icon${panelVisible ? " icon-button--active" : ""}`}
+            disabled={!panelAvailable}
+            onClick={onTogglePanel}
+          >
+            <SidePanelIcon />
+          </button>
         ) : null}
       </div>
     </header>

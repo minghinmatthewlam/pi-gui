@@ -11,6 +11,7 @@ import {
   scrollTimelineAwayFromBottom,
   getTimelineScrollMetrics,
   desktopShortcut,
+  selectSession,
 } from "../helpers/electron-app";
 
 test("long messages stay windowed and wheel scrolling preserves the visible row during streaming", async () => {
@@ -110,6 +111,45 @@ test("clicks and downward wheel at the bottom do not stop following; search uses
     const pane = await p.getByTestId("timeline-pane").boundingBox();
     expect(match!.y).toBeGreaterThanOrEqual(pane!.y);
     expect(match!.y).toBeLessThan(pane!.y + pane!.height);
+  } finally {
+    await h.close();
+  }
+});
+
+test("thread search keeps virtualization and rebinds matches after switching threads", async () => {
+  test.setTimeout(90000);
+  const h = await launchDesktop(await makeUserDataDir(), {
+    initialWorkspaces: [await makeWorkspace("viewport-search-rebind")],
+    testMode: "background",
+  });
+  try {
+    const p = await h.firstWindow();
+    const state = await p.evaluate(() => window.piApp!.getState());
+    await createSessionViaIpc(p, state.selectedWorkspaceId!, "Search source thread");
+    await seedTranscriptMessages(h, p, {
+      count: 60,
+      textFactory: (i) => `Alpha searchable row ${i}. UniqueAlphaToken.`,
+    });
+    await jumpTimelineToBottom(p);
+    await p.keyboard.press(desktopShortcut("f"));
+    const search = p.getByPlaceholder("Search thread...");
+    await expect(search).toBeVisible();
+    await search.fill("UniqueAlphaToken");
+    await expect(p.locator(".thread-search-bar__count")).toHaveText("1 / 60");
+    await expect(p.locator("mark.thread-find-active")).toBeVisible();
+    expect(await p.locator("[data-message-id]").count()).toBeLessThan(30);
+
+    await createSessionViaIpc(p, state.selectedWorkspaceId!, "Other thread");
+    await selectSession(p, "Other thread");
+    await seedTranscriptMessages(h, p, {
+      count: 5,
+      textFactory: (i) => `Beta thread row ${i}.`,
+    });
+    await expect(p.locator(".thread-search-bar__count")).toHaveText("0 results");
+    await expect(p.locator("mark.thread-find-active")).toHaveCount(0);
+    await search.fill("Beta thread row 3.");
+    await expect(p.locator(".thread-search-bar__count")).toHaveText("1 / 1");
+    await expect(p.locator("mark.thread-find-active")).toBeVisible();
   } finally {
     await h.close();
   }

@@ -10,3 +10,4 @@ Apply these rules for changes under `apps/desktop/`.
 - Don’t expose broad filesystem/process APIs through preload; add only narrow IPC needed by the renderer.
 - Prefer shared helpers over duplicating Electron test harness or IPC glue.
 - Keep composer and timeline behavior fast on hot paths; avoid full-state disk writes for keystrokes if a narrower path works.
+- Dev-only surfaces stay out of the user's UI: gate them on a narrow preload flag set from an environment variable, and cover both states in a core spec. The task diagnostics strip is one: `PI_GUI_DEV_DIAGNOSTICS=1` renders it above the composer for agent/developer inspection; without it the strip does not exist in the DOM.

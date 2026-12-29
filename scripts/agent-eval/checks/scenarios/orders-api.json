@@ -1,0 +1,44 @@
+{
+  "defaultHeaders": { "content-type": "application/json" },
+  "steps": [
+    { "kind": "request", "method": "GET", "path": "/orders", "label": "список" },
+    { "kind": "expectStatus", "status": 200 },
+    { "kind": "expectHeader", "name": "content-type", "contains": "application/json" },
+    { "kind": "expectJsonPath", "path": "items.0.id", "equals": 1 },
+    { "kind": "expectBodyAbsent", "text": "password" },
+    { "kind": "expectNoSecrets" },
+    { "kind": "expectLatency", "maxMs": 2000 },
+    { "kind": "request", "method": "GET", "path": "/orders/999", "label": "неизвестный заказ" },
+    { "kind": "expectStatus", "status": 404 },
+    { "kind": "expectJsonPath", "path": "error", "equals": "not found" },
+    {
+      "kind": "request",
+      "method": "POST",
+      "path": "/orders",
+      "body": { "amount": -5 },
+      "label": "отрицательная сумма"
+    },
+    { "kind": "expectStatus", "status": 400 },
+    { "kind": "request", "method": "POST", "path": "/orders", "body": "{", "label": "битый json" },
+    { "kind": "expectStatus", "status": 400 },
+    {
+      "kind": "request",
+      "method": "POST",
+      "path": "/orders",
+      "body": { "amount": 50 },
+      "label": "создание"
+    },
+    { "kind": "expectStatus", "status": 201 },
+    { "kind": "expectJsonPath", "path": "amount", "equals": 50 },
+    { "kind": "request", "method": "DELETE", "path": "/orders/1", "label": "неверный метод" },
+    { "kind": "expectStatus", "status": 405 },
+    {
+      "kind": "request",
+      "method": "GET",
+      "path": "/orders/..%2F..%2Fsecret",
+      "label": "обход пути"
+    },
+    { "kind": "expectStatus", "status": 404 },
+    { "kind": "expectNoSecrets" }
+  ]
+}

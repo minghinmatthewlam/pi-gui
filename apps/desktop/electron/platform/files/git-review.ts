@@ -1,4 +1,4 @@
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   chmod,
@@ -12,10 +12,12 @@ import {
   symlink,
   writeFile,
 } from "node:fs/promises";
-import { devNull, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type {
+  ChangeReviewActionResult,
   ChangeReviewFileStageResult,
+  ReviewChangeAction,
   ReviewCoverage,
   ReviewFileEntry,
   ReviewFileStatus,
@@ -24,7 +26,11 @@ import type {
   ReviewScope,
   TurnChangedFile,
 } from "../../../contracts/review";
-import { isWorkingReviewScope, reviewStageActions } from "../../../contracts/review";
+import {
+  isWorkingReviewScope,
+  reviewHunkActions,
+  reviewStageActions,
+} from "../../../contracts/review";
 import { isolatedGitEnvironment } from "./git-environment";
 
 const MAX_FILES = 2_000;
@@ -101,15 +107,96 @@ export interface GitReviewFileContent {
 
 interface GitResult {
   readonly stdout: Buffer;
+  readonly stderr: Buffer;
   readonly code: number;
   readonly truncated: boolean;
 }
 
-function git(cwd: string, args: readonly string[], maxBuffer = MAX_GIT_BYTES): Promise<GitResult> {
+const GIT_ARGS_PREFIX = [
+  "--literal-pathspecs",
+  "-c",
+  "core.fsmonitor=false",
+  "-c",
+  "core.quotepath=false",
+] as const;
+
+const GIT_UNAVAILABLE_MESSAGE =
+  "Git is not available. Install Git and make sure `git` is on PATH, then restart pi-gui.";
+
+function isMissingGit(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const candidate = error as { code?: unknown; syscall?: unknown; path?: unknown };
+  return (
+    candidate.code === "ENOENT" && (candidate.syscall === "spawn git" || candidate.path === "git")
+  );
+}
+
+function gitUnavailable(error: unknown): Error {
+  const wrapped = new Error(GIT_UNAVAILABLE_MESSAGE) as Error & {
+    code: string;
+    cause?: unknown;
+  };
+  wrapped.code = "git-unavailable";
+  wrapped.cause = error;
+  return wrapped;
+}
+
+// execFile's `input` option ends Windows git processes without an exit code (it sees a
+// signal instead), so stdin-fed commands such as `git apply -` go through spawn instead.
+function gitWithInput(
+  cwd: string,
+  args: readonly string[],
+  maxBuffer: number,
+  input: Buffer,
+): Promise<GitResult> {
+  return new Promise((done, reject) => {
+    const child = spawn("git", [...GIT_ARGS_PREFIX, ...args], {
+      cwd,
+      env: isolatedGitEnvironment(),
+      windowsHide: true,
+    });
+    const stdout: Buffer[] = [];
+    const stderr: Buffer[] = [];
+    let stdoutLength = 0;
+    let stderrLength = 0;
+    let truncated = false;
+    const timer = setTimeout(() => child.kill(), 15_000);
+    child.stdout.on("data", (chunk: Buffer) => {
+      stdoutLength += chunk.length;
+      if (stdoutLength > maxBuffer) truncated = true;
+      else stdout.push(chunk);
+    });
+    child.stderr.on("data", (chunk: Buffer) => {
+      stderrLength += chunk.length;
+      if (stderrLength > maxBuffer) truncated = true;
+      else stderr.push(chunk);
+    });
+    child.on("error", (error) => reject(isMissingGit(error) ? gitUnavailable(error) : error));
+    child.stdin.on("error", () => undefined); // A killed git may close the pipe mid-write.
+    child.stdin.end(input);
+    child.on("close", (code, signal) => {
+      clearTimeout(timer);
+      done({
+        stdout: Buffer.concat(stdout),
+        stderr: Buffer.concat(stderr),
+        code: code ?? (signal ? 1 : 0),
+        truncated,
+      });
+    });
+  });
+}
+
+function git(
+  cwd: string,
+  args: readonly string[],
+  maxBuffer = MAX_GIT_BYTES,
+  input?: Buffer,
+): Promise<GitResult> {
+  if (input !== undefined) return gitWithInput(cwd, args, maxBuffer, input);
   return new Promise((done, reject) => {
     execFile(
       "git",
-      ["--literal-pathspecs", "-c", "core.fsmonitor=false", "-c", "core.quotepath=false", ...args],
+      [...GIT_ARGS_PREFIX, ...args],
       {
         cwd,
         encoding: "buffer",
@@ -119,13 +206,13 @@ function git(cwd: string, args: readonly string[], maxBuffer = MAX_GIT_BYTES): P
       },
       (error, stdout, stderr) => {
         if (error && error.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER") {
-          done({ stdout, code: 1, truncated: true });
+          done({ stdout, stderr, code: 1, truncated: true });
         } else if (error && typeof error.code !== "number") {
-          reject(error);
+          reject(isMissingGit(error) ? gitUnavailable(error) : error);
         } else {
           const code = typeof error?.code === "number" ? error.code : 0;
           if (code > 1) reject(new Error(stderr.toString("utf8").trim() || "Git command failed."));
-          else done({ stdout, code, truncated: false });
+          else done({ stdout, stderr, code, truncated: false });
         }
       },
     );
@@ -190,6 +277,7 @@ async function readWorkingFile(
   root: string,
   path: string,
   maxBytes = MAX_CONTENT_BYTES,
+  reserve?: (bytes: number) => boolean,
 ): Promise<WorkingFile> {
   const absolute = safePath(root, path);
   // A replaced ancestor must not redirect a review read outside the checkout.
@@ -223,7 +311,7 @@ async function readWorkingFile(
         digest: "special-file",
         note: "Special file content is not supported.",
       };
-    if (before.size > maxBytes)
+    if (before.size > maxBytes || (!before.isSymbolicLink() && reserve && !reserve(before.size)))
       return {
         mode,
         digest: `large:${before.size}:${before.mtimeMs}:${before.ctimeMs}`,
@@ -235,6 +323,12 @@ async function readWorkingFile(
     const bytes = before.isSymbolicLink()
       ? Buffer.from(await readlink(absolute))
       : await readFile(absolute);
+    if (before.isSymbolicLink() && reserve && !reserve(bytes.length))
+      return {
+        mode,
+        digest: `omitted:${before.mtimeMs}:${before.ctimeMs}`,
+        note: "File content was omitted because review preparation reached its byte budget.",
+      };
     const after = await lstat(absolute);
     if (
       before.ino !== after.ino ||
@@ -471,17 +565,34 @@ export async function createGitReview(
       const counts = await workingLineCounts(checkoutPath, scope.kind, headOid, maxGitBytes);
       const files: GitReviewFile[] = [];
       let remainingBytes = MAX_PREPARATION_BYTES;
-      for (const entry of included) {
-        // Staged never shows the working tree, so it does not spend the read budget on it.
-        const working =
-          scope.kind === "staged"
-            ? undefined
-            : await readWorkingFile(
-                checkoutPath,
+      const workingFiles = new Map<string, WorkingFile>();
+      if (scope.kind !== "staged") {
+        // Reserve actual file sizes before reading. Eight concurrent reads share the
+        // same hard byte/deadline limits, including on slow Windows filesystems.
+        const reserve = (bytes: number) => {
+          if (bytes > remainingBytes) return false;
+          remainingBytes -= bytes;
+          return true;
+        };
+        for (let start = 0; start < included.length; start += 8) {
+          await Promise.all(
+            included.slice(start, start + 8).map(async (entry) => {
+              workingFiles.set(
                 entry.path,
-                Date.now() < deadline ? Math.min(remainingBytes, MAX_CONTENT_BYTES) : 0,
+                await readWorkingFile(
+                  checkoutPath,
+                  entry.path,
+                  Date.now() < deadline ? MAX_CONTENT_BYTES : 0,
+                  reserve,
+                ),
               );
-        remainingBytes -= working?.bytes?.length ?? 0;
+            }),
+          );
+        }
+      }
+      for (const entry of included) {
+        const working = workingFiles.get(entry.path);
+        workingFiles.delete(entry.path);
         const source: FileSource = {
           base: baseBlobs.get(entry.previousPath ?? entry.path)?.[0],
           index: indexBlobs.get(entry.path) ?? [],
@@ -963,7 +1074,8 @@ async function readPatch(
   const scratch = await mkdtemp(join(tmpdir(), "pi-gui-review-"));
   try {
     const materialize = async (side: string, name: string, file: WorkingFile) => {
-      if (file.mode === "missing") return devNull;
+      // Git uses its portable /dev/null sentinel even on Windows, not Node's \\.\nul device path.
+      if (file.mode === "missing") return "/dev/null";
       const relative = `${side}/${name}`;
       const target = safePath(scratch, relative);
       await mkdir(dirname(target), { recursive: true });
@@ -992,7 +1104,7 @@ async function readPatch(
       notes.push("Binary file contents are not rendered; the patch reports whether they differ.");
     return { patch, coverage: notes.length ? partial(...notes) : COMPLETE };
   } finally {
-    await rm(scratch, { recursive: true, force: true });
+    await rm(scratch, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 });
   }
 }
 
@@ -1006,31 +1118,8 @@ export async function readGitReviewFile(
   const stale = await checkGitReviewFileCurrent(snapshot, fileId);
   if (stale) return stale;
   try {
-    const { scope, checkoutPath } = snapshot;
-    const readIndex = () =>
-      readBlob(
-        checkoutPath,
-        file.source.index.find((blob) => blob.stage === 0),
-      );
-    const readWorking = async () =>
-      file.source.working?.note ? file.source.working : readWorkingFile(checkoutPath, file.path);
-    // A conflict has no single index side. Uncommitted and Unstaged show HEAD → working tree;
-    // Staged never reads the working tree, so it shows only the summary of index stages.
-    const side = file.conflicted && isWorkingReviewScope(scope) ? "uncommitted" : scope.kind;
-    const conflictedStaged = file.conflicted && scope.kind === "staged";
-    const beforePath = side === "unstaged" ? file.path : (file.previousPath ?? file.path);
-    const { patch, coverage } = conflictedStaged
-      ? { patch: "", coverage: COMPLETE }
-      : await readPatch(
-          file.path,
-          beforePath,
-          side === "unstaged" ? await readIndex() : await readBlob(checkoutPath, file.source.base),
-          side === "staged"
-            ? await readIndex()
-            : side === "uncommitted" || side === "unstaged"
-              ? await readWorking()
-              : await readBlob(checkoutPath, file.source.head),
-        );
+    const { scope } = snapshot;
+    const { patch, coverage } = await displayedGitReviewPatch(snapshot, file);
     let summary: string | undefined;
     if (file.conflicted) {
       summary = `Unmerged index stages: ${file.source.index.map((blob) => `${blob.stage === 1 ? "base" : blob.stage === 2 ? "ours" : "theirs"} ${blob.oid}`).join("; ")}. Resolve the conflict before staging through review.`;
@@ -1115,6 +1204,381 @@ export async function changeGitReviewFileStage(
     return issue(
       "failed",
       "stage-failed",
+      error instanceof Error ? error.message : "The index could not be changed.",
+    );
+  }
+}
+
+/**
+ * The patch a comparison displays for one file: HEAD → working tree (Uncommitted),
+ * HEAD → index (Staged) or index → working tree (Unstaged). Hunk actions derive
+ * their patch from the same sides, so a hunk index means the same thing in the UI
+ * and when the hunk is applied.
+ */
+async function displayedGitReviewPatch(
+  snapshot: GitReviewSnapshot,
+  file: GitReviewFile,
+): Promise<Patch> {
+  const { scope, checkoutPath } = snapshot;
+  const readIndex = () =>
+    readBlob(
+      checkoutPath,
+      file.source.index.find((blob) => blob.stage === 0),
+    );
+  const readWorking = async () =>
+    file.source.working?.note ? file.source.working : readWorkingFile(checkoutPath, file.path);
+  // A conflict has no single index side. Uncommitted and Unstaged show HEAD → working tree;
+  // Staged never reads the working tree, so it shows only the summary of index stages.
+  const side = file.conflicted && isWorkingReviewScope(scope) ? "uncommitted" : scope.kind;
+  if (file.conflicted && scope.kind === "staged") return { patch: "", coverage: COMPLETE };
+  const beforePath = side === "unstaged" ? file.path : (file.previousPath ?? file.path);
+  return readPatch(
+    file.path,
+    beforePath,
+    side === "unstaged" ? await readIndex() : await readBlob(checkoutPath, file.source.base),
+    side === "staged"
+      ? await readIndex()
+      : side === "uncommitted" || side === "unstaged"
+        ? await readWorking()
+        : await readBlob(checkoutPath, file.source.head),
+  );
+}
+
+export interface GitReviewHunk {
+  /** A self-contained patch: the file headers plus this hunk only. */
+  readonly patch: string;
+  /** The `@@ … @@` header line. */
+  readonly header: string;
+}
+
+/**
+ * Split a Git patch into per-hunk patches. Each keeps the patch's `---`/`+++`
+ * headers so `git apply` can accept one hunk on its own. Binary patches yield
+ * no hunks.
+ */
+export function splitGitReviewHunks(patch: string): readonly GitReviewHunk[] {
+  const lines = patch.split("\n");
+  const hunks: GitReviewHunk[] = [];
+  let preamble: string[] = [];
+  let current: string[] | null = null;
+  const flush = () => {
+    if (!current) return;
+    hunks.push({
+      patch: [...preamble, ...current].join("\n") + "\n",
+      header: current[0]!,
+    });
+    current = null;
+  };
+  for (const line of lines) {
+    if (line.startsWith("@@")) {
+      flush();
+      current = [line];
+    } else if (current && line.startsWith("diff --git ")) {
+      // The next file's header ends this hunk; its headers start a new preamble.
+      flush();
+      preamble = [];
+    } else if (current) {
+      current.push(line);
+    } else if (!line.startsWith("diff --git ") && !line.startsWith("index ")) {
+      preamble.push(line);
+    }
+  }
+  flush();
+  return hunks;
+}
+
+async function applyGitReviewPatch(
+  cwd: string,
+  patch: string,
+  extraArgs: readonly string[] = [],
+): Promise<void> {
+  const result = await git(
+    cwd,
+    ["apply", "--whitespace=nowarn", ...extraArgs, "-"],
+    MAX_PREPARATION_BYTES,
+    Buffer.from(patch, "utf8"),
+  );
+  if (result.code !== 0 || result.truncated)
+    throw new Error(
+      result.stderr.toString("utf8").trim() || "The change does not apply to the current file.",
+    );
+}
+
+function hasIndexContent(file: GitReviewFile): boolean {
+  return file.source.index.some((blob) => blob.stage === 0);
+}
+
+function unsupportedReviewFile(file: GitReviewFile): boolean {
+  return (
+    file.conflicted ||
+    Boolean(file.source.working?.note) ||
+    file.source.base?.mode === "160000" ||
+    file.source.index.some((blob) => blob.mode === "160000")
+  );
+}
+
+/** Stage, unstage or discard the changes of one hunk of one file. */
+export async function changeGitReviewHunk(
+  snapshot: GitReviewSnapshot,
+  fileId: string,
+  hunkIndex: number,
+  action: ReviewChangeAction,
+): Promise<ChangeReviewActionResult> {
+  if (!isWorkingReviewScope(snapshot.scope))
+    return issue(
+      "unavailable",
+      "immutable-comparison",
+      "Only Uncommitted, Staged and Unstaged review can change a single hunk.",
+    );
+  if (!reviewHunkActions(snapshot.scope).includes(action))
+    return issue(
+      "unavailable",
+      "unseen-hunk-change",
+      "This comparison does not show the side the hunk action would change.",
+    );
+  const file = snapshot.files.find((entry) => entry.id === fileId);
+  if (!file)
+    return issue("unavailable", "missing-file", "This file does not belong to the review.");
+  if (unsupportedReviewFile(file))
+    return issue(
+      "unavailable",
+      "unsupported-staging",
+      "Resolve this file's conflict or incomplete coverage before changing hunks through review.",
+    );
+  const stale = await checkGitReviewFileCurrent(snapshot, fileId);
+  if (stale) return stale;
+  let hunk: GitReviewHunk | undefined;
+  try {
+    hunk = splitGitReviewHunks((await displayedGitReviewPatch(snapshot, file)).patch)[hunkIndex];
+  } catch (error) {
+    return issue(
+      "failed",
+      "file-review-failed",
+      error instanceof Error ? error.message : "The patch could not be read.",
+    );
+  }
+  if (!hunk)
+    return issue(
+      "unavailable",
+      "missing-hunk",
+      "This hunk is no longer part of the comparison. Refresh the review.",
+    );
+  const cwd = snapshot.checkoutPath;
+  try {
+    if (action === "stage") {
+      // A brand-new file has no index entry; intent-to-add lets Git stage one hunk of it.
+      if (!hasIndexContent(file)) await gitText(cwd, ["add", "--intent-to-add", "--", file.path]);
+      await applyGitReviewPatch(cwd, hunk.patch, ["--cached"]);
+    } else if (action === "unstage") {
+      try {
+        await applyGitReviewPatch(cwd, hunk.patch, ["--cached", "--reverse"]);
+      } catch (error) {
+        if (snapshot.scope.kind === "uncommitted" && !file.hasStagedChanges)
+          return issue(
+            "unavailable",
+            "hunk-not-staged",
+            "This hunk is not staged, so there is nothing to unstage.",
+          );
+        throw error;
+      }
+    } else if (snapshot.scope.kind === "staged") {
+      // Staged reverts the index side; the working tree keeps the change.
+      await applyGitReviewPatch(cwd, hunk.patch, ["--cached", "--reverse"]);
+    } else {
+      // The hunk disappears from both sides. A hunk that was never staged only
+      // needs the working tree, so the index side is best-effort there.
+      if (snapshot.scope.kind === "uncommitted") {
+        try {
+          await applyGitReviewPatch(cwd, hunk.patch, ["--cached", "--reverse"]);
+        } catch {
+          // Not staged; nothing to remove from the index.
+        }
+      }
+      await applyGitReviewPatch(cwd, hunk.patch, ["--reverse"]);
+    }
+    return { state: "applied" };
+  } catch (error) {
+    return issue(
+      "failed",
+      "hunk-change-failed",
+      error instanceof Error ? error.message : "The hunk could not be changed.",
+    );
+  }
+}
+
+/** Discard one file's changes: the working-tree edits in Unstaged, everything else down to HEAD. */
+async function revertGitReviewFile(
+  snapshot: GitReviewSnapshot,
+  file: GitReviewFile,
+): Promise<void> {
+  const cwd = snapshot.checkoutPath;
+  if (snapshot.scope.kind === "unstaged" && hasIndexContent(file)) {
+    // Discard only the working-tree edits: restore the file from the index.
+    await gitText(cwd, ["restore", "--worktree", "--", file.path]);
+    return;
+  }
+  const paths = [...new Set([file.path, ...(file.previousPath ? [file.previousPath] : [])])];
+  const committed =
+    snapshot.headOid !== null && file.status !== "untracked" && file.status !== "added";
+  if (committed && file.previousPath && (file.status === "renamed" || file.status === "copied")) {
+    // HEAD knows the old path only; restoring the pair in one call would fail on the new path.
+    await gitText(cwd, [
+      "restore",
+      "--source",
+      snapshot.headOid as string,
+      "--staged",
+      "--worktree",
+      "--",
+      file.previousPath,
+    ]);
+    await gitText(cwd, [
+      "rm",
+      "--cached",
+      "--ignore-unmatch",
+      "--force",
+      "--quiet",
+      "--",
+      file.path,
+    ]);
+    await rm(safePath(cwd, file.path), { force: true });
+    return;
+  }
+  if (committed) {
+    await gitText(cwd, [
+      "restore",
+      "--source",
+      snapshot.headOid as string,
+      "--staged",
+      "--worktree",
+      "--",
+      ...paths,
+    ]);
+    return;
+  }
+  // A new file has no committed side: remove it from the index and the working tree.
+  await gitText(cwd, ["rm", "--cached", "--ignore-unmatch", "--force", "--quiet", "--", ...paths]);
+  await rm(safePath(cwd, file.path), { force: true });
+}
+
+/** Discard one file's changes for the comparison's scope. */
+export async function changeGitReviewFileRevert(
+  snapshot: GitReviewSnapshot,
+  fileId: string,
+): Promise<ChangeReviewActionResult> {
+  if (!isWorkingReviewScope(snapshot.scope))
+    return issue(
+      "unavailable",
+      "immutable-comparison",
+      "Only Uncommitted, Staged and Unstaged review can discard changes.",
+    );
+  const file = snapshot.files.find((entry) => entry.id === fileId);
+  if (!file)
+    return issue("unavailable", "missing-file", "This file does not belong to the review.");
+  if (unsupportedReviewFile(file))
+    return issue(
+      "unavailable",
+      "unsupported-revert",
+      "Resolve this file's conflict or incomplete coverage before discarding it through review.",
+    );
+  const stale = await checkGitReviewFileCurrent(snapshot, fileId);
+  if (stale) return stale;
+  try {
+    await revertGitReviewFile(snapshot, file);
+    return { state: "applied" };
+  } catch (error) {
+    return issue(
+      "failed",
+      "revert-failed",
+      error instanceof Error ? error.message : "The changes could not be discarded.",
+    );
+  }
+}
+
+/** Pathspec chunks that stay under Windows' command-line limit. */
+function chunkPathspecs(paths: readonly string[]): readonly (readonly string[])[] {
+  const chunks: string[][] = [];
+  let current: string[] = [];
+  let bytes = 0;
+  for (const path of paths) {
+    if (current.length && bytes + path.length + 1 > MAX_PATHSPEC_BYTES) {
+      chunks.push(current);
+      current = [];
+      bytes = 0;
+    }
+    current.push(path);
+    bytes += path.length + 1;
+  }
+  if (current.length) chunks.push(current);
+  return chunks;
+}
+
+/** Stage, unstage or revert every file of a working comparison at once. */
+export async function changeGitReviewWhole(
+  snapshot: GitReviewSnapshot,
+  action: ReviewChangeAction,
+): Promise<ChangeReviewActionResult> {
+  if (!isWorkingReviewScope(snapshot.scope))
+    return issue(
+      "unavailable",
+      "immutable-comparison",
+      "Only Uncommitted, Staged and Unstaged review can change the whole comparison.",
+    );
+  if (action !== "revert" && !reviewStageActions(snapshot.scope).includes(action))
+    return issue(
+      "unavailable",
+      "unseen-stage-change",
+      action === "stage"
+        ? "Staged review cannot stage working-tree edits it does not show."
+        : "Unstaged review cannot unstage index changes it does not show.",
+    );
+  if (!snapshot.files.length) return { state: "applied" };
+  const cwd = snapshot.checkoutPath;
+  if (action === "revert") {
+    const failures: string[] = [];
+    for (const file of snapshot.files) {
+      try {
+        await revertGitReviewFile(snapshot, file);
+      } catch (error) {
+        failures.push(`${file.path}: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
+    return failures.length
+      ? issue(
+          "failed",
+          "revert-failed",
+          `${failures.length} of ${snapshot.files.length} files could not be discarded. ${failures.slice(0, 3).join(" ")}`,
+        )
+      : { state: "applied" };
+  }
+  try {
+    if (action === "stage") {
+      // `git add` also stages deletions; a staged rename keeps its index pair.
+      const paths = snapshot.files.map((file) => file.path);
+      for (const chunk of chunkPathspecs(paths))
+        await gitText(cwd, ["add", "--force", "--", ...chunk]);
+    } else {
+      const paths = [
+        ...new Set(
+          snapshot.files.flatMap((file) => [
+            file.path,
+            ...(file.previousPath ? [file.previousPath] : []),
+          ]),
+        ),
+      ];
+      for (const chunk of chunkPathspecs(paths)) {
+        await gitText(
+          cwd,
+          snapshot.headOid
+            ? ["reset", "--quiet", snapshot.headOid, "--", ...chunk]
+            : ["rm", "--cached", "--ignore-unmatch", "--force", "--quiet", "--", ...chunk],
+        );
+      }
+    }
+    return { state: "applied" };
+  } catch (error) {
+    return issue(
+      "failed",
+      action === "stage" ? "stage-failed" : "unstage-failed",
       error instanceof Error ? error.message : "The index could not be changed.",
     );
   }

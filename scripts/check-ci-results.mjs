@@ -4,6 +4,7 @@ export const requiredJobs = [
   "typecheck",
   "website-build",
   "desktop-core",
+  "desktop-windows-smoke",
   "desktop-package-linux",
   "desktop-package-windows",
 ];

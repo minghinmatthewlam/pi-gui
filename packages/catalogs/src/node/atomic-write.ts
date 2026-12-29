@@ -1,11 +1,13 @@
 import { randomBytes } from "node:crypto";
 import { mkdir, open, rename, rm } from "node:fs/promises";
 import { dirname } from "node:path";
+import { setTimeout } from "node:timers/promises";
 
 /** Suffix of the transient files writeFileAtomic creates before renaming into place. */
 export const TMP_SUFFIX = ".tmp";
 
 let tmpCounter = 0;
+const pendingWrites = new Map<string, Promise<void>>();
 
 /**
  * Write `data` to `filePath` durably. A concurrent reader or a crash at any
@@ -20,6 +22,37 @@ let tmpCounter = 0;
  *   loss, not just the temp file's data blocks.
  */
 export async function writeFileAtomic(filePath: string, data: string | Uint8Array): Promise<void> {
+  const previous = pendingWrites.get(filePath) ?? Promise.resolve();
+  const next = previous.catch(() => undefined).then(() => writeFileAtomicNow(filePath, data));
+  pendingWrites.set(filePath, next);
+  try {
+    await next;
+  } finally {
+    if (pendingWrites.get(filePath) === next) pendingWrites.delete(filePath);
+  }
+}
+
+/** Replace without unlinking the destination, including transient Windows sharing violations. */
+export async function renameFileAtomic(source: string, target: string): Promise<void> {
+  const deadline = Date.now() + 550;
+  for (;;) {
+    try {
+      await rename(source, target);
+      return;
+    } catch (error) {
+      const code = error && typeof error === "object" && "code" in error ? error.code : undefined;
+      if (
+        process.platform !== "win32" ||
+        Date.now() >= deadline ||
+        !["EPERM", "EBUSY", "EACCES", "EEXIST"].includes(String(code))
+      )
+        throw error;
+      await setTimeout(1);
+    }
+  }
+}
+
+async function writeFileAtomicNow(filePath: string, data: string | Uint8Array): Promise<void> {
   const dir = dirname(filePath);
   await mkdir(dir, { recursive: true });
 
@@ -38,7 +71,7 @@ export async function writeFileAtomic(filePath: string, data: string | Uint8Arra
   }
 
   try {
-    await rename(tmpPath, filePath);
+    await renameFileAtomic(tmpPath, filePath);
   } catch (error) {
     await rm(tmpPath, { force: true }).catch(() => {});
     throw error;

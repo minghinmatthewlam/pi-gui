@@ -1,7 +1,7 @@
 import type { ITheme } from "@xterm/xterm";
 import { mix } from "../../../contracts/theme";
 import type { ActiveTheme } from "../../ui/active-theme";
-import { syntaxThemes } from "../../ui/syntax-highlight";
+import { syntaxThemes } from "../../ui/syntax-themes";
 
 const ANSI_NAMES = ["Black", "Red", "Green", "Yellow", "Blue", "Magenta", "Cyan", "White"] as const;
 

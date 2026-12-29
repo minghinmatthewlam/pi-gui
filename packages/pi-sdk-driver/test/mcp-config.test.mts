@@ -8,6 +8,8 @@ import {
   listMcpServers,
   removeMcpServer,
   setMcpServerEnabled,
+  setMcpServerExposure,
+  setMcpToolExposure,
 } from "../dist/mcp-config.js";
 
 function setup() {
@@ -160,6 +162,161 @@ await test("listing returns no secrets and marks project servers", () => {
   setMcpServerEnabled({ agentDir, cwd }, "project", "project", false);
   assert.deepEqual(readJson(join(cwd, ".pi", "mcp.json")), {
     mcpServers: { project: { command: "./run", enabled: false } },
+  });
+});
+
+await test("exposure is listed and editable without losing hidden settings or field order", () => {
+  const { agentDir, cwd, globalPath } = setup();
+  writeFileSync(
+    globalPath,
+    JSON.stringify(
+      {
+        mcpServers: {
+          sprite: {
+            command: "node",
+            args: ["server.mjs"],
+            env: { SECRET: "s3cret" },
+            description: "Pixel art tools",
+            exposure: "codemode",
+            toolExposure: { preflight: "direct", look: "direct", ignored: "bogus" },
+          },
+        },
+      },
+      null,
+      2,
+    ),
+  );
+  const first = listMcpServers({ agentDir, cwd });
+  assert.deepEqual(first.errors, []);
+  assert.equal(first.servers[0]?.exposure, "codemode");
+  assert.deepEqual(first.servers[0]?.toolExposure, { preflight: "direct", look: "direct" });
+  assert.doesNotMatch(JSON.stringify(first), /s3cret/);
+
+  setMcpServerExposure({ agentDir, cwd }, "global", "sprite", "deferred");
+  const saved = readJson(globalPath) as {
+    mcpServers: { sprite: Record<string, unknown> };
+  };
+  assert.equal(saved.mcpServers.sprite.exposure, "deferred");
+  assert.deepEqual(saved.mcpServers.sprite.env, { SECRET: "s3cret" });
+  assert.deepEqual(saved.mcpServers.sprite.toolExposure, {
+    preflight: "direct",
+    look: "direct",
+    ignored: "bogus",
+  });
+  assert.equal(listMcpServers({ agentDir, cwd }).servers[0]?.exposure, "deferred");
+
+  assert.throws(
+    () => setMcpServerExposure({ agentDir, cwd }, "global", "sprite", "bogus" as never),
+    /Invalid MCP exposure/,
+  );
+  assert.throws(
+    () => setMcpServerExposure({ agentDir, cwd }, "global", "missing", "direct"),
+    /does not define MCP server/,
+  );
+});
+
+await test("per-tool exposure overrides persist, update and clear without touching other fields", () => {
+  const { agentDir, cwd, globalPath } = setup();
+  const original = {
+    autoEnableCodemode: false,
+    mcpServers: {
+      sprite: {
+        command: "node",
+        args: ["server.mjs"],
+        env: { SECRET: "s3cret" },
+        description: "Pixel art tools",
+        exposure: "deferred",
+        toolExposure: { preflight: "direct", "look_*": "codemode" },
+      },
+    },
+  };
+  writeFileSync(globalPath, `${JSON.stringify(original, null, 2)}\n`);
+
+  setMcpToolExposure({ agentDir, cwd }, "global", "sprite", "write_marker", "hidden");
+  assert.deepEqual(readJson(globalPath), {
+    ...original,
+    mcpServers: {
+      sprite: {
+        ...original.mcpServers.sprite,
+        toolExposure: {
+          preflight: "direct",
+          "look_*": "codemode",
+          write_marker: "hidden",
+        },
+      },
+    },
+  });
+  assert.deepEqual(listMcpServers({ agentDir, cwd }).servers[0]?.toolExposure, {
+    preflight: "direct",
+    "look_*": "codemode",
+    write_marker: "hidden",
+  });
+
+  setMcpToolExposure({ agentDir, cwd }, "global", "sprite", "preflight", "codemode");
+  setMcpToolExposure({ agentDir, cwd }, "global", "sprite", "look_*", null);
+  setMcpToolExposure({ agentDir, cwd }, "global", "sprite", "write_marker", null);
+  assert.deepEqual(readJson(globalPath), {
+    ...original,
+    mcpServers: {
+      sprite: {
+        ...original.mcpServers.sprite,
+        toolExposure: { preflight: "codemode" },
+      },
+    },
+  });
+  setMcpToolExposure({ agentDir, cwd }, "global", "sprite", "preflight", null);
+  assert.deepEqual(readJson(globalPath), {
+    ...original,
+    mcpServers: {
+      sprite: {
+        command: "node",
+        args: ["server.mjs"],
+        env: { SECRET: "s3cret" },
+        description: "Pixel art tools",
+        exposure: "deferred",
+      },
+    },
+  });
+  assert.equal(
+    "toolExposure" in
+      (readJson(globalPath) as { mcpServers: { sprite: Record<string, unknown> } }).mcpServers
+        .sprite,
+    false,
+    "clearing the last override removes the empty toolExposure map",
+  );
+
+  assert.throws(
+    () => setMcpToolExposure({ agentDir, cwd }, "global", "sprite", " ", "direct"),
+    /must not be empty/,
+  );
+  assert.throws(
+    () => setMcpToolExposure({ agentDir, cwd }, "global", "sprite", "x".repeat(129), "direct"),
+    /1-128 characters/,
+  );
+  assert.throws(
+    () => setMcpToolExposure({ agentDir, cwd }, "global", "sprite", "bad\u0000name", "direct"),
+    /control characters/,
+  );
+  assert.throws(
+    () =>
+      setMcpToolExposure({ agentDir, cwd }, "global", "sprite", "write_marker", "bogus" as never),
+    /Invalid MCP exposure/,
+  );
+  assert.throws(
+    () => setMcpToolExposure({ agentDir, cwd }, "global", "missing", "write_marker", "direct"),
+    /does not define MCP server/,
+  );
+
+  mkdirSync(join(cwd, ".pi"), { recursive: true });
+  writeFileSync(
+    join(cwd, ".pi", "mcp.json"),
+    JSON.stringify({ mcpServers: { local: { command: "node", exposure: "direct" } } }),
+  );
+  setMcpToolExposure({ agentDir, cwd }, "project", "local", "quiet_*", "hidden");
+  assert.deepEqual(readJson(join(cwd, ".pi", "mcp.json")), {
+    mcpServers: {
+      local: { command: "node", exposure: "direct", toolExposure: { "quiet_*": "hidden" } },
+    },
   });
 });
 

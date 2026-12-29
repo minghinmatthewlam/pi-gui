@@ -115,7 +115,7 @@ test("switches between app-global and per-repo model scope while worktrees inher
     await expect(window.getByTestId("new-thread-composer")).toHaveCount(0);
 
     await selectComposerModel(window, "GPT-4 Turbo");
-    await expect(window.getByRole("button", { name: "openai:gpt-4-turbo" }).first()).toBeVisible();
+    await expect(window.getByRole("button", { name: "gpt-4-turbo" }).first()).toBeVisible();
 
     await openSettings(window);
     await openSettingsSection(window, "Models");
@@ -130,7 +130,7 @@ test("switches between app-global and per-repo model scope while worktrees inher
     await expect(window.getByLabel("Default model", { exact: true })).toHaveValue("openai:gpt-5");
 
     await window.getByRole("button", { name: "Back to app", exact: true }).click();
-    await expect(window.getByRole("button", { name: "openai:gpt-4-turbo" }).first()).toBeVisible();
+    await expect(window.getByRole("button", { name: "gpt-4-turbo" }).first()).toBeVisible();
     await expectComposerModelOptions(window, {
       visibleModelLabels: ["GPT-5", "GPT-4 Turbo"],
       hiddenModelLabels: ["GPT-4o"],
@@ -193,7 +193,7 @@ async function expectComposerModelState(
   },
 ): Promise<void> {
   await expect(
-    window.getByRole("button", { name: expectations.activeModel }).first(),
+    window.getByRole("button", { name: expectations.activeModel.replace(/^[^:]+:/, "") }).first(),
   ).toBeVisible();
   await expectModelOptions(window, ".composer__bar", expectations);
 }
@@ -217,7 +217,7 @@ async function expectNewThreadModelState(
   },
 ): Promise<void> {
   await expect(
-    window.getByRole("button", { name: expectations.activeModel }).first(),
+    window.getByRole("button", { name: expectations.activeModel.replace(/^[^:]+:/, "") }).first(),
   ).toBeVisible();
   await expectModelOptions(window, ".new-thread__hint", expectations);
 }
@@ -233,7 +233,9 @@ async function expectModelOptions(
   const scope = window.locator(scopeSelector).first();
   const badge = scope.locator(".model-selector__badge").first();
   await badge.click();
-  const dropdown = scope.locator(".model-selector__dropdown").first();
+  const panelModel = scope.getByTestId("effort-panel-model");
+  if ((await panelModel.count()) > 0) await panelModel.click();
+  const dropdown = scope.locator(".model-selector__dropdown:not(.effort-panel)").first();
   await expect(dropdown).toBeVisible();
   for (const label of expectations.visibleModelLabels) {
     await expect(dropdown).toContainText(label);
@@ -248,7 +250,11 @@ async function expectModelOptions(
 async function selectComposerModel(window: Page, label: string): Promise<void> {
   const badge = window.locator(".composer__bar .model-selector__badge").first();
   await badge.click();
-  const dropdown = window.locator(".composer__bar .model-selector__dropdown").first();
+  const panelModel = window.locator(".composer__bar").getByTestId("effort-panel-model");
+  if ((await panelModel.count()) > 0) await panelModel.click();
+  const dropdown = window
+    .locator(".composer__bar .model-selector__dropdown:not(.effort-panel)")
+    .first();
   await expect(dropdown).toBeVisible();
   await dropdown.getByRole("button", { name: new RegExp(label, "i") }).click();
 }

@@ -20,6 +20,18 @@ export type SessionTranscriptAttachment =
 
 export type SessionTranscriptRole = "user" | "assistant" | "branchSummary" | "compactionSummary";
 
+export interface AssistantResponseDetails {
+  readonly model?: string;
+  readonly stopReason?: string;
+  readonly durationMs?: number;
+  readonly firstChunkMs?: number;
+  readonly reports?: number;
+  readonly toolCount?: number;
+  readonly input?: number;
+  readonly output?: number;
+  readonly cacheRead?: number;
+}
+
 export interface SessionTranscriptMessage {
   readonly kind: "message";
   readonly role: SessionTranscriptRole;
@@ -29,6 +41,9 @@ export interface SessionTranscriptMessage {
   readonly id: string;
   /** Authoritative persisted entry identity; a live display row can retain its own id. */
   readonly sourceMessageId?: string;
+  readonly response?: AssistantResponseDetails;
+  /** Display-only counts. Summary size is an estimate, excluding retained messages. */
+  readonly compaction?: { readonly tokensBefore: number; readonly summaryTokens: number };
 }
 
 export interface SessionTranscriptToolCall {
@@ -65,6 +80,11 @@ export type ExtensionCardTone = "neutral" | "success" | "warning" | "error";
 export interface ExtensionCardRow {
   readonly label: string;
   readonly value: string;
+  /**
+   * Structural role of the row, so the UI does not have to match label text. "next" and "stage"
+   * rows are progress metadata that stays hidden by default on a checklist card.
+   */
+  readonly kind?: "criterion" | "stage" | "next";
 }
 
 /**
@@ -82,6 +102,8 @@ export interface ExtensionCard {
   readonly tone: ExtensionCardTone;
   readonly rows: readonly ExtensionCardRow[];
   readonly actions: readonly ExtensionAction[];
+  /** Answer already chosen for a question card; the card is shown as a compact record. */
+  readonly selected?: string;
 }
 
 export interface SessionTranscriptCard {
@@ -134,4 +156,25 @@ export function isCardEntryItem(item: SessionTranscriptItem): boolean {
       (item.customType === EXTENSION_CARD_CUSTOM_TYPE ||
         item.customType === EXTENSION_PIN_CUSTOM_TYPE))
   );
+}
+
+export function accumulateResponseUsage(
+  previous: AssistantResponseDetails | undefined,
+  current: AssistantResponseDetails,
+): AssistantResponseDetails {
+  const total = (left?: number, right?: number) =>
+    left === undefined && right === undefined ? undefined : (left ?? 0) + (right ?? 0);
+  const input = total(previous?.input, current.input);
+  const output = total(previous?.output, current.output);
+  const cacheRead = total(previous?.cacheRead, current.cacheRead);
+  const reports = total(previous?.reports, current.reports);
+  const toolCount = total(previous?.toolCount, current.toolCount);
+  return {
+    ...current,
+    ...(input !== undefined ? { input } : {}),
+    ...(output !== undefined ? { output } : {}),
+    ...(cacheRead !== undefined ? { cacheRead } : {}),
+    ...(reports !== undefined ? { reports } : {}),
+    ...(toolCount !== undefined ? { toolCount } : {}),
+  };
 }

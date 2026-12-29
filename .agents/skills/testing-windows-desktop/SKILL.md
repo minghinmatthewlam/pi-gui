@@ -14,8 +14,8 @@ description: End-to-end test the pi-gui Electron desktop app on Windows. Use whe
 
 ## What renders where
 
-- Empty state: sidebar (New thread / Threads / Skills / Extensions / Settings) + "Open a folder to start".
-- Navigation (Settings / Skills / Threads) is a good cheap proof the renderer is interactive.
+- Empty state: sidebar (New thread / Scheduled / Threads; footer Agent Test / Settings) + "Open a folder to begin".
+- Navigation (Settings / Threads; Skills and Extensions through the command palette) is a good cheap proof the renderer is interactive.
 
 ## Integrated terminal (node-pty / ConPTY) — IMPORTANT gotcha
 

@@ -87,6 +87,15 @@ test("each button action runs its one operation", async () => {
   expect(
     await runExtensionAction(host, target, { type: "composer", label: "Ask", text: "Fix it" }),
   ).toEqual({ kind: "composer", text: "Fix it" });
+  // A question card's option click arrives as a send action; main hands back the send effect
+  // the renderer submits as the user's message.
+  expect(
+    await runExtensionAction(host, target, {
+      type: "send",
+      label: "Yes",
+      text: "Yes, proceed",
+    }),
+  ).toEqual({ kind: "send", text: "Yes, proceed" });
   expect(
     await runExtensionAction(host, target, {
       type: "url",

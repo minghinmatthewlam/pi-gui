@@ -21,7 +21,9 @@ export type ComposerSlashCommandKind =
   | "login"
   | "logout"
   | "settings"
-  | "scoped-models";
+  | "scoped-models"
+  | "skill"
+  | "review";
 
 export interface ComposerSlashCommand {
   readonly id: string;
@@ -169,6 +171,27 @@ const HOST_ACTION_SLASH_COMMANDS: readonly ComposerSlashCommand[] = [
     section: "host",
   },
   {
+    id: "host:review",
+    kind: "review",
+    command: "/review",
+    template: "/review",
+    title: "Review",
+    description: "Open the Review tab to compare this thread's changes",
+    submitMode: "immediate",
+    section: "host",
+  },
+  {
+    id: "host:skill",
+    kind: "skill",
+    command: "/skill",
+    template:
+      "Create a reusable skill from this thread. Review the completed steps, the files and commands used, and the checks that passed. Write .pi/skills/<short-name>/SKILL.md with YAML frontmatter (name, description), when to use it, required inputs, numbered steps, and how to verify the result. Replace one-off paths and values with placeholders; never include secrets. Ask me for the skill name if it is unclear.",
+    title: "Save as skill",
+    description: "Draft a reusable SKILL.md from this thread",
+    submitMode: "prefill",
+    section: "host",
+  },
+  {
     id: "host:compact",
     kind: "compact",
     command: "/compact",
@@ -217,6 +240,51 @@ export const THINKING_OPTIONS: readonly ComposerSlashOption[] = [
     description: "Maximum reasoning depth for supported models",
   },
 ] as const;
+
+const EFFORT_COPY: Readonly<Record<string, ComposerSlashOption>> = {
+  off: { value: "off", label: "Off", description: "No reasoning; the fastest replies" },
+  minimal: {
+    value: "minimal",
+    label: "Minimal",
+    description: "The lightest reasoning for simple tasks",
+  },
+  ...Object.fromEntries(THINKING_OPTIONS.map((option) => [option.value, option])),
+};
+
+/**
+ * Effort levels the selected model can actually use, in pi's order. A model that cannot
+ * reason, or one the runtime does not list, has nothing to choose.
+ */
+export function thinkingOptionsFor(
+  runtime: RuntimeSnapshot | undefined,
+  provider: string | undefined,
+  modelId: string | undefined,
+): readonly ComposerSlashOption[] {
+  const levels = selectedModelRecord(runtime, provider, modelId)?.thinkingLevels ?? [];
+  if (levels.length <= 1) return [];
+  return levels.map(
+    (level) => EFFORT_COPY[level] ?? { value: level, label: level, description: "" },
+  );
+}
+
+/** Whether the selected model is served from this machine over a loopback endpoint. */
+export function modelIsLocal(
+  runtime: RuntimeSnapshot | undefined,
+  provider: string | undefined,
+  modelId: string | undefined,
+): boolean {
+  return selectedModelRecord(runtime, provider, modelId)?.local ?? false;
+}
+
+function selectedModelRecord(
+  runtime: RuntimeSnapshot | undefined,
+  provider: string | undefined,
+  modelId: string | undefined,
+): RuntimeSnapshot["models"][number] | undefined {
+  return runtime?.models.find(
+    (entry) => entry.providerId === provider && entry.modelId === modelId,
+  );
+}
 
 export function buildSlashCommandSections(
   query: string,

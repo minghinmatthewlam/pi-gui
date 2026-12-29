@@ -85,10 +85,10 @@ test("settings nav search filters sections, opens the first match and clears on 
     const nav = surface.getByRole("navigation", { name: "Settings sections" });
     const search = surface.getByLabel("Search settings");
 
-    await search.fill("dark");
-    await expect(nav.getByRole("button")).toHaveText(["Appearance"]);
+    await search.fill("language");
+    await expect(nav.getByRole("button")).toHaveText(["General"]);
     await search.press("Enter");
-    await expect(window.locator(".view-header__title")).toHaveText("Appearance");
+    await expect(window.locator(".view-header__title")).toHaveText("General");
 
     await search.fill("zzz");
     await expect(nav.getByRole("button")).toHaveCount(0);

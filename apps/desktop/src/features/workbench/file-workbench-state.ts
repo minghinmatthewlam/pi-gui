@@ -3,6 +3,13 @@ import type { TaskWorkbenchTemplate } from "../../../contracts/workbench";
 export type FileWorkbenchTabs = TaskWorkbenchTemplate["files"]["tabs"];
 export type FileLineMark = NonNullable<FileWorkbenchTabs["line"]>;
 
+export interface FileNavigation {
+  readonly workspaceId: string;
+  readonly path: string;
+  readonly directory: boolean;
+  readonly nonce: number;
+}
+
 export const EMPTY_FILE_TABS: FileWorkbenchTabs = {
   tabs: [],
   active: null,

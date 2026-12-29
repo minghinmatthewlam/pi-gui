@@ -1,5 +1,66 @@
+import { goalExtension } from "./goal.js";
+import { transitionRunState, type RunState } from "./run-state.js";
+import { withLocalRamGuard, type LocalRamGuardOptions } from "./local-ram-guard.js";
+import {
+  assertLocalModel,
+  createLocalToolGuards,
+  isLocalOnly,
+  localResourceOptions,
+} from "./local-only.js";
+import { toSessionTreeNodeSnapshots } from "./session-tree.js";
+import {
+  cloneQueuedMessage,
+  forgetDeliveredQueuedMessages,
+  queuedMessageFromInput,
+  reconcileQueuedMessagesForStartedUserMessage,
+  takeStartingQueuedMessage,
+} from "./session-queue.js";
+import { localOverflowCompactionExtension } from "./local-context-budget.js";
+import { patchAutoCompactSettings } from "./auto-compact-threshold.js";
+import { patchRetryDefaults, retryStatusFromEvent } from "./retry-status.js";
+import { unparsedToolCallExtension } from "./unparsed-tool-call.js";
+import { contextDiagnosticsExtension } from "./context-diagnostics.js";
+import { strataRecoveryExtension } from "./local-autonomy.js";
+import { visionHelperExtension } from "./vision-helper.js";
+import { deleteSavedMessage } from "./message-deletion.js";
+import { defaultVisionAnalyzer } from "./vision-helper-backend.js";
+import { editRecoveryHintExtension } from "./edit-recovery-hint.js";
+import { readResultMetadataExtension } from "./read-result-metadata.js";
+import { readBudgetGuardExtension } from "./read-budget-guard.js";
+import { projectCodeExtension } from "./project-code.js";
+import { projectPointersExtension } from "./project-pointers.js";
+import { createTaskReadinessExtension } from "./task-readiness.js";
+import { askUserExtension } from "./ask-user.js";
+import { verificationLedgerExtension } from "./verification-ledger.js";
+import { verificationSummaryExtension } from "./verification-summary.js";
+import { taskRecoveryExtension } from "./task-recovery.js";
+import { executeAgentSelfCheck } from "./agent-self-check.js";
+import { projectVerificationExtension } from "./project-verification.js";
+import { localToolGuidanceExtension } from "./local-tool-guidance.js";
+import { richMarkdownGuidanceExtension } from "./rich-markdown-guidance.js";
+import { adaptiveThinkingExtension } from "./adaptive-thinking.js";
+import { outputLimitContinuationExtension } from "./output-limit-continuation.js";
+import { sessionHandoffExtension } from "./session-handoff.js";
+import { createLocalWorkflowCheckpointExtension } from "./local-workflow-checkpoint.js";
+import { RecoveryTracker } from "./recovery-state.js";
+import { createLocalOperationSafetyExtension } from "./local-operation-safety.js";
+import { shellOutputCapExtension } from "./local-shell-output-cap.js";
+import {
+  createAgentPermissionPolicy,
+  installPermissionShellTools,
+  type AgentPermissionOptions,
+} from "./agent-permissions.js";
+import { projectNotesExtension } from "./project-notes-extension.js";
+import { lessonFactsExtension } from "./lesson-facts.js";
+import { recipeFactsExtension } from "./recipe-facts.js";
+import { projectDocsExtension } from "./project-docs.js";
+import { sessionSearchExtension } from "./session-search.js";
+import { researchDelegateExtension, researcherToolLimiter } from "./research-delegate.js";
+import { resolveSubagentTarget, type SubagentParentContext } from "./subagent-settings.js";
+import { createPathRulesExtension } from "./path-rules.js";
 import { access, realpath, stat, unlink } from "node:fs/promises";
-import { resolve } from "node:path";
+import { homedir } from "node:os";
+import { join, resolve } from "node:path";
 import {
   ModelRegistry,
   ModelRuntime,
@@ -28,6 +89,7 @@ import type {
 import type {
   CreateSessionOptions,
   ExtensionFlagValues,
+  SubagentSettings,
   ForkSessionOptions,
   ForkSessionResult,
   HostUiRequest,
@@ -39,6 +101,7 @@ import type {
   SessionRef,
   SessionRunOutcome,
   SessionPlanLimits,
+  SessionRetryStatus,
   SessionSnapshot,
   SessionUsageSnapshot,
   SessionSchemaInfo,
@@ -46,6 +109,9 @@ import type {
   SessionTranscriptCustomMessage,
   SessionTranscriptItem,
   SessionTranscriptMessage,
+  SessionId,
+  MicroSkillPhase,
+  MicroSkillStatus,
   Unsubscribe,
   WorkspaceId,
   WorkspaceRef,
@@ -53,14 +119,14 @@ import type {
 import type { RuntimeCommandRecord } from "@pi-gui/session-driver/runtime-types";
 import { isMissingFileError, JsonCatalogStore } from "@pi-gui/catalogs/node";
 import type { SessionFileCatalogStorage } from "@pi-gui/catalogs";
-import { sessionKey } from "@pi-gui/session-driver";
+import { DEFAULT_SUBAGENT_SETTINGS, sessionKey } from "@pi-gui/session-driver";
 import { buildSessionSchemaInfo, readSessionFileSchemaVersion } from "./session-schema.js";
 import {
   gatedBuiltinExtensions,
   type BuiltinExtension,
   type BuiltinExtensionEnabled,
 } from "./builtin-extensions.js";
-import { piAddonExtensions } from "./pi-addon-extensions.js";
+import { localToolSearchExtension, piAddonExtensions } from "./pi-addon-extensions.js";
 import {
   acquireLeaseFile,
   currentLeaseIdentity,
@@ -83,8 +149,18 @@ import {
   createUnsupportedHostUiError,
   parseUnsupportedHostUiErrorMessage,
 } from "./unsupported-host-ui.js";
-import { normalizeRuntimeCommandName, skillCommandName } from "./runtime-command-utils.js";
 import {
+  matchKnownSkillName,
+  matchSkillSlashCommand,
+  normalizeRuntimeCommandName,
+  skillCommandName,
+} from "./runtime-command-utils.js";
+import { createLifecycleAudit, type LifecycleAudit } from "./lifecycle-audit.js";
+import { createSkillUsageTracker, type SkillUsageTracker } from "./skill-usage.js";
+import { SkillCustomizationStore } from "./skill-customization.js";
+import { createSkillToolsExtension, type DeferredSkillRecord } from "./skill-tools.js";
+import {
+  assistantResponseDetails,
   buildSnapshot,
   chainRecoveringEventQueue,
   createWorkspaceRef,
@@ -121,6 +197,8 @@ import { forcePersistPiSession } from "./compat/pi-session-persistence.js";
 import { createTurnCaptureExtension } from "./turn-capture.js";
 import { createTranscriptIdentityExtension } from "./transcript-identity.js";
 import { createPlanLimitsExtension, readSessionUsage } from "./session-usage.js";
+import { deriveRunPhase, isBusyPhase } from "./run-phase.js";
+import { recordsToEvict } from "./record-lru.js";
 import {
   createDesktopExtensionBridge,
   type PiDesktopExtensionObserver,
@@ -164,6 +242,19 @@ async function requireSessionModel(
 }
 
 export interface PiSdkDriverOptions {
+  /** Persistent skill sets/exposures shared by the runtime snapshot and sessions. */
+  readonly skillCustomizationStore?: SkillCustomizationStore;
+  readonly skillCustomizationPath?: string;
+  readonly getAgentPermissionMode?: AgentPermissionOptions["getMode"];
+  /** Model, effort and parallel limit for agent-spawned subagents. */
+  readonly getSubagentSettings?: (workspace: WorkspaceRef) => SubagentSettings;
+  readonly sandboxHelperPath?: string;
+  readonly sandboxRuntimeRoots?: readonly string[];
+  /** Append-only JSONL audit of permission/sandbox events; absent disables auditing. */
+  readonly lifecycleAuditPath?: string;
+  /** Sidecar JSON with skill usage counters; absent disables telemetry. */
+  readonly skillUsagePath?: string;
+  readonly modelRamGuard?: LocalRamGuardOptions;
   readonly catalogFilePath?: string;
   /** Existing owner for catalog state. Takes precedence over catalogFilePath when provided. */
   readonly catalogStorage?: SessionFileCatalogStorage;
@@ -184,8 +275,22 @@ export interface PiSdkDriverOptions {
     sessionRef: SessionRef,
   ) => ExtensionFlagValues | undefined;
   readonly desktopExtensions?: PiDesktopExtensionObserver;
+  /**
+   * User-written instructions appended to every model's system prompt in every session,
+   * read at each turn so edits apply without a restart. Absent or empty adds nothing.
+   */
+  readonly getModelBehaviorInstructions?: () => string | undefined;
+  /**
+   * Whether deterministic micro-skill lessons may be saved for this workspace, read on every run
+   * so the Settings toggle applies without restarting sessions. Defaults to enabled.
+   */
+  readonly isLessonFactsEnabled?: () => boolean;
+  /** App-level no-egress setting, combined with PI_GUI_NO_EGRESS. */
+  readonly isNoEgressEnabled?: () => boolean;
   readonly onTurnCaptureBoundary?: import("@pi-gui/session-driver").TurnCaptureObserver;
   readonly turnCaptureTimeoutMs?: number;
+  /** Idle sessions kept resident; older ones are reopened from disk. Default 12. */
+  readonly maxResidentSessions?: number;
   readonly generateThreadTitleOverride?: (
     workspace: WorkspaceRef,
     options: import("./thread-title-generator.js").GenerateThreadTitleOptions,
@@ -201,6 +306,10 @@ export interface SyncWorkspaceResult {
 type SendInput = SessionMessageInput & { readonly revivesArchived?: boolean };
 
 interface ManagedSessionRecord {
+  activityPhase?: "compacting" | "retrying";
+  retry?: SessionRetryStatus;
+  microSkill?: MicroSkillStatus;
+  microSkillTimer?: ReturnType<typeof setTimeout>;
   ref: SessionRef;
   workspace: WorkspaceRef;
   title: string;
@@ -208,11 +317,18 @@ interface ManagedSessionRecord {
   session: AgentSession | undefined;
   sessionFile: string | undefined;
   status: SessionStatus;
+  /** Explicit lifecycle; flags below still describe queue/prompt bookkeeping. */
+  runState?: RunState;
   updatedAt: string;
   archivedAt: string | undefined;
   preview: string | undefined;
   config: SessionConfig | undefined;
   runningRunId: string | undefined;
+  responseStartedMs?: number;
+  firstResponseChunkMs?: number;
+  // The last ended message's value: pi persists the timing entry at turn_end, after the
+  // per-message field is cleared for the next message.
+  lastResponseChunkMs?: number;
   cancellationRequested: boolean;
   /** A prompt is in Pi's pre-run steps (input handlers, auth, before_agent_start). */
   promptStarting: boolean;
@@ -326,17 +442,34 @@ export class SessionSupervisor {
   /** Each session's latest stopped-run mark write still in flight; the archive waits on it. */
   private readonly stopMarkWrites = new Map<string, Promise<void>>();
   private readonly catalogs: SessionFileCatalogStorage;
+  private readonly modelRamGuard: LocalRamGuardOptions | undefined;
+  private readonly ramGuardSessions = new WeakSet<AgentSession>();
+  private autoCompactThresholdPercent: number | undefined;
+  private readonly permissionOptions: AgentPermissionOptions;
+  private readonly lifecycleAudit: LifecycleAudit | undefined;
+  private readonly skillUsage: SkillUsageTracker | undefined;
+  private readonly skillCustomization: SkillCustomizationStore;
   private readonly createAgentSessionRuntimeImpl: (
     options?: PiCreateAgentSessionOptions,
   ) => Promise<AgentSessionRuntime>;
   private readonly agentDir: string | undefined;
+  private readonly getSubagentSettings: (workspace: WorkspaceRef) => SubagentSettings;
+  private readonly activeSubagentSlots = new Set<symbol>();
   private readonly builtinExtensions: readonly InlineExtension[];
+  private readonly permissionOwnedTools: () => ReadonlySet<string>;
   private readonly piAddons: readonly InlineExtension[];
   private readonly desktopExtensions: PiDesktopExtensionObserver | undefined;
+  private readonly modelBehaviorInstructions: PiSdkDriverOptions["getModelBehaviorInstructions"];
+  private readonly isLessonFactsEnabled: () => boolean;
+  private readonly isNoEgressEnabled: () => boolean;
   private readonly extensionFlagValuesForSession: PiSdkDriverOptions["extensionFlagValuesForSession"];
   private readonly onTurnCaptureBoundary: PiSdkDriverOptions["onTurnCaptureBoundary"];
   private readonly turnCaptureTimeoutMs: number | undefined;
   private readonly records = new Map<string, ManagedSessionRecord>();
+  /** Monotonic access order for bounded resident sessions (see evictIdleRecords). */
+  private readonly accessOrder = new Map<string, number>();
+  private accessCounter = 0;
+  private readonly maxResidentSessions: number;
   /** Latest plan limits a provider reported, shared by every session on that provider. */
   private readonly planLimitsByProvider = new Map<string, SessionPlanLimits>();
   private readonly ensureRecordInFlight = new Map<string, Promise<ManagedSessionRecord>>();
@@ -348,6 +481,28 @@ export class SessionSupervisor {
   private leaseHeartbeat: ReturnType<typeof setInterval> | undefined;
 
   constructor(options: PiSdkDriverOptions = {}) {
+    this.getSubagentSettings = options.getSubagentSettings ?? (() => DEFAULT_SUBAGENT_SETTINGS);
+    this.isLessonFactsEnabled = options.isLessonFactsEnabled ?? (() => true);
+    this.isNoEgressEnabled = options.isNoEgressEnabled ?? (() => false);
+    this.lifecycleAudit = options.lifecycleAuditPath
+      ? createLifecycleAudit(options.lifecycleAuditPath)
+      : undefined;
+    this.skillUsage = options.skillUsagePath
+      ? createSkillUsageTracker(options.skillUsagePath)
+      : undefined;
+    this.skillCustomization =
+      options.skillCustomizationStore ??
+      new SkillCustomizationStore(
+        options.skillCustomizationPath ??
+          (options.agentDir ? join(options.agentDir, "pi-gui-skills.json") : undefined),
+      );
+    this.permissionOptions = {
+      ...(options.getAgentPermissionMode ? { getMode: options.getAgentPermissionMode } : {}),
+      ...(options.sandboxHelperPath ? { helperPath: options.sandboxHelperPath } : {}),
+      ...(options.sandboxRuntimeRoots ? { runtimeRoots: options.sandboxRuntimeRoots } : {}),
+      ...(this.lifecycleAudit ? { audit: this.lifecycleAudit } : {}),
+    };
+    this.modelRamGuard = options.modelRamGuard;
     this.catalogs =
       options.catalogStorage ??
       (options.catalogFilePath
@@ -356,15 +511,29 @@ export class SessionSupervisor {
     this.createAgentSessionRuntimeImpl =
       options.createAgentSessionRuntimeImpl ?? createAgentSessionRuntimeWithNpmFallback;
     this.builtinExtensions = gatedBuiltinExtensions(
-      options.builtinExtensions ?? [],
+      (options.builtinExtensions ?? []).filter(
+        (extension) => !isLocalOnly() || extension.allowLocalOnly,
+      ),
       options.isBuiltinExtensionEnabled ?? (() => true),
     );
+    this.permissionOwnedTools = () =>
+      new Set(
+        (options.builtinExtensions ?? [])
+          .filter(
+            (extension) =>
+              (!isLocalOnly() || extension.allowLocalOnly) &&
+              (options.isBuiltinExtensionEnabled?.(extension.name) ?? true),
+          )
+          .flatMap((extension) => extension.permissionOwnedTools ?? []),
+      );
     this.piAddons = piAddonExtensions(options.openUrl ? { openUrl: options.openUrl } : {});
     this.desktopExtensions = options.desktopExtensions;
+    this.modelBehaviorInstructions = options.getModelBehaviorInstructions;
     this.extensionFlagValuesForSession = options.extensionFlagValuesForSession;
     this.onTurnCaptureBoundary = options.onTurnCaptureBoundary;
     this.turnCaptureTimeoutMs = options.turnCaptureTimeoutMs;
     this.agentDir = options.agentDir;
+    this.maxResidentSessions = options.maxResidentSessions ?? 12;
   }
 
   /**
@@ -380,16 +549,245 @@ export class SessionSupervisor {
     sessionManager: SessionManager,
     extensionFlagValues: ExtensionFlagValues | undefined,
   ): PiCreateAgentSessionOptions {
+    const permissionPolicy = createAgentPermissionPolicy(workspace.path, this.permissionOptions);
+    // One recovery state per session, shared by the guard extension and the checkpoint.
+    const recovery = new RecoveryTracker();
+    const deferredSkills: DeferredSkillRecord[] = [];
+    const skillsOverride: NonNullable<
+      NonNullable<PiCreateAgentSessionOptions["resourceLoaderOptions"]>["skillsOverride"]
+    > = (base) => {
+      deferredSkills.length = 0;
+      const skills = base.skills.map((skill) => {
+        const state = this.skillCustomization.effectiveExposure(
+          skill.filePath,
+          skill.disableModelInvocation === true,
+        );
+        if (state.exposure === "deferred") {
+          deferredSkills.push({
+            name: skill.name,
+            description: skill.description,
+            filePath: skill.filePath,
+            baseDir: skill.baseDir,
+          });
+        }
+        return {
+          ...skill,
+          disableModelInvocation: state.exposure !== "catalog",
+        };
+      });
+      return { ...base, skills };
+    };
     const createOptions: PiCreateAgentSessionOptions = {
       cwd: workspace.path,
       sessionManager,
+      ...(this.lifecycleAudit ? { contextAudit: this.lifecycleAudit } : {}),
       ...(extensionFlagValues && Object.keys(extensionFlagValues).length > 0
         ? { extensionFlagValues: new Map(Object.entries(extensionFlagValues)) }
         : {}),
       resourceLoaderOptions: {
+        ...localResourceOptions(),
+        ...(isLocalOnly() ? {} : { skillsOverride }),
         extensionFactories: [
-          ...this.piAddons,
+          {
+            name: "pi-gui-local-operation-safety",
+            hidden: true,
+            factory: async (pi) => {
+              installPermissionShellTools(pi, permissionPolicy);
+              await createLocalOperationSafetyExtension(
+                permissionPolicy,
+                this.permissionOwnedTools(),
+              )(pi);
+            },
+          },
+          ...(isLocalOnly()
+            ? [
+                {
+                  name: "pi-gui-local-tool-repeats",
+                  hidden: true,
+                  factory: createLocalToolGuards(recovery),
+                },
+                {
+                  name: "pi-gui-local-tool-search",
+                  hidden: true,
+                  factory: localToolSearchExtension,
+                },
+              ]
+            : this.piAddons),
           ...this.builtinExtensions,
+          ...(isLocalOnly()
+            ? []
+            : [
+                {
+                  name: "pi-gui-skill-tools",
+                  hidden: true,
+                  factory: createSkillToolsExtension({ getSkills: () => deferredSkills }),
+                },
+              ]),
+          {
+            name: "pi-gui-local-overflow-compaction",
+            hidden: true,
+            factory: localOverflowCompactionExtension,
+          },
+          { name: "pi-gui-unparsed-tool-call", hidden: true, factory: unparsedToolCallExtension },
+          ...(this.lifecycleAudit
+            ? [
+                {
+                  name: "pi-gui-context-diagnostics",
+                  hidden: true,
+                  factory: contextDiagnosticsExtension(this.lifecycleAudit),
+                },
+              ]
+            : []),
+          { name: "pi-gui-strata-recovery", hidden: true, factory: strataRecoveryExtension },
+          {
+            name: "pi-gui-vision-helper",
+            hidden: true,
+            factory: visionHelperExtension(defaultVisionAnalyzer(this.agentDir)),
+          },
+          {
+            name: "pi-gui-project-pointers",
+            hidden: true,
+            factory: projectPointersExtension(workspace.path),
+          },
+          {
+            name: "pi-gui-project-code",
+            hidden: true,
+            factory: projectCodeExtension(workspace.path),
+          },
+          {
+            name: "pi-gui-shell-output-cap",
+            hidden: true,
+            factory: shellOutputCapExtension,
+          },
+          { name: "pi-gui-local-tool-guidance", hidden: true, factory: localToolGuidanceExtension },
+          {
+            name: "pi-gui-rich-markdown-guidance",
+            hidden: true,
+            factory: richMarkdownGuidanceExtension,
+          },
+          { name: "pi-gui-adaptive-thinking", hidden: true, factory: adaptiveThinkingExtension },
+          {
+            name: "pi-gui-output-limit-continuation",
+            hidden: true,
+            factory: outputLimitContinuationExtension,
+          },
+          { name: "pi-gui-session-handoff", hidden: true, factory: sessionHandoffExtension },
+          {
+            name: "pi-gui-local-workflow-checkpoint",
+            hidden: true,
+            factory: createLocalWorkflowCheckpointExtension(recovery),
+          },
+          { name: "pi-gui-edit-recovery-hint", hidden: true, factory: editRecoveryHintExtension },
+          {
+            name: "pi-gui-read-result-metadata",
+            hidden: true,
+            factory: readResultMetadataExtension,
+          },
+          { name: "pi-gui-read-budget-guard", hidden: true, factory: readBudgetGuardExtension },
+          {
+            name: "pi-gui-task-readiness",
+            hidden: true,
+            factory: createTaskReadinessExtension({
+              permissionMode: () =>
+                this.permissionOptions.getMode?.() ?? (isLocalOnly() ? "ask" : "full"),
+            }),
+          },
+          { name: "pi-gui-goal", hidden: true, factory: goalExtension },
+          { name: "pi-gui-ask-user", hidden: true, factory: askUserExtension },
+          {
+            name: "pi-gui-model-behavior",
+            hidden: true,
+            factory: (pi) => {
+              pi.on("before_agent_start", (event) => {
+                const instructions = this.modelBehaviorInstructions?.() ?? "";
+                const trimmed = instructions.trim();
+                if (trimmed)
+                  event.systemPromptOptions.appendSystemPrompt += `\nUser instructions:\n${trimmed}`;
+              });
+            },
+          },
+          {
+            name: "pi-gui-verification-ledger",
+            hidden: true,
+            factory: verificationLedgerExtension,
+          },
+          {
+            name: "pi-gui-verification-summary",
+            hidden: true,
+            factory: verificationSummaryExtension,
+          },
+          {
+            name: "pi-gui-task-recovery",
+            hidden: true,
+            factory: taskRecoveryExtension(workspace.path, () => this.isNoEgressEnabled()),
+          },
+          {
+            name: "pi-gui-project-verification",
+            hidden: true,
+            factory: projectVerificationExtension(workspace.path, permissionPolicy, async () => {
+              const listing = await this.catalogs.workspaces.listWorkspaces();
+              return listing.workspaces
+                .map((entry) => entry.path)
+                .filter((path) => path !== workspace.path);
+            }),
+          },
+          {
+            name: "pi-gui-project-notes",
+            hidden: true,
+            factory: projectNotesExtension(
+              workspace.path,
+              (sessionId, count, note) =>
+                this.reportMicroSkill(workspace, sessionId, "applying", count > 0 ? note : ""),
+              () => this.isNoEgressEnabled(),
+            ),
+          },
+          {
+            // Deterministic micro-skill facts: "this command failed, that variant worked".
+            name: "pi-gui-lesson-facts",
+            hidden: true,
+            factory: lessonFactsExtension(
+              workspace.path,
+              () => this.isLessonFactsEnabled(),
+              (sessionId, note) => this.reportMicroSkill(workspace, sessionId, "recording", note),
+              (sessionId, note) => this.reportMicroSkill(workspace, sessionId, "helped", note),
+            ),
+          },
+          {
+            // Deterministic recipes: "for a request like this, these checks worked".
+            name: "pi-gui-recipe-facts",
+            hidden: true,
+            factory: recipeFactsExtension(
+              workspace.path,
+              () => this.isLessonFactsEnabled(),
+              (sessionId, note) => this.reportMicroSkill(workspace, sessionId, "recording", note),
+              (sessionId, note) => this.reportMicroSkill(workspace, sessionId, "helped", note),
+            ),
+          },
+          {
+            name: "pi-gui-project-docs",
+            hidden: true,
+            factory: projectDocsExtension(workspace.path),
+          },
+          {
+            name: "pi-gui-session-search",
+            hidden: true,
+            factory: sessionSearchExtension(this.agentDir ?? resolve(homedir(), ".pi", "agent")),
+          },
+          {
+            name: "pi-gui-research-delegate",
+            hidden: true,
+            factory: researchDelegateExtension({
+              root: workspace.path,
+              createResearcherRuntime: (sessionManager, parent) =>
+                this.createResearcherRuntime(workspace, sessionManager, parent),
+              acquireSubagentSlot: () => this.tryAcquireSubagentSlot(workspace),
+            }),
+          },
+          {
+            name: "pi-gui-path-rules",
+            hidden: true,
+            factory: createPathRulesExtension(workspace.path),
+          },
           {
             name: "pi-gui-plan-limits",
             hidden: true,
@@ -418,6 +816,7 @@ export class SessionSupervisor {
                   ],
                   { persistSnapshot: false },
                 );
+                return record.firstResponseChunkMs ?? record.lastResponseChunkMs;
               },
             }),
           },
@@ -462,6 +861,74 @@ export class SessionSupervisor {
         observer: this.desktopExtensions,
       }).mergeResourceLoaderOptions(createOptions.resourceLoaderOptions ?? {}),
     };
+  }
+
+  /**
+   * Reserves one parallel-subagent slot; the caller must call the returned release.
+   * Shared by the research delegate and app-store child threads.
+   */
+  tryAcquireSubagentSlot(workspace: WorkspaceRef): (() => void) | undefined {
+    const limit = this.subagentParallelLimit(workspace);
+    if (this.activeSubagentSlots.size >= limit) return undefined;
+    const token = Symbol("subagent");
+    this.activeSubagentSlots.add(token);
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      this.activeSubagentSlots.delete(token);
+    };
+  }
+
+  private subagentParallelLimit(workspace: WorkspaceRef): number {
+    const raw = this.getSubagentSettings(workspace).maxParallel;
+    return Number.isInteger(raw) ? Math.min(8, Math.max(1, raw)) : 1;
+  }
+
+  /**
+   * Fresh nested runtime for the read-only researcher (future-ideas #9): same
+   * local extensions, temp session dir supplied by the caller, plus a limiter
+   * that keeps the nested session on read-only tools and applies the configured
+   * subagent model and effort with a safe fallback when unavailable.
+   */
+  private async createResearcherRuntime(
+    workspace: WorkspaceRef,
+    sessionManager: SessionManager,
+    parent: SubagentParentContext = {},
+  ): Promise<AgentSessionRuntime> {
+    const base = this.baseCreateOptions(workspace, sessionManager, undefined);
+    const target = resolveSubagentTarget(this.getSubagentSettings(workspace), parent);
+    const createOptions: PiCreateAgentSessionOptions = {
+      ...base,
+      ...(target.model
+        ? {
+            resolveInitialModel: (modelRuntime: ModelRuntime) => {
+              const available = (selection: { provider: string; modelId: string }) => {
+                const model = modelRuntime.getModel(selection.provider, selection.modelId);
+                return model && modelRuntime.hasConfiguredAuth(model.provider) ? model : undefined;
+              };
+              return (
+                available(target.model!) ?? (parent.model ? available(parent.model) : undefined)
+              );
+            },
+          }
+        : {}),
+      ...(target.thinkingLevel
+        ? {
+            thinkingLevel: target.thinkingLevel as NonNullable<
+              CreateAgentSessionOptions["thinkingLevel"]
+            >,
+          }
+        : {}),
+      resourceLoaderOptions: {
+        ...base.resourceLoaderOptions,
+        extensionFactories: [
+          ...(base.resourceLoaderOptions?.extensionFactories ?? []),
+          { name: "pi-gui-researcher-limiter", hidden: true, factory: researcherToolLimiter },
+        ],
+      },
+    };
+    return this.createAgentSessionRuntimeImpl(createOptions);
   }
 
   listWorkspaces(): Promise<WorkspaceCatalogSnapshot> {
@@ -1053,12 +1520,12 @@ export class SessionSupervisor {
     await this.updateArchivedState(sessionRef, undefined);
   }
 
-  async sendUserMessage(sessionRef: SessionRef, input: SessionMessageInput): Promise<void> {
+  async sendUserMessage(sessionRef: SessionRef, input: SessionMessageInput): Promise<boolean> {
     const record = await this.ensureRecord(sessionRef);
     // Counted until the send marks the session busy, so an idle-only archive cannot
     // slip in while it waits for reloads to settle.
     record.sendsSettling += 1;
-    let sending: Promise<void>;
+    let sending: Promise<boolean>;
     try {
       await this.settleReloadsBeforeSend(record);
       record.queuedStartFailed = false;
@@ -1070,8 +1537,9 @@ export class SessionSupervisor {
   }
 
   /** Synchronous until the session counts as busy (promptStarting, or a command running). */
-  private async sendReadyMessage(record: ManagedSessionRecord, input: SendInput): Promise<void> {
+  private async sendReadyMessage(record: ManagedSessionRecord, input: SendInput): Promise<boolean> {
     const session = this.requireSession(record);
+    assertLocalModel(session.model);
     const isExtensionCommand = this.isExtensionCommand(session, input.text);
     if (input.extensionCommandOnly && !isExtensionCommand) {
       throw new Error(`${input.text.trim().split(/\s/, 1)[0]} is not an extension command`);
@@ -1086,7 +1554,7 @@ export class SessionSupervisor {
     // from here so a pending reload cannot start during the awaits before pi runs it.
     if (isExtensionCommand) record.extensionCommandsRunning += 1;
     try {
-      await this.sendCheckedMessage(record, session, input, isExtensionCommand);
+      return await this.sendCheckedMessage(record, session, input, isExtensionCommand);
     } finally {
       if (isExtensionCommand) {
         record.extensionCommandsRunning -= 1;
@@ -1100,7 +1568,7 @@ export class SessionSupervisor {
     session: AgentSession,
     input: SendInput,
     isExtensionCommand: boolean,
-  ): Promise<void> {
+  ): Promise<boolean> {
     const isQueuedMessage = session.isStreaming && !isExtensionCommand && Boolean(input.deliverAs);
     const runId = isQueuedMessage || isExtensionCommand ? undefined : crypto.randomUUID();
     if (!isQueuedMessage && !isExtensionCommand) {
@@ -1148,6 +1616,17 @@ export class SessionSupervisor {
             : [],
       );
       const promptText = injectFileAttachmentPreamble(input.text, input.attachments);
+      // Skill usage telemetry (future-ideas #11): count skill slash-command
+      // sends, but only for skills the session actually has (R9: unknown names
+      // must not create junk sidecar records).
+      const skillName = matchSkillSlashCommand(input.text);
+      if (skillName) {
+        const knownSkill = matchKnownSkillName(
+          skillName,
+          getSkills(session).map((skill) => skill.name),
+        );
+        if (knownSkill) this.skillUsage?.recordUse(knownSkill);
+      }
       if (isQueuedMessage) {
         // The queued-vs-prompt decision was made before the persistSnapshot/emit
         // awaits above; the agent may have finished its turn in that window. A
@@ -1193,6 +1672,7 @@ export class SessionSupervisor {
         });
       } else {
         try {
+          await this.compactOversizedContextBeforePrompt(session);
           await session.prompt(promptText, {
             ...(images && images.length > 0 ? { images } : {}),
             source: "interactive",
@@ -1212,6 +1692,7 @@ export class SessionSupervisor {
       if (isExtensionCommand) {
         await this.syncRecordAfterSessionMutation(record, { emitUpdate: true });
       }
+      return isQueuedMessage;
     } catch (error) {
       // A card button's command failing says nothing about the thread, which may be mid-run:
       // leave its state alone and let the app report the failure.
@@ -1229,6 +1710,7 @@ export class SessionSupervisor {
         if (record.session?.isStreaming || isRecordBusy(record)) record.status = "running";
       } else {
         record.status = isExtensionCommand ? "idle" : "failed";
+        if (!isExtensionCommand) record.runState = transitionRunState(record.runState, "fail");
       }
       record.updatedAt = nowIso();
       record.preview = error instanceof Error ? error.message : String(error);
@@ -1241,6 +1723,28 @@ export class SessionSupervisor {
         ...(runId ? { runId } : {}),
       });
       await this.emit(record, sessionUpdatedEvent(record));
+      throw error;
+    }
+  }
+
+  /**
+   * Pi checks the compaction threshold only between turns and after an assistant message.
+   * After switching to a smaller-context model the first prompt of the next run can otherwise
+   * reach the provider over budget, surface an overflow error, and only then compact and retry.
+   */
+  private async compactOversizedContextBeforePrompt(session: AgentSession): Promise<void> {
+    const model = session.model;
+    if (!model || model.contextWindow <= 0) return;
+    const settings = session.settingsManager.getCompactionSettings(model);
+    if (!settings.enabled) return;
+    const usage = session.getContextUsage();
+    if (!usage || usage.tokens === null) return;
+    if (usage.tokens < model.contextWindow - settings.reserveTokens) return;
+    try {
+      await session.compact();
+    } catch (error) {
+      if (error instanceof Error && /Nothing to compact|Already compacted/i.test(error.message))
+        return;
       throw error;
     }
   }
@@ -1381,7 +1885,7 @@ export class SessionSupervisor {
       .then(async () => {
         await this.settleReloadsBeforeSend(record);
         let first: SessionQueuedMessage | undefined;
-        let sent: Promise<void> | undefined;
+        let sent: Promise<boolean> | undefined;
         await this.changeQueue(record, (session) => {
           if (record.queuedStartFailed || isRecordBusy(record)) return false;
           if (record.reloadPending || record.reloadInFlight) {
@@ -1409,19 +1913,34 @@ export class SessionSupervisor {
         });
         if (!first || !sent) return;
         const starting = first;
+        const sentMessage = sent;
         try {
-          await sent;
+          await sentMessage;
         } catch (error) {
           const neverStarted = record.startingQueuedMessage === starting;
           if (neverStarted && !record.closed) {
-            // pi never took it: back to the front, and no more starts until the person acts.
+            // A steer is an immediate user message, so hand it back to the composer instead
+            // of leaving it invisibly stuck in a queue the app no longer edits. Background
+            // follow-ups keep their retry-on-next-change behavior.
+            const dropSteer = starting.mode === "steer";
             await this.changeQueue(record, () => {
               record.startedQueuedMessageIds.delete(starting.id);
               record.queuedStartFailed = true;
-              record.queuedMessages = [starting, ...record.queuedMessages];
+              record.queuedMessages = dropSteer
+                ? record.queuedMessages.filter((message) => message.id !== starting.id)
+                : [starting, ...record.queuedMessages];
             });
             record.updatedAt = nowIso();
             await this.persistSnapshot(record);
+            if (dropSteer) {
+              await this.emit(record, {
+                type: "queuedMessageFailed" as const,
+                sessionRef: record.ref,
+                timestamp: record.updatedAt,
+                message: cloneQueuedMessage(starting),
+                error: toSessionErrorInfo(error, "SEND_FAILED"),
+              });
+            }
             await this.emit(record, sessionUpdatedEvent(record));
           }
           throw error;
@@ -1449,6 +1968,7 @@ export class SessionSupervisor {
     }
 
     record.cancellationRequested = true;
+    record.runState = transitionRunState(record.runState, "stop-requested");
     if (record.runAwaitingSettle) record.stopBeforeSettle = true;
     if (record.promptStarting && !record.session.isStreaming) {
       record.abortOnRunStart = true;
@@ -1456,11 +1976,47 @@ export class SessionSupervisor {
     try {
       await record.session.abort();
     } catch (error) {
-      // Abort is best-effort. Even if the runtime reports a failure we still
-      // reset local run state below so the UI does not stay stuck on "running".
+      // The runtime did not confirm cancellation. Claiming idle here would hide a
+      // still-running turn and drop its queue, so keep the run state and surface
+      // the failure instead. Stop can be retried.
       console.warn(`[pi-sdk-driver] abort failed for ${sessionKey(record.ref)}:`, error);
+      record.runState = transitionRunState(record.runState, "stop-failed");
+      record.cancellationRequested = false;
+      record.stopBeforeSettle = false;
+      record.abortOnRunStart = false;
+      const message = error instanceof Error ? error.message : String(error);
+      record.preview = `Stop failed: ${message}`;
+      const card = {
+        title: "Stop failed",
+        subtitle: "The run may still be active; press Stop again.",
+        tone: "error" as const,
+        rows: [{ label: "Error", value: message.slice(0, 300) }],
+        actions: [],
+      };
+      try {
+        const id = record.session.sessionManager.appendCustomEntry("pi-gui.card", card);
+        const timestamp = nowIso();
+        this.queueDriverEvents(
+          record,
+          [
+            {
+              type: "transcriptItemAppended",
+              sessionRef: record.ref,
+              timestamp,
+              item: { kind: "card", id, createdAt: timestamp, card },
+            },
+          ],
+          { persistSnapshot: false },
+        );
+      } catch (appendError) {
+        console.warn("[pi-sdk-driver] could not record stop failure:", appendError);
+      }
+      await this.persistSnapshot(record);
+      await this.emit(record, sessionUpdatedEvent(record));
+      throw error;
     }
 
+    record.runState = transitionRunState(record.runState, "stop-confirmed");
     // Aborting ends the current turn, so any steer/follow-up messages queued
     // against it can never be delivered. Clear both the SDK queue and our
     // mirror so the composer stops showing orphaned pending messages — matching
@@ -1473,6 +2029,7 @@ export class SessionSupervisor {
     }).catch(() => undefined);
     record.runningRunId = undefined;
     record.status = "idle";
+    record.runState = transitionRunState(record.runState, "settle");
     await this.persistSnapshot(record);
     await this.emit(record, sessionUpdatedEvent(record));
     this.whenIdle(record);
@@ -1493,6 +2050,7 @@ export class SessionSupervisor {
       selection.provider,
       selection.modelId,
     );
+    assertLocalModel(model);
     const registry = new ModelRegistry(session.modelRuntime);
     const auth = await registry.getApiKeyAndHeaders(model);
     if (!auth.ok) {
@@ -1525,6 +2083,30 @@ export class SessionSupervisor {
     await this.emit(record, sessionUpdatedEvent(record));
   }
 
+  /**
+   * App-global auto-compaction threshold as a percentage of the context
+   * window. `undefined` follows pi's own compaction settings. Applies live:
+   * every session's settings manager reads this value at each check.
+   */
+  setAutoCompactThresholdPercent(percent: number | undefined): void {
+    this.autoCompactThresholdPercent =
+      typeof percent === "number" && Number.isFinite(percent) ? Math.round(percent) : undefined;
+  }
+
+  async startAgentSelfCheck(
+    sessionRef: SessionRef,
+    input: { action: "run" | "baseline" | "red" | "verify"; changeId?: string } = { action: "run" },
+  ): Promise<void> {
+    const record = await this.ensureRecord(sessionRef);
+    const session = this.requireSession(record);
+    await executeAgentSelfCheck(crypto.randomUUID(), input, undefined, {
+      model: session.model,
+      modelRegistry: new ModelRegistry(session.modelRuntime),
+      sessionManager: session.sessionManager,
+      thinkingLevel: session.thinkingLevel,
+    });
+  }
+
   async renameSession(sessionRef: SessionRef, title: string): Promise<void> {
     const record = await this.ensureRecord(sessionRef);
     const nextTitle = title.trim();
@@ -1546,6 +2128,7 @@ export class SessionSupervisor {
       throw new Error(`Session ${sessionKey(sessionRef)} is not active.`);
     }
 
+    assertLocalModel(record.session.model);
     await record.session.compact(customInstructions);
     record.runningRunId = undefined;
     record.status = "idle";
@@ -1611,7 +2194,23 @@ export class SessionSupervisor {
       .catch(() => undefined)
       .then(async () => {
         this.resetExtensionUi(record);
-        await this.requireSession(record).reload();
+        const session = this.requireSession(record);
+        await session.reload();
+        const model = session.model;
+        if (model) {
+          await session.modelRuntime.refresh({ allowNetwork: false });
+          const refreshedModel = session.modelRuntime.getModel(model.provider, model.id);
+          if (
+            refreshedModel &&
+            (refreshedModel.contextWindow !== model.contextWindow ||
+              refreshedModel.maxTokens !== model.maxTokens ||
+              refreshedModel.input.length !== model.input.length ||
+              refreshedModel.input.some((input, index) => input !== model.input[index]))
+          ) {
+            // Keep the model selection and use current budgets/capabilities from models.json.
+            session.agent.state.model = refreshedModel;
+          }
+        }
         await this.syncRecordAfterSessionMutation(record, { emitUpdate: true });
       })
       .finally(() => {
@@ -1619,6 +2218,18 @@ export class SessionSupervisor {
       });
     record.reloadInFlight = reload;
     return reload;
+  }
+
+  async deleteMessage(sessionRef: SessionRef, messageId: string): Promise<void> {
+    const record = await this.ensureRecord(sessionRef);
+    if (isRecordBusy(record) || record.reloadInFlight)
+      throw new Error("Wait for the current run to finish before deleting a message.");
+    const session = this.requireSession(record);
+    deleteSavedMessage(session.sessionManager, messageId);
+    session.refreshContext();
+    record.updatedAt = nowIso();
+    record.transcriptDiskMtimeMs = await this.statMtimeMs(record.sessionFile);
+    await this.syncRecordAfterSessionMutation(record, { emitUpdate: true });
   }
 
   async getSessionTree(sessionRef: SessionRef): Promise<SessionTreeSnapshot> {
@@ -1637,7 +2248,20 @@ export class SessionSupervisor {
   ): Promise<NavigateSessionTreeResult> {
     const record = await this.ensureRecord(sessionRef);
     const session = this.requireSession(record);
-    const result = await session.navigateTree(targetId, options);
+    const { sourceMessageIndex, ...treeOptions } = options;
+    if (!targetId && sourceMessageIndex !== undefined) {
+      if (!Number.isInteger(sourceMessageIndex) || sourceMessageIndex < 0)
+        throw new Error("Replay requires a valid rendered message index.");
+      const selectedEntry = resolveForkSourceEntry(
+        session.sessionManager.getBranch(),
+        displayMessagesFromSession(session.sessionManager),
+        { sourceMessageIndex },
+      );
+      if (!selectedEntry || selectedEntry.message.role !== "user")
+        throw new Error("The replayed user message is not available in the saved session.");
+      targetId = selectedEntry.id;
+    }
+    const result = await session.navigateTree(targetId, treeOptions);
     if (result.cancelled || result.aborted) {
       return {
         cancelled: result.cancelled,
@@ -1647,6 +2271,10 @@ export class SessionSupervisor {
       };
     }
 
+    // Pi changes the leaf in memory. Persist a hidden entry on that branch so a
+    // disk-tail refresh or restart cannot restore the abandoned response.
+    session.sessionManager.appendCustomEntry("pi-gui.tree-selection.v1", { targetId });
+    record.transcriptDiskMtimeMs = await this.statMtimeMs(record.sessionFile);
     record.updatedAt = nowIso();
     await this.syncRecordAfterSessionMutation(record, { emitUpdate: true });
     return {
@@ -1676,6 +2304,63 @@ export class SessionSupervisor {
         currentRecord.listeners.delete(listener);
       }
     };
+  }
+
+  private readonly deletingSessionKeys = new Set<string>();
+
+  async trashSession(
+    sessionRef: SessionRef,
+    trash: (path: string) => Promise<void>,
+  ): Promise<void> {
+    const record = await this.ensureRecord(sessionRef);
+    const key = sessionKey(sessionRef);
+    await record.eventQueue;
+    if (
+      this.deletingSessionKeys.has(key) ||
+      isRecordBusy(record) ||
+      record.runAwaitingSettle ||
+      record.queuedMessages.length > 0 ||
+      record.sendsSettling > 0 ||
+      record.queueStepsPending > 0 ||
+      record.pendingHostUiRequests.size > 0 ||
+      record.reloadInFlight ||
+      record.startingQueuedMessage ||
+      record.queuedStartScheduled
+    ) {
+      throw new Error("Stop the chat and clear queued messages before deleting it.");
+    }
+
+    this.deletingSessionKeys.add(key);
+    try {
+      const path = record.sessionFile ?? record.session?.sessionManager.getSessionFile();
+      if (path) {
+        const file = await stat(path).catch((error: NodeJS.ErrnoException) => {
+          if (error.code === "ENOENT") return undefined;
+          throw error;
+        });
+        if (file) {
+          if (!file.isFile() || !path.toLowerCase().endsWith(".jsonl")) {
+            throw new Error("The chat history path is not a session file.");
+          }
+          await trash(path);
+        }
+      }
+      record.closed = true;
+      record.unsubscribeAgent?.();
+      record.unsubscribeAgent = undefined;
+      this.clearExtensionUiState(record);
+      await this.disposeRecordRuntimeSafely(record);
+      await this.catalogs.sessions.deleteSession(sessionRef);
+      this.records.delete(key);
+      await this.emit(record, {
+        type: "sessionClosed",
+        sessionRef,
+        timestamp: nowIso(),
+        reason: "manual",
+      });
+    } finally {
+      this.deletingSessionKeys.delete(key);
+    }
   }
 
   async closeSession(sessionRef: SessionRef): Promise<void> {
@@ -1712,19 +2397,63 @@ export class SessionSupervisor {
     });
   }
 
+  private touchRecord(key: string): void {
+    this.accessOrder.set(key, ++this.accessCounter);
+  }
+
+  /**
+   * Drop the least-recently-used idle records above the cap. A record with a
+   * listener, an in-flight run, a pending dialog or queued work is never dropped;
+   * reopening an evicted chat rebuilds it from the session file.
+   */
+  private async evictIdleRecords(exceptKey?: string): Promise<void> {
+    if (this.records.size <= this.maxResidentSessions) return;
+    const entries = [...this.records.entries()].map(([key, record]) => ({
+      key,
+      access: this.accessOrder.get(key) ?? 0,
+      busy: isRecordBusy(record),
+      listeners: record.listeners.size,
+      pending:
+        record.pendingHostUiRequests.size > 0 ||
+        record.queuedMessages.length > 0 ||
+        record.startingQueuedMessage !== undefined ||
+        record.queuedStartScheduled ||
+        record.reloadPending ||
+        record.reloadInFlight !== undefined,
+      closed: record.closed,
+    }));
+    for (const key of recordsToEvict(entries, this.maxResidentSessions)) {
+      if (key === exceptKey) continue;
+      const record = this.records.get(key);
+      if (!record) continue;
+      const wasClosed = record.closed;
+      record.closed = true;
+      record.unsubscribeAgent?.();
+      record.unsubscribeAgent = undefined;
+      if (!wasClosed) await this.disposeRecordRuntimeSafely(record);
+      this.records.delete(key);
+      this.accessOrder.delete(key);
+    }
+  }
+
   private async ensureRecord(sessionRef: SessionRef): Promise<ManagedSessionRecord> {
     const key = sessionKey(sessionRef);
+    if (this.deletingSessionKeys.has(key)) throw new Error("This chat is being deleted.");
     const existing = this.records.get(key);
     if (existing && existing.session && !existing.closed) {
+      this.touchRecord(key);
       return existing;
     }
 
     // Dedupe concurrent reopen/create for the same session. Without this, two
     // callers both pass the guard above, both build a runtime across the awaits
     // below, and the second overwrites (and leaks) the first.
-    return singleFlight(this.ensureRecordInFlight, key, () =>
+    const record = await singleFlight(this.ensureRecordInFlight, key, () =>
       this.createOrReopenRecord(sessionRef, key),
     );
+    this.touchRecord(key);
+    this.evictIdleRecords(key).catch(() => undefined);
+    return record;
   }
 
   private async createOrReopenRecord(
@@ -1762,13 +2491,36 @@ export class SessionSupervisor {
 
     let runtime: AgentSessionRuntime;
     try {
-      runtime = await this.createAgentSessionRuntimeImpl(
-        this.baseCreateOptions(
+      const sessionManager = SessionManager.open(sessionFile);
+      const persistedConfig = deriveSessionConfig(sessionManager);
+      // pi restores a branch selection only once the session has messages.
+      // Pass it as the initial selection too so a thread closed before its
+      // first turn keeps its configured model and effort.
+      runtime = await this.createAgentSessionRuntimeImpl({
+        ...this.baseCreateOptions(
           workspace,
-          SessionManager.open(sessionFile),
+          sessionManager,
           this.extensionFlagValuesForSession?.(sessionRef),
         ),
-      );
+        ...(persistedConfig?.provider && persistedConfig.modelId
+          ? {
+              resolveInitialModel: (modelRuntime: ModelRuntime) => {
+                const model = modelRuntime.getModel(
+                  persistedConfig.provider!,
+                  persistedConfig.modelId!,
+                );
+                return model && modelRuntime.hasConfiguredAuth(model.provider) ? model : undefined;
+              },
+            }
+          : {}),
+        ...(persistedConfig?.thinkingLevel
+          ? {
+              thinkingLevel: persistedConfig.thinkingLevel as NonNullable<
+                CreateAgentSessionOptions["thinkingLevel"]
+              >,
+            }
+          : {}),
+      });
     } catch (error) {
       await this.releaseLeasePath(leasePath);
       throw error;
@@ -1785,6 +2537,8 @@ export class SessionSupervisor {
     record.updatedAt = sessionEntry.updatedAt;
     record.archivedAt = sessionEntry.archivedAt;
     record.stoppedReplyId = sessionEntry.stoppedReplyId;
+    if (!existing)
+      record.queuedMessages = (sessionEntry.queuedMessages ?? []).map(cloneQueuedMessage);
     record.preview = sessionEntry.previewSnippet ?? undefined;
     record.config = deriveSessionConfig(session.sessionManager);
     record.closed = false;
@@ -1816,6 +2570,7 @@ export class SessionSupervisor {
       session,
       sessionFile: session.sessionFile ?? session.sessionManager.getSessionFile(),
       status: "idle",
+      runState: "idle",
       updatedAt: nowIso(),
       archivedAt: undefined,
       preview: undefined,
@@ -1881,6 +2636,10 @@ export class SessionSupervisor {
   }
 
   private async disposeRecordRuntime(record: ManagedSessionRecord): Promise<void> {
+    if (record.microSkillTimer) {
+      clearTimeout(record.microSkillTimer);
+      delete record.microSkillTimer;
+    }
     const runtime = record.runtime;
     const session = record.session;
     record.runtime = undefined;
@@ -2056,6 +2815,52 @@ export class SessionSupervisor {
     }
 
     record.session = session;
+    if (this.modelRamGuard && !this.ramGuardSessions.has(session)) {
+      this.ramGuardSessions.add(session);
+      session.agent.streamFunction = withLocalRamGuard(
+        session.agent.streamFunction,
+        this.modelRamGuard,
+        (text) => {
+          const card = {
+            title: "RAM protection",
+            subtitle: text,
+            tone: "neutral" as const,
+            rows: [],
+            actions: [],
+          };
+          const id = session.sessionManager.appendCustomEntry("pi-gui.card", card);
+          const timestamp = nowIso();
+          this.queueDriverEvents(
+            record,
+            [
+              {
+                type: "transcriptItemAppended",
+                sessionRef: record.ref,
+                timestamp,
+                item: { kind: "card", id, createdAt: timestamp, card },
+              },
+            ],
+            { persistSnapshot: false },
+          );
+        },
+        (contextWindow) => {
+          const current = session.model;
+          if (current) session.agent.state.model = { ...current, contextWindow };
+        },
+        (active) => {
+          this.queueDriverEvents(
+            record,
+            [{ type: "assistantThinking", sessionRef: record.ref, timestamp: nowIso(), active }],
+            { persistSnapshot: false },
+          );
+        },
+      );
+    }
+    // The app-global compaction threshold shadows pi's settings for this
+    // session; the patched getter reads the live value, so no re-apply is
+    // needed when the threshold changes later.
+    patchAutoCompactSettings(session.settingsManager, () => this.autoCompactThresholdPercent);
+    patchRetryDefaults(session.settingsManager);
     // The old session's agent_settled will not reach this record any more.
     record.runAwaitingSettle = session.isStreaming;
     record.stopBeforeSettle = false;
@@ -2766,10 +3571,17 @@ export class SessionSupervisor {
           });
         }
         record.runningRunId ??= crypto.randomUUID();
+        record.responseStartedMs = Date.parse(timestamp);
+        delete record.firstResponseChunkMs;
+        delete record.lastResponseChunkMs;
         record.pendingRunOutcome = undefined;
         this.markStoppedReply(record, undefined);
         record.runAwaitingSettle = true;
         record.status = "running";
+        record.runState = transitionRunState(
+          transitionRunState(record.runState, "start"),
+          "prompt-started",
+        );
         return [sessionUpdatedEvent(record)];
       case "turn_start":
         record.status = "running";
@@ -2783,6 +3595,9 @@ export class SessionSupervisor {
             takeStartingQueuedMessage(record, timestamp) ??
             reconcileQueuedMessagesForStartedUserMessage(record, event.message, timestamp);
           if (queuedMessage) {
+            record.responseStartedMs = Date.parse(timestamp);
+            delete record.firstResponseChunkMs;
+            delete record.lastResponseChunkMs;
             record.startedQueuedMessageIds.add(queuedMessage.id);
             this.updatePreviewFromMessage(record, event.message);
             return [
@@ -2797,18 +3612,77 @@ export class SessionSupervisor {
           }
         }
         this.updatePreviewFromMessage(record, event.message);
+        // Each assistant message is timed from its own stream start; the first keeps the
+        // user's request as its origin, which the previous message_end cleared.
+        if (
+          event.type === "message_start" &&
+          event.message.role === "assistant" &&
+          record.responseStartedMs === undefined
+        ) {
+          record.responseStartedMs = Date.parse(timestamp);
+        }
         if (event.type === "message_end" && event.message.role === "custom") {
           this.appendCustomMessageItem(record, event.message);
         }
         if (event.type === "message_end" && event.message.role === "assistant") {
-          return toDriverEvents(
-            { type: "assistantMessageEnded", sessionRef: record.ref, timestamp },
+          const events = toDriverEvents(
+            {
+              type: "assistantMessageEnded",
+              sessionRef: record.ref,
+              timestamp,
+              response: {
+                ...assistantResponseDetails(event.message as unknown as Record<string, unknown>),
+                ...(record.firstResponseChunkMs !== undefined
+                  ? { firstChunkMs: record.firstResponseChunkMs }
+                  : {}),
+              },
+            },
             record,
           );
+          delete record.responseStartedMs;
+          if (record.firstResponseChunkMs !== undefined) {
+            record.lastResponseChunkMs = record.firstResponseChunkMs;
+          }
+          delete record.firstResponseChunkMs;
+          return events;
         }
         return [sessionUpdatedEvent(record)];
       case "message_update":
+        if (
+          event.assistantMessageEvent.type === "thinking_start" ||
+          event.assistantMessageEvent.type === "thinking_end"
+        ) {
+          return [
+            {
+              type: "assistantThinking",
+              sessionRef: record.ref,
+              timestamp,
+              active: event.assistantMessageEvent.type === "thinking_start",
+            },
+          ];
+        }
         this.updatePreviewFromMessage(record, event.message);
+        if (event.message.role === "assistant") {
+          const type = event.assistantMessageEvent.type;
+          const delta =
+            type === "text_delta"
+              ? event.assistantMessageEvent.delta
+              : type === "thinking_delta"
+                ? event.assistantMessageEvent.delta
+                : type === "toolcall_start"
+                  ? "call"
+                  : undefined;
+          const elapsed = Date.parse(timestamp) - (record.responseStartedMs ?? NaN);
+          // Reasoning and tool-call arguments are generated tokens too.
+          if (
+            delta &&
+            record.firstResponseChunkMs === undefined &&
+            Number.isFinite(elapsed) &&
+            elapsed >= 0
+          ) {
+            record.firstResponseChunkMs = elapsed;
+          }
+        }
         if (
           event.message.role === "assistant" &&
           event.assistantMessageEvent.type === "text_delta"
@@ -2867,9 +3741,53 @@ export class SessionSupervisor {
         // The reply is persisted by turn_end, so pi's context count includes it.
         this.refreshUsage(record);
         return [sessionUpdatedEvent(record)];
-      case "compaction_end":
-        this.refreshUsage(record);
+      case "compaction_start":
+        record.activityPhase = "compacting";
+        delete record.retry;
+        record.updatedAt = timestamp;
         return [sessionUpdatedEvent(record)];
+      case "auto_retry_start":
+        record.activityPhase = "retrying";
+        record.retry = retryStatusFromEvent(event, timestamp);
+        record.updatedAt = timestamp;
+        return [sessionUpdatedEvent(record)];
+      case "auto_retry_end":
+        delete record.activityPhase;
+        delete record.retry;
+        record.updatedAt = timestamp;
+        return [sessionUpdatedEvent(record)];
+      case "summarization_retry_scheduled":
+        record.retry = retryStatusFromEvent(event, timestamp);
+        record.updatedAt = timestamp;
+        return [sessionUpdatedEvent(record)];
+      case "summarization_retry_finished":
+        delete record.retry;
+        record.updatedAt = timestamp;
+        return [sessionUpdatedEvent(record)];
+      case "compaction_end": {
+        delete record.activityPhase;
+        delete record.retry;
+        this.refreshUsage(record);
+        const summary =
+          event.result && record.session
+            ? transcriptFromSession(record.session.sessionManager)
+                .reverse()
+                .find((item) => item.kind === "message" && item.role === "compactionSummary")
+            : undefined;
+        return [
+          ...(summary?.kind === "message"
+            ? [
+                {
+                  type: "transcriptItemAppended" as const,
+                  sessionRef: record.ref,
+                  timestamp,
+                  item: summary,
+                },
+              ]
+            : []),
+          sessionUpdatedEvent(record),
+        ];
+      }
       case "entry_appended":
         if (isExtensionCardEntry(event.entry) || isExtensionPinEntry(event.entry)) {
           return [
@@ -2912,6 +3830,8 @@ export class SessionSupervisor {
         return [sessionUpdatedEvent(record)];
       }
       case "agent_settled": {
+        delete record.activityPhase;
+        delete record.retry;
         const outcome = record.cancellationRequested
           ? { status: "cancelled" as const }
           : record.pendingRunOutcome;
@@ -2931,6 +3851,10 @@ export class SessionSupervisor {
         const runId = record.runningRunId;
         record.runningRunId = undefined;
         record.status = outcome?.status === "failed" ? "failed" : "idle";
+        record.runState = transitionRunState(
+          record.runState,
+          outcome?.status === "failed" ? "fail" : "settle",
+        );
         record.updatedAt = timestamp;
         if (outcome?.status === "failed") {
           record.preview = outcome.error.message;
@@ -3052,6 +3976,37 @@ export class SessionSupervisor {
     }
   }
 
+  /**
+   * Transient self-learning status for the composer. The driver owns the lifetime: a new
+   * phase replaces the old one, and a timer clears it so a stale badge never survives a run.
+   */
+  private reportMicroSkill(
+    workspace: WorkspaceRef,
+    sessionId: string,
+    phase: MicroSkillPhase,
+    note: string,
+  ): void {
+    const record = this.records.get(
+      sessionKey({
+        workspaceId: workspace.workspaceId as WorkspaceId,
+        sessionId: sessionId as SessionId,
+      }),
+    );
+    if (!record || record.closed) return;
+    record.microSkill = { phase, note: note.slice(0, 120), at: Date.now() };
+    if (record.microSkillTimer) clearTimeout(record.microSkillTimer);
+    record.microSkillTimer = setTimeout(
+      () => {
+        delete record.microSkillTimer;
+        if (!record.microSkill) return;
+        delete record.microSkill;
+        void this.emit(record, sessionUpdatedEvent(record)).catch(() => undefined);
+      },
+      phase === "recording" ? 3_500 : 4_000,
+    );
+    void this.emit(record, sessionUpdatedEvent(record)).catch(() => undefined);
+  }
+
   private async emit(record: ManagedSessionRecord, event: SessionDriverEvent): Promise<void> {
     for (const listener of [...record.listeners]) {
       try {
@@ -3075,6 +4030,7 @@ export class SessionSupervisor {
       title: snapshot.title,
       updatedAt: snapshot.updatedAt,
       status: snapshot.status,
+      queuedMessages: record.queuedMessages,
       ...(snapshot.archivedAt !== undefined ? { archivedAt: snapshot.archivedAt } : {}),
       ...(snapshot.preview !== undefined ? { previewSnippet: snapshot.preview } : {}),
       ...(record.sessionFile ? { sessionFilePath: record.sessionFile } : {}),
@@ -3277,14 +4233,13 @@ function resolvedCatalogSessionTitle(existingTitle: string | undefined, infoTitl
 
 const DEFAULT_SESSION_THINKING_LEVEL = "medium";
 const THINKING_LEVEL_ORDER = ["off", "low", "medium", "high", "xhigh", "max"] as const;
-type SessionTreeNodeRecord = ReturnType<SessionManager["getTree"]>[number];
 type SessionBranchEntry = ReturnType<SessionManager["getBranch"]>[number];
 type SessionMessageBranchEntry = Extract<SessionBranchEntry, { type: "message" }>;
 
 function resolveForkSourceEntry(
   branch: readonly SessionBranchEntry[],
   renderedMessages: readonly unknown[],
-  options: ForkSessionOptions,
+  options: Pick<ForkSessionOptions, "sourceMessageId" | "sourceMessageIndex" | "userMessageIndex">,
 ): SessionMessageBranchEntry | undefined {
   const messageEntries = branch.filter(
     (entry): entry is SessionMessageBranchEntry => entry.type === "message",
@@ -3451,310 +4406,6 @@ function getSkills(session: AgentSession): readonly SkillAdapter[] {
   return session.resourceLoader.getSkills().skills as readonly SkillAdapter[];
 }
 
-interface TreeToolCallRecord {
-  readonly name: string;
-  readonly arguments: Readonly<Record<string, unknown>>;
-}
-
-function toSessionTreeNodeSnapshots(
-  roots: readonly SessionTreeNodeRecord[],
-): SessionTreeNodeSnapshot[] {
-  // Iterative on purpose: one path can be thousands of entries deep.
-  type Pending = {
-    readonly node: SessionTreeNodeRecord;
-    readonly toolCalls: ReadonlyMap<string, TreeToolCallRecord>;
-  };
-  const snapshots: SessionTreeNodeSnapshot[] = [];
-  const stack: Pending[] = [...roots].reverse().map((node) => ({ node, toolCalls: new Map() }));
-  while (stack.length > 0) {
-    const { node, toolCalls } = stack.pop()!;
-    snapshots.push(toSessionTreeNodeSnapshot(node, toolCalls));
-    const childToolCalls = extendTreeToolCalls(toolCalls, node.entry);
-    for (const child of [...node.children].reverse()) {
-      stack.push({ node: child, toolCalls: childToolCalls });
-    }
-  }
-  return snapshots;
-}
-
-function toSessionTreeNodeSnapshot(
-  node: SessionTreeNodeRecord,
-  toolCalls: ReadonlyMap<string, TreeToolCallRecord>,
-): SessionTreeNodeSnapshot {
-  const role = treeNodeRole(node.entry);
-  const customType = treeNodeCustomType(node.entry);
-  const preview = treeNodePreview(node.entry, toolCalls);
-  return {
-    id: node.entry.id,
-    parentId: node.entry.parentId,
-    kind: node.entry.type,
-    timestamp: node.entry.timestamp,
-    ...(node.label ? { label: node.label } : {}),
-    ...(role ? { role } : {}),
-    ...(customType ? { customType } : {}),
-    title: treeNodeTitle(node.entry),
-    ...(preview ? { preview } : {}),
-  };
-}
-
-function extendTreeToolCalls(
-  toolCalls: ReadonlyMap<string, TreeToolCallRecord>,
-  entry: SessionTreeNodeRecord["entry"],
-): ReadonlyMap<string, TreeToolCallRecord> {
-  if (entry.type !== "message" || entry.message.role !== "assistant") {
-    return toolCalls;
-  }
-
-  const content = entry.message.content;
-  if (!Array.isArray(content)) {
-    return toolCalls;
-  }
-
-  let nextToolCalls: Map<string, TreeToolCallRecord> | undefined;
-  for (const block of content) {
-    if (
-      typeof block !== "object" ||
-      block === null ||
-      !("type" in block) ||
-      block.type !== "toolCall" ||
-      !("id" in block) ||
-      typeof block.id !== "string" ||
-      !("name" in block) ||
-      typeof block.name !== "string"
-    ) {
-      continue;
-    }
-    nextToolCalls ??= new Map(toolCalls);
-    nextToolCalls.set(block.id, {
-      name: block.name,
-      arguments:
-        "arguments" in block && typeof block.arguments === "object" && block.arguments !== null
-          ? (block.arguments as Record<string, unknown>)
-          : {},
-    });
-  }
-
-  return nextToolCalls ?? toolCalls;
-}
-
-function treeNodeRole(entry: SessionTreeNodeRecord["entry"]): string | undefined {
-  if (entry.type !== "message") {
-    return undefined;
-  }
-  return entry.message.role;
-}
-
-function treeNodeCustomType(entry: SessionTreeNodeRecord["entry"]): string | undefined {
-  if (entry.type === "custom" || entry.type === "custom_message") {
-    return entry.customType;
-  }
-  return undefined;
-}
-
-function treeNodeTitle(entry: SessionTreeNodeRecord["entry"]): string {
-  switch (entry.type) {
-    case "message":
-      switch (entry.message.role) {
-        case "user":
-          return "User";
-        case "assistant":
-          return "Assistant";
-        case "toolResult":
-          return "Tool result";
-        case "bashExecution":
-          return "Shell";
-        case "branchSummary":
-          return "Branch summary";
-        case "compactionSummary":
-          return "Compaction";
-        default:
-          return entry.message.role;
-      }
-    case "custom_message":
-      return entry.customType;
-    case "compaction":
-      return "Compaction";
-    case "branch_summary":
-      return "Branch summary";
-    case "model_change":
-      return "Model";
-    case "thinking_level_change":
-      return "Thinking";
-    case "custom":
-      return "Custom";
-    case "label":
-      return "Label";
-    case "session_info":
-      return "Title";
-    case "context_edit":
-      return "Context edit";
-    case "usage":
-      return "Usage";
-  }
-  return "Entry";
-}
-
-function treeNodePreview(
-  entry: SessionTreeNodeRecord["entry"],
-  toolCalls: ReadonlyMap<string, TreeToolCallRecord>,
-): string | undefined {
-  switch (entry.type) {
-    case "message":
-      return previewForTreeMessage(entry.message as unknown as Record<string, unknown>, toolCalls);
-    case "custom_message":
-      return previewForTreeContent(entry.content);
-    case "compaction":
-      return `${Math.max(1, Math.round(entry.tokensBefore / 1000))}k token summary`;
-    case "branch_summary":
-      return truncate(entry.summary);
-    case "model_change":
-      return `${entry.provider}:${entry.modelId}`;
-    case "thinking_level_change":
-      return entry.thinkingLevel;
-    case "custom":
-      return entry.customType;
-    case "label":
-      return entry.label ?? "(cleared)";
-    case "session_info":
-      return entry.name || "(empty)";
-    case "context_edit":
-      return `${entry.replacement === null ? "Omit" : "Replace"} ${entry.targetId} in model context`;
-    case "usage":
-      return entry.note ?? `${entry.kind}: ${entry.provider}:${entry.model}`;
-    default:
-      return undefined;
-  }
-}
-
-function previewForTreeMessage(
-  message: Record<string, unknown>,
-  toolCalls: ReadonlyMap<string, TreeToolCallRecord>,
-): string | undefined {
-  if (message.role === "toolResult") {
-    return previewForTreeToolResult(message, toolCalls);
-  }
-  const content = message.content;
-  if (typeof content === "string") {
-    return truncate(content.trim()) || undefined;
-  }
-  if (Array.isArray(content)) {
-    const preview = truncate(
-      content
-        .flatMap((part: unknown) =>
-          typeof part === "object" &&
-          part !== null &&
-          "type" in part &&
-          part.type === "text" &&
-          "text" in part &&
-          typeof part.text === "string"
-            ? [part.text]
-            : [],
-        )
-        .join(" ")
-        .replace(/\s+/g, " ")
-        .trim(),
-    );
-    if (preview) {
-      return preview;
-    }
-  }
-  if (message.role === "bashExecution" && typeof message.command === "string") {
-    return truncate(message.command);
-  }
-  return undefined;
-}
-
-function previewForTreeToolResult(
-  message: Record<string, unknown>,
-  toolCalls: ReadonlyMap<string, TreeToolCallRecord>,
-): string | undefined {
-  const toolCallId = typeof message.toolCallId === "string" ? message.toolCallId : undefined;
-  const toolName = typeof message.toolName === "string" ? message.toolName : undefined;
-  const toolCall = toolCallId ? toolCalls.get(toolCallId) : undefined;
-
-  if (toolCall) {
-    return formatTreeToolCall(toolCall.name, toolCall.arguments);
-  }
-
-  if (toolName) {
-    return `[${toolName}]`;
-  }
-
-  return "[tool]";
-}
-
-function formatTreeToolCall(name: string, args: Readonly<Record<string, unknown>>): string {
-  switch (name) {
-    case "read": {
-      const path = shortenHomePath(String(args.path ?? args.file_path ?? ""));
-      const offset = typeof args.offset === "number" ? args.offset : undefined;
-      const limit = typeof args.limit === "number" ? args.limit : undefined;
-      let display = path;
-      if (offset !== undefined || limit !== undefined) {
-        const start = offset ?? 1;
-        const end = limit !== undefined ? start + limit - 1 : undefined;
-        display += `:${start}${end !== undefined ? `-${end}` : ""}`;
-      }
-      return `[read: ${display}]`;
-    }
-    case "write":
-      return `[write: ${shortenHomePath(String(args.path ?? args.file_path ?? ""))}]`;
-    case "edit":
-      return `[edit: ${shortenHomePath(String(args.path ?? args.file_path ?? ""))}]`;
-    case "bash": {
-      const rawCommand = String(args.command ?? "")
-        .replace(/[\n\t]/g, " ")
-        .trim();
-      return `[bash: ${truncate(rawCommand, 50)}]`;
-    }
-    case "grep":
-      return `[grep: /${String(args.pattern ?? "")}/ in ${shortenHomePath(String(args.path ?? "."))}]`;
-    case "find":
-      return `[find: ${String(args.pattern ?? "")} in ${shortenHomePath(String(args.path ?? "."))}]`;
-    case "ls":
-      return `[ls: ${shortenHomePath(String(args.path ?? "."))}]`;
-    default: {
-      const json = JSON.stringify(args);
-      return truncate(`[${name}: ${json}]`, 80);
-    }
-  }
-}
-
-function shortenHomePath(path: string): string {
-  const homePath = process.env.HOME ?? process.env.USERPROFILE ?? "";
-  if (homePath && path.startsWith(homePath)) {
-    return `~${path.slice(homePath.length)}`;
-  }
-  return path;
-}
-
-function previewForTreeContent(content: unknown): string | undefined {
-  if (typeof content === "string") {
-    return truncate(content.trim()) || undefined;
-  }
-  if (!Array.isArray(content)) {
-    return undefined;
-  }
-  return (
-    truncate(
-      content
-        .flatMap((part: unknown) =>
-          typeof part === "object" &&
-          part !== null &&
-          "type" in part &&
-          part.type === "text" &&
-          "text" in part &&
-          typeof part.text === "string"
-            ? [part.text]
-            : [],
-        )
-        .join(" ")
-        .replace(/\s+/g, " ")
-        .trim(),
-    ) || undefined
-  );
-}
-
 const extensionUiThemeStub = new Proxy(
   {},
   {
@@ -3766,109 +4417,6 @@ const extensionUiThemeStub = new Proxy(
       },
   },
 ) as ExtensionUIContext["theme"];
-
-function cloneQueuedMessage(message: SessionQueuedMessage): SessionQueuedMessage {
-  return {
-    ...message,
-    ...(message.attachments
-      ? {
-          attachments: message.attachments.map(
-            (attachment: NonNullable<SessionQueuedMessage["attachments"]>[number]) => ({
-              ...attachment,
-            }),
-          ),
-        }
-      : {}),
-  };
-}
-
-function queuedMessageFromInput(
-  input: SessionMessageInput,
-  timestamp: string,
-): SessionQueuedMessage {
-  return {
-    id: crypto.randomUUID(),
-    mode: input.deliverAs!,
-    text: input.text,
-    ...(input.attachments
-      ? {
-          attachments: input.attachments.map((attachment) => ({ ...attachment })),
-        }
-      : {}),
-    createdAt: timestamp,
-    updatedAt: timestamp,
-  };
-}
-
-/**
- * A message pi delivered stays listed when its text did not match the started one (pi expanded
- * a template, say). pi queues each kind in list order and takes from the front, so what it still
- * holds is the last of each kind, as many as it counts; the rest count as started. Call it only
- * when pi's queue was built from the list (no rebuild in flight).
- */
-function forgetDeliveredQueuedMessages(
-  record: ManagedSessionRecord,
-  session: AgentSession,
-): SessionQueuedMessage[] {
-  const steers = record.queuedMessages.filter((message) => message.mode === "steer");
-  const followUps = record.queuedMessages.filter((message) => message.mode === "followUp");
-  const held = new Set([
-    ...steers.slice(Math.max(0, steers.length - session.getSteeringMessages().length)),
-    ...followUps.slice(Math.max(0, followUps.length - session.getFollowUpMessages().length)),
-  ]);
-  for (const message of record.queuedMessages) {
-    if (!held.has(message)) record.startedQueuedMessageIds.add(message.id);
-  }
-  record.queuedMessages = record.queuedMessages.filter((message) => held.has(message));
-  return record.queuedMessages;
-}
-
-/** pi's first user message after a queued message started a turn is that message. */
-function takeStartingQueuedMessage(
-  record: ManagedSessionRecord,
-  timestamp: string,
-): SessionQueuedMessage | undefined {
-  const started = record.startingQueuedMessage;
-  if (!started) return undefined;
-  record.startingQueuedMessage = undefined;
-  record.updatedAt = timestamp;
-  return started;
-}
-
-function reconcileQueuedMessagesForStartedUserMessage(
-  record: ManagedSessionRecord,
-  message: unknown,
-  timestamp: string,
-): SessionQueuedMessage | undefined {
-  if (typeof message !== "object" || message === null) {
-    return undefined;
-  }
-
-  const text = messageText(message as Record<string, unknown>);
-  if (!text) {
-    return undefined;
-  }
-
-  const steeringIndex = record.queuedMessages.findIndex(
-    (item) => item.mode === "steer" && item.text === text,
-  );
-  if (steeringIndex !== -1) {
-    const [started] = record.queuedMessages.splice(steeringIndex, 1);
-    record.updatedAt = timestamp;
-    return started;
-  }
-
-  const followUpIndex = record.queuedMessages.findIndex(
-    (item) => item.mode === "followUp" && item.text === text,
-  );
-  if (followUpIndex !== -1) {
-    const [started] = record.queuedMessages.splice(followUpIndex, 1);
-    record.updatedAt = timestamp;
-    return started;
-  }
-
-  return undefined;
-}
 
 /**
  * Pi stores the message's own content, so identity ties the entry to the event; the entry is
@@ -3919,11 +4467,13 @@ function toDriverEvents(
 
 /** A turn (or the steps before it), a compaction or an extension command is running. */
 function isRecordBusy(record: ManagedSessionRecord): boolean {
-  return (
-    record.runningRunId !== undefined ||
-    record.promptStarting ||
-    record.session?.isStreaming === true ||
-    record.session?.isCompacting === true ||
-    record.extensionCommandsRunning > 0
+  return isBusyPhase(
+    deriveRunPhase({
+      runningRunId: record.runningRunId,
+      promptStarting: record.promptStarting,
+      streaming: record.session?.isStreaming === true,
+      compacting: record.session?.isCompacting === true,
+      extensionCommandsRunning: record.extensionCommandsRunning,
+    }),
   );
 }

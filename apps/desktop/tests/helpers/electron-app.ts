@@ -1,8 +1,7 @@
 import { execFile, spawn, type ChildProcess } from "node:child_process";
-import { copyFile, mkdir, mkdtemp, readFile, realpath, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { delimiter, dirname, join, resolve } from "node:path";
-import { tmpdir } from "node:os";
 import { promisify } from "node:util";
 import { expect, type Page } from "@playwright/test";
 import { _electron as electron, type ElectronApplication } from "playwright";
@@ -16,7 +15,13 @@ import type {
   WorkspaceRecord,
 } from "../../contracts/desktop-state";
 import { resolvePackagedAppExecutable } from "./packaged-app";
-import { TINY_PNG_BASE64 } from "./native-input";
+import { desktopShortcut, TINY_PNG_BASE64 } from "./native-input";
+import {
+  makeTestDirectory,
+  sandboxCacheRoot,
+  testTempRoot,
+  trackTestProcess,
+} from "../../scripts/test-storage.cjs";
 
 export {
   copyAppBundle,
@@ -164,11 +169,14 @@ export async function launchDesktop(
       : {};
   const electronApp = await electron.launch({
     args: electronCliArgs(desktopDir),
+    // UI recipes use English selectors; system-language behavior has its own coverage.
+    locale: "en-US",
     cwd: desktopDir,
     env,
     ...recordVideo,
   });
 
+  trackTestProcess(userDataDir, electronApp.process().pid);
   return createDesktopHarness(electronApp);
 }
 
@@ -179,11 +187,13 @@ export async function spawnDesktopProcess(
   const normalized = normalizeLaunchOptions(options);
   const agentDir = await prepareAgentDir(userDataDir, normalized);
   const env = buildDesktopLaunchEnv(userDataDir, agentDir, normalized);
-  return spawn(electronExecutablePath, electronCliArgs(desktopDir), {
+  const child = spawn(electronExecutablePath, electronCliArgs(desktopDir), {
     cwd: desktopDir,
     env,
     stdio: "ignore",
   });
+  trackTestProcess(userDataDir, child.pid);
+  return child;
 }
 
 export async function launchPackagedDesktop(
@@ -215,11 +225,13 @@ async function launchDesktopExecutable(
 ): Promise<DesktopHarness> {
   const electronApp = await electron.launch({
     executablePath,
+    locale: "en-US",
     args: electronCliArgs(),
     cwd: dirname(executablePath),
     env,
   });
 
+  trackTestProcess(env.PI_APP_USER_DATA_DIR ?? "", electronApp.process().pid);
   return createDesktopHarness(electronApp);
 }
 
@@ -418,6 +430,10 @@ function buildDesktopLaunchEnv(
   options: LaunchDesktopOptions,
 ): NodeJS.ProcessEnv {
   const baseEnv = options.inheritParentEnv === false ? {} : { ...process.env };
+  // Agent Test spawns its runner with ELECTRON_RUN_AS_NODE=1 for its own Node entry;
+  // inheriting it would make the launched Electron app start as plain Node and reject
+  // Chromium flags such as --remote-debugging-port. Callers can still set it explicitly.
+  delete baseEnv.ELECTRON_RUN_AS_NODE;
   // Ambient provider credentials must never turn a fixture test into a real request.
   // Explicit envOverrides remain available for tests of environment configuration.
   for (const key of Object.keys(baseEnv)) {
@@ -426,6 +442,9 @@ function buildDesktopLaunchEnv(
   const env = {
     ...baseEnv,
     PI_APP_USER_DATA_DIR: userDataDir,
+    PI_APP_SANDBOX_CACHE_DIR: sandboxCacheRoot,
+    TEMP: testTempRoot,
+    TMP: testTempRoot,
     PI_APP_INITIAL_WORKSPACES: (options.initialWorkspaces ?? []).join(delimiter),
     PI_APP_TEST_MODE: options.testMode ?? process.env.PI_APP_TEST_MODE ?? "foreground",
     PI_CODING_AGENT_DIR: agentDir,
@@ -588,7 +607,7 @@ function isMissingPathError(error: unknown): boolean {
 }
 
 export async function makeUserDataDir(prefix = "pi-gui-user-data-"): Promise<string> {
-  return mkdtemp(join(tmpdir(), prefix));
+  return makeTestDirectory(prefix);
 }
 
 export async function seedAgentDir(
@@ -1057,7 +1076,7 @@ async function withAgentDirEnv<T>(agentDir: string, action: () => Promise<T>): P
 }
 
 export async function makeWorkspace(name: string): Promise<string> {
-  const root = await mkdtemp(join(tmpdir(), "pi-gui-workspace-"));
+  const root = await makeTestDirectory("pi-gui-workspace-");
   const workspacePath = join(root, name);
   await mkdir(workspacePath, { recursive: true });
   await writeFile(join(workspacePath, "README.md"), `# ${name}\n`, "utf8");
@@ -1085,6 +1104,7 @@ export async function writeProjectExtension(
 
 export async function initGitRepo(workspacePath: string): Promise<void> {
   await execFileAsync("git", ["init", "-b", "main"], { cwd: workspacePath });
+  await execFileAsync("git", ["config", "core.autocrlf", "false"], { cwd: workspacePath });
   await execFileAsync("git", ["config", "user.name", "Pi App Tests"], { cwd: workspacePath });
   await execFileAsync("git", ["config", "user.email", "pi-gui-tests@example.com"], {
     cwd: workspacePath,
@@ -1315,48 +1335,6 @@ export async function runOrchestrationRuntimeTool(
   }, input);
 }
 
-export async function runScheduledTaskRuntimeTool(
-  harness: DesktopHarness,
-  input: OrchestrationRuntimeToolTestInput,
-): Promise<OrchestrationRuntimeToolTestResult> {
-  await harness.firstWindow();
-  return harness.electronApp.evaluate(async (_, payload) => {
-    const hooks = (
-      globalThis as {
-        __PI_APP_TEST_HOOKS?: {
-          runScheduledTaskRuntimeTool?: (
-            input: OrchestrationRuntimeToolTestInput,
-          ) => Promise<OrchestrationRuntimeToolTestResult>;
-        };
-      }
-    ).__PI_APP_TEST_HOOKS;
-    if (!hooks?.runScheduledTaskRuntimeTool) {
-      throw new Error("Scheduled-task runtime-tool hook is unavailable");
-    }
-    return hooks.runScheduledTaskRuntimeTool(payload);
-  }, input);
-}
-
-export async function fireDueScheduledTasks(
-  harness: DesktopHarness,
-  nowIso?: string,
-): Promise<DesktopAppState> {
-  await harness.firstWindow();
-  return harness.electronApp.evaluate(async (_, payload) => {
-    const hooks = (
-      globalThis as {
-        __PI_APP_TEST_HOOKS?: {
-          fireDueScheduledTasks?: (nowIso?: string) => Promise<DesktopAppState>;
-        };
-      }
-    ).__PI_APP_TEST_HOOKS;
-    if (!hooks?.fireDueScheduledTasks) {
-      throw new Error("Scheduled-task fire hook is unavailable");
-    }
-    return hooks.fireDueScheduledTasks(payload);
-  }, nowIso);
-}
-
 export async function emitTestSessionEvent(
   harness: DesktopHarness,
   event: SessionDriverEvent,
@@ -1495,6 +1473,104 @@ export async function rejectDeferredThreadTitle(harness: DesktopHarness): Promis
       throw new Error("Deferred thread-title reject hook is unavailable");
     }
     hooks.rejectDeferredThreadTitle();
+  });
+}
+
+export async function setDeferredComposerSuggestionMode(harness: DesktopHarness): Promise<void> {
+  await harness.electronApp.evaluate(async () => {
+    const hooks = (
+      globalThis as {
+        __PI_APP_TEST_HOOKS?: { setDeferredComposerSuggestionMode?: () => void };
+      }
+    ).__PI_APP_TEST_HOOKS;
+    if (!hooks?.setDeferredComposerSuggestionMode) {
+      throw new Error("Deferred composer-suggestion hook is unavailable");
+    }
+    hooks.setDeferredComposerSuggestionMode();
+  });
+}
+
+export async function waitForDeferredComposerSuggestionRequest(
+  harness: DesktopHarness,
+  timeout = 15_000,
+): Promise<{
+  readonly model?: { readonly provider: string; readonly modelId: string };
+  readonly language?: "en" | "ru";
+  readonly contextLength: number;
+}> {
+  let request:
+    | {
+        readonly model?: { readonly provider: string; readonly modelId: string };
+        readonly language?: "en" | "ru";
+        readonly contextLength: number;
+      }
+    | undefined;
+  await expect
+    .poll(
+      async () => {
+        request = await harness.electronApp.evaluate(async () => {
+          const hooks = (
+            globalThis as {
+              __PI_APP_TEST_HOOKS?: {
+                hasDeferredComposerSuggestion?: () => boolean;
+                getDeferredComposerSuggestionRequest?: () =>
+                  | {
+                      readonly model?: { readonly provider: string; readonly modelId: string };
+                      readonly language?: "en" | "ru";
+                      readonly contextLength: number;
+                    }
+                  | undefined;
+              };
+            }
+          ).__PI_APP_TEST_HOOKS;
+          if (
+            !hooks?.hasDeferredComposerSuggestion ||
+            !hooks.getDeferredComposerSuggestionRequest
+          ) {
+            throw new Error("Deferred composer-suggestion hook is unavailable");
+          }
+          return hooks.hasDeferredComposerSuggestion()
+            ? hooks.getDeferredComposerSuggestionRequest()
+            : undefined;
+        });
+        return request !== undefined;
+      },
+      { timeout },
+    )
+    .toBe(true);
+  return request!;
+}
+
+export async function resolveDeferredComposerSuggestion(
+  harness: DesktopHarness,
+  text: string | null,
+): Promise<void> {
+  await harness.electronApp.evaluate(async (_, nextText) => {
+    const hooks = (
+      globalThis as {
+        __PI_APP_TEST_HOOKS?: {
+          resolveDeferredComposerSuggestion?: (text: string | null) => void;
+        };
+      }
+    ).__PI_APP_TEST_HOOKS;
+    if (!hooks?.resolveDeferredComposerSuggestion) {
+      throw new Error("Deferred composer-suggestion resolve hook is unavailable");
+    }
+    hooks.resolveDeferredComposerSuggestion(nextText);
+  }, text);
+}
+
+export async function rejectDeferredComposerSuggestion(harness: DesktopHarness): Promise<void> {
+  await harness.electronApp.evaluate(async () => {
+    const hooks = (
+      globalThis as {
+        __PI_APP_TEST_HOOKS?: { rejectDeferredComposerSuggestion?: () => void };
+      }
+    ).__PI_APP_TEST_HOOKS;
+    if (!hooks?.rejectDeferredComposerSuggestion) {
+      throw new Error("Deferred composer-suggestion reject hook is unavailable");
+    }
+    hooks.rejectDeferredComposerSuggestion();
   });
 }
 
@@ -1752,6 +1828,11 @@ export async function waitForSessionByTitle(
 export async function selectSession(window: Page, sessionTitle: string): Promise<void> {
   await clickSession(window, sessionTitle);
   await expect(window.locator(".chat-header__title")).toHaveText(sessionTitle);
+  const state = await getDesktopState(window);
+  await waitForSelectedSessionReady(window, {
+    workspaceId: state.selectedWorkspaceId,
+    sessionId: state.selectedSessionId,
+  });
 }
 
 /**
@@ -1772,9 +1853,11 @@ export async function waitForTimelineLayout(window: Page): Promise<void> {
 
 export async function selectSidePanel(
   window: Page,
-  choice: "Files" | "Review" | "Terminal",
+  choice: "Files" | "Review" | "Terminal" | "Preview",
 ): Promise<void> {
   const workbench = window.getByTestId("workbench");
+  // A closing pane is retained only for its exit animation and is inert.
+  await expect(window.locator('[data-testid="workbench"][data-closing="true"]')).toHaveCount(0);
   if (!(await workbench.isVisible())) {
     await window.getByTestId("toggle-side-panel").click();
   }
@@ -1812,7 +1895,9 @@ export async function openReviewOptions(window: Page) {
 
 export async function chooseReviewCheckout(window: Page, checkoutId: string): Promise<void> {
   const menu = await openReviewOptions(window);
-  await menu.locator(`[role="menuitemradio"][data-option-id="${checkoutId}"]`).click();
+  await menu
+    .locator(`[role="menuitemradio"][data-option-id=${JSON.stringify(checkoutId)}]`)
+    .click();
 }
 
 /** The resolved comparison shown at the top of the Review "…" menu; press Escape to close. */
@@ -1825,7 +1910,19 @@ export function reviewScopeButton(window: Page) {
 }
 
 export async function clickSession(window: Page, sessionTitle: string): Promise<void> {
-  await window.locator(".session-row__select", { hasText: sessionTitle }).click();
+  const row = window.locator(".session-row__select", { hasText: sessionTitle });
+  if (await row.isVisible()) {
+    await row.click();
+    return;
+  }
+  await window.keyboard.press(desktopShortcut("K"));
+  await window.getByTestId("command-palette-input").fill(sessionTitle);
+  await window
+    .getByTestId("command-palette")
+    .getByRole("option")
+    .filter({ hasText: sessionTitle })
+    .first()
+    .click();
 }
 
 export async function openNewThread(window: Page): Promise<void> {
@@ -2009,9 +2106,9 @@ export async function createNamedThread(
 
 export async function chooseThreadGrouping(
   window: Page,
-  grouping: "time" | "workspace",
+  grouping: "projects" | "time" | "workspace",
 ): Promise<void> {
-  const label = grouping === "time" ? "Time" : "Workspace";
+  const label = grouping === "projects" ? "Projects" : grouping === "time" ? "Time" : "Workspace";
   await window.getByRole("button", { name: "Customize Sidebar" }).click();
   await window.getByRole("menuitem", { name: "Grouping" }).click();
   await window.getByRole("menuitemradio", { name: label, exact: true }).click();
@@ -2020,9 +2117,9 @@ export async function chooseThreadGrouping(
 
 export async function expectThreadGrouping(
   window: Page,
-  grouping: "time" | "workspace",
+  grouping: "projects" | "time" | "workspace",
 ): Promise<void> {
-  const label = grouping === "time" ? "Time" : "Workspace";
+  const label = grouping === "projects" ? "Projects" : grouping === "time" ? "Time" : "Workspace";
   await window.getByRole("button", { name: "Customize Sidebar" }).click();
   await window.getByRole("menuitem", { name: "Grouping" }).click();
   await expect(window.getByRole("menuitemradio", { name: label, exact: true })).toHaveAttribute(
@@ -2248,4 +2345,14 @@ export async function rejectIpcInvokes(
   sentinel = HYDRATE_TEST_SENTINEL,
 ): Promise<void> {
   await installIpcInvokeControl(harness, channel, { mode: "reject", sentinel });
+}
+
+/** Navigate secondary pages through the same command palette available to users. */
+export async function openSecondarySurface(
+  window: Page,
+  name: "Skills" | "Extensions",
+): Promise<void> {
+  await window.keyboard.press(desktopShortcut("K"));
+  await window.getByTestId("command-palette-input").fill(name);
+  await window.getByTestId("command-palette").getByRole("option", { name, exact: true }).click();
 }

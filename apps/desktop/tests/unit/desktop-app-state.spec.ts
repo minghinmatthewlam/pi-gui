@@ -11,8 +11,11 @@ import {
 } from "../../src/app/desktop-app-state";
 import {
   applySelectedTranscriptPatch,
+  clampUiScalePercent,
   createEmptyDesktopAppState,
   selectedTranscriptPatch,
+  UI_SCALE_MAX_PERCENT,
+  UI_SCALE_MIN_PERCENT,
   type DesktopAppState,
   type SelectedTranscriptPatch,
   type SelectedTranscriptRecord,
@@ -447,4 +450,15 @@ test("a state push without the model catalog keeps the catalog the window has", 
   const replaced = snapshot(3);
   const updated = reduceDesktopHydration(model, { type: "state-pushed", state: replaced });
   expect(updated.liveSnapshot).toBe(replaced);
+});
+
+test("interface scale clamps to the supported band and defaults to 100%", () => {
+  expect(createEmptyDesktopAppState().uiScalePercent).toBe(100);
+  expect(clampUiScalePercent(50)).toBe(UI_SCALE_MIN_PERCENT);
+  expect(clampUiScalePercent(80)).toBe(80);
+  expect(clampUiScalePercent(123.4)).toBe(123);
+  expect(clampUiScalePercent(126)).toBe(126);
+  expect(clampUiScalePercent(150)).toBe(UI_SCALE_MAX_PERCENT);
+  expect(clampUiScalePercent(900)).toBe(UI_SCALE_MAX_PERCENT);
+  expect(clampUiScalePercent(Number.NaN)).toBe(100);
 });

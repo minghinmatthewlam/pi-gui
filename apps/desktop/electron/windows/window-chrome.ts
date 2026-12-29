@@ -9,8 +9,7 @@ type WindowChromeOptions = Pick<
 // Linux drops the native title bar and menu bar, and the renderer draws its
 // own title bar with window controls on every screen. A frameless Electron
 // window never shows the menu bar but still registers the default menu's
-// accelerators (undo, copy, paste, quit). macOS and Windows keep their
-// existing chrome.
+// accelerators (undo, copy, paste, quit). Windows keeps its existing chrome.
 function drawsWindowControls(platform: NodeJS.Platform): boolean {
   return platform === "linux";
 }
@@ -18,7 +17,7 @@ function drawsWindowControls(platform: NodeJS.Platform): boolean {
 export function windowChromeOptions(platform: NodeJS.Platform): WindowChromeOptions {
   return {
     titleBarStyle: drawsWindowControls(platform) ? "hidden" : "hiddenInset",
-    autoHideMenuBar: platform !== "darwin",
+    autoHideMenuBar: true,
     trafficLightPosition: { x: 18, y: 18 },
   };
 }

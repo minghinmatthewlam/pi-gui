@@ -352,7 +352,7 @@ test("keeps the selection buttons inside the window when the selection ends at i
     const page = await harness.firstWindow();
     await expect(page.locator(".timeline-item--assistant").last()).toContainText("TN stamps");
     await harness.electronApp.evaluate(({ BrowserWindow }) => {
-      BrowserWindow.getAllWindows()[0]?.setSize(760, 700);
+      BrowserWindow.getAllWindows()[0]?.setContentSize(760, 700);
     });
     await expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(760);
     // At this width the open sidebar is a drawer whose backdrop takes pointer input. A user
@@ -473,7 +473,7 @@ test("a drag past the end of a streaming reply skips the Working line", async ()
     const reply = page.locator(".timeline-item--assistant [data-annotation-root]").last();
     await expect(reply).toHaveText(STREAMING_REPLY);
     const working = page.getByTestId("timeline-working");
-    await expect(working).toContainText("Working");
+    await expect(working).toContainText(/Responding|Thinking|Working/);
 
     // Hold the clock so the label stops ticking: a tick rewrites its text and would drop it
     // from a selection that should never have taken it.
@@ -486,7 +486,7 @@ test("a drag past the end of a streaming reply skips the Working line", async ()
       const rect = range.getClientRects()[0]!;
       return { x: rect.left + 1, y: rect.top + rect.height / 2 };
     });
-    const end = await working.locator(".timeline-working__label").boundingBox();
+    const end = await working.locator(".status-pill").boundingBox();
     if (!end) throw new Error("Missing Working line");
     await page.mouse.move(start.x, start.y);
     await page.mouse.down();
@@ -521,7 +521,7 @@ test("the narrow sidebar drawer covers selection buttons left over from before i
     const page = await harness.firstWindow();
     await expect(page.locator(".timeline-item--assistant").last()).toContainText("TN stamps");
     await harness.electronApp.evaluate(({ BrowserWindow }) => {
-      BrowserWindow.getAllWindows()[0]?.setSize(760, 700);
+      BrowserWindow.getAllWindows()[0]?.setContentSize(760, 700);
     });
     await expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(760);
     await page.getByTestId("sidebar-toggle").click();
@@ -533,7 +533,7 @@ test("the narrow sidebar drawer covers selection buttons left over from before i
 
     await page.keyboard.press(desktopShortcut("B"));
     await expect(page.getByTestId("sidebar-drawer-backdrop")).toBeVisible();
-    // The buttons start over the drawer and end over the backdrop; each must cover its part.
+    // Both ends must be covered by the drawer or its backdrop at their actual coordinates.
     const topmost = await page.evaluate(() => {
       const buttons = document.querySelector(".annotation-add")?.getBoundingClientRect();
       if (!buttons) return null;
@@ -549,12 +549,16 @@ test("the narrow sidebar drawer covers selection buttons left over from before i
         start: owner(buttons.left + 4),
         end: owner(buttons.right - 4),
         drawerRight,
+        buttonsLeft: buttons.left,
         buttonsRight: buttons.right,
       };
     });
     expect(topmost).not.toBeNull();
     expect(topmost!.buttonsRight).toBeGreaterThan(topmost!.drawerRight + 4);
-    expect(topmost).toMatchObject({ start: "drawer", end: "backdrop" });
+    expect(topmost).toMatchObject({
+      start: topmost!.buttonsLeft + 4 < topmost!.drawerRight ? "drawer" : "backdrop",
+      end: "backdrop",
+    });
   } finally {
     await harness.close();
   }

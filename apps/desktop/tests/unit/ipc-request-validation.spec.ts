@@ -1,24 +1,40 @@
 import { expect, test } from "@playwright/test";
 import {
   expectAppView,
-  expectCreateScheduledTaskInput,
   expectCustomProviderConfig,
   expectForkThreadInput,
   expectHostUiResponse,
+  expectMcpServerExposure,
   expectMcpServerScope,
+  expectMcpToolExposure,
+  expectMcpToolName,
   expectModelSettingsScopeMode,
   expectNewMcpServerInput,
+  expectNavigateSessionTreeOptions,
   expectNotificationPreferences,
   expectOptionalDeliverOptions,
   expectSessionTarget,
   expectSetChildSupervisionLoopInput,
   expectStartThreadInput,
+  expectSubagentSettings,
   expectStringArray,
   expectTerminalSize,
   expectThemeMode,
   expectThemePresetId,
   expectThinkingLevel,
 } from "../../electron/ipc/request-validation";
+
+test("tree replay preserves a validated rendered user-message index", () => {
+  expect(
+    expectNavigateSessionTreeOptions({ summarize: false, sourceMessageIndex: 0 })
+      .sourceMessageIndex,
+  ).toBe(0);
+  for (const sourceMessageIndex of [-1, 0.5, "0", Number.NaN]) {
+    expect(() => expectNavigateSessionTreeOptions({ sourceMessageIndex })).toThrow(
+      /non-negative integer/,
+    );
+  }
+});
 
 test("IPC request validation returns a fresh trusted session target", () => {
   const request = { workspaceId: " workspace-a ", sessionId: " session-a " };
@@ -41,6 +57,41 @@ test("IPC request validation rejects malformed targets and string lists", () => 
   );
 });
 
+test("IPC request validation accepts subagent settings and rejects invalid model, effort or limit", () => {
+  expect(
+    expectSubagentSettings({
+      modelMode: "model",
+      provider: " strata ",
+      modelId: " qwen4-35b-a3b-ud-q6_k_xl ",
+      effort: "high",
+      maxParallel: 2,
+    }),
+  ).toEqual({
+    modelMode: "model",
+    provider: "strata",
+    modelId: "qwen4-35b-a3b-ud-q6_k_xl",
+    effort: "high",
+    maxParallel: 2,
+  });
+  expect(
+    expectSubagentSettings({ modelMode: "inherit", effort: "default", maxParallel: 1 }),
+  ).toEqual({ modelMode: "inherit", effort: "default", maxParallel: 1 });
+  expect(() =>
+    expectSubagentSettings({ modelMode: "model", effort: "high", maxParallel: 1 }),
+  ).toThrow(/provider and modelId/);
+  expect(() =>
+    expectSubagentSettings({ modelMode: "default", effort: "bogus", maxParallel: 1 }),
+  ).toThrow(/effort must be/);
+  for (const maxParallel of [0, 9, 1.5, "2", null]) {
+    expect(() =>
+      expectSubagentSettings({ modelMode: "default", effort: "default", maxParallel }),
+    ).toThrow(/maxParallel must be an integer/);
+  }
+  expect(() =>
+    expectSubagentSettings({ modelMode: "other", effort: "default", maxParallel: 1 }),
+  ).toThrow(/modelMode must be/);
+});
+
 test("IPC request validation allowlists composer delivery modes", () => {
   expect(expectOptionalDeliverOptions(undefined)).toBeUndefined();
   expect(expectOptionalDeliverOptions({ deliverAs: "steer" })).toEqual({ deliverAs: "steer" });
@@ -54,7 +105,7 @@ test("IPC request validation allowlists composer delivery modes", () => {
 
 test("IPC request validation rejects unknown enum values", () => {
   expect(expectAppView("new-thread")).toBe("new-thread");
-  expect(expectAppView("scheduled")).toBe("scheduled");
+  expect(() => expectAppView("scheduled")).toThrow("view must be a supported app view");
   expect(expectThemeMode("dark")).toBe("dark");
   expect(expectThemePresetId("tokyo-night")).toBe("tokyo-night");
   expect(expectModelSettingsScopeMode("per-repo")).toBe("per-repo");
@@ -163,50 +214,6 @@ test("notification checkbox patches validate only provided fields", () => {
   expect(expectNotificationPreferences({})).toEqual({});
 });
 
-test("IPC request validation rejects malformed scheduled tasks", () => {
-  const target = { kind: "new-thread", workspaceId: "ws" };
-  expect(() =>
-    expectCreateScheduledTaskInput({
-      title: "",
-      instruction: "do it",
-      schedule: { kind: "once", at: "2026-09-21T12:00:00.000Z" },
-      target,
-    }),
-  ).toThrow("input.title must not be empty");
-  expect(() =>
-    expectCreateScheduledTaskInput({
-      title: "Ping",
-      instruction: "   ",
-      schedule: { kind: "once", at: "2026-09-21T12:00:00.000Z" },
-      target,
-    }),
-  ).toThrow("input.instruction must not be empty");
-  expect(() =>
-    expectCreateScheduledTaskInput({
-      title: "Ping",
-      instruction: "do it",
-      schedule: { kind: "interval", everyMs: 1_000 },
-      target,
-    }),
-  ).toThrow(/everyMs/);
-  expect(() =>
-    expectCreateScheduledTaskInput({
-      title: "Ping",
-      instruction: "do it",
-      schedule: { kind: "weekly", days: [], hour: 9, minute: 0, timeZone: "UTC" },
-      target,
-    }),
-  ).toThrow(/days/);
-  expect(() =>
-    expectCreateScheduledTaskInput({
-      title: "Ping",
-      instruction: "do it",
-      schedule: { kind: "daily", hour: 9, minute: 0, timeZone: "Not/A_Zone" },
-      target,
-    }),
-  ).toThrow(/timeZone/);
-});
-
 test("IPC request validation passes new-thread extension flags through as booleans and strings", () => {
   const base = { rootWorkspaceId: "workspace-a", environment: "local" };
 
@@ -272,4 +279,19 @@ test("IPC request validation accepts one MCP server shape and a known scope", ()
   );
   expect(expectMcpServerScope("project")).toBe("project");
   expect(() => expectMcpServerScope("extension")).toThrow("scope must be global or project");
+  for (const exposure of ["codemode", "deferred", "direct", "hidden"] as const) {
+    expect(expectMcpServerExposure(exposure)).toBe(exposure);
+  }
+  expect(() => expectMcpServerExposure("bogus")).toThrow(
+    "exposure must be codemode, deferred, direct or hidden",
+  );
+  expect(expectMcpToolExposure("deferred")).toBe("deferred");
+  expect(expectMcpToolExposure(null)).toBeNull();
+  expect(() => expectMcpToolExposure("bogus")).toThrow(
+    "exposure must be codemode, deferred, direct or hidden",
+  );
+  expect(expectMcpToolName(" write_* ")).toBe("write_*");
+  expect(() => expectMcpToolName(" ")).toThrow("tool must not be empty");
+  expect(() => expectMcpToolName("x".repeat(129))).toThrow("1-128 characters");
+  expect(() => expectMcpToolName("bad\u0000tool")).toThrow("control characters");
 });

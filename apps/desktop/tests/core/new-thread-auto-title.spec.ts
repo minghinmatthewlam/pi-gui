@@ -19,6 +19,31 @@ import {
   waitForWorkspaceByPath,
 } from "../helpers/electron-app";
 
+test("auto-titles an existing empty chat when its first message is submitted", async () => {
+  const userDataDir = await makeUserDataDir();
+  const workspacePath = await makeWorkspace("auto-title-empty");
+  const harness = await launchDesktop(userDataDir, {
+    initialWorkspaces: [workspacePath],
+    testMode: "background",
+  });
+  try {
+    const window = await harness.firstWindow();
+    await startThreadViaIpc(window, { prompt: "" });
+    await setDeferredThreadTitleMode(harness);
+    const before = await getDesktopState(window);
+    await window
+      .getByTestId("composer")
+      .fill("Исправь дублирование чатов при редактировании сообщения");
+    await window.getByTestId("composer").press("Enter");
+    await waitForDeferredThreadTitleRequest(harness);
+    await resolveDeferredThreadTitleEventually(harness, "Исправить дубликаты чатов");
+    await expect(window.locator(".chat-header__title")).toHaveText("Исправить дубликаты чатов");
+    expect((await getDesktopState(window)).selectedSessionId).toBe(before.selectedSessionId);
+  } finally {
+    await harness.close();
+  }
+});
+
 test("auto-titles a brand-new local thread after showing the placeholder first", async () => {
   const userDataDir = await makeUserDataDir("pi-app-user-data-");
   const workspacePath = await makeWorkspace("auto-title-local-workspace");

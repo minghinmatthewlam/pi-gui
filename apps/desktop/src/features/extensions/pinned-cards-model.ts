@@ -8,7 +8,8 @@ export type PinnedCard = SessionTranscriptPin & { readonly card: ExtensionCard }
 
 /**
  * The only place pins leave the transcript: the timeline gets everything else, typed so a pin
- * cannot reach it, and the composer gets the pins.
+ * cannot reach it, and the composer gets the pins. Unanswered question cards are narrowed to the
+ * one the user can answer now; answered cards stay as selected records.
  */
 export function splitPinnedCards(transcript: readonly TranscriptMessage[]): {
   readonly timeline: readonly TimelineTranscriptItem[];
@@ -20,7 +21,37 @@ export function splitPinnedCards(transcript: readonly TranscriptMessage[]): {
     if (item.kind === "pin") pins.push(item);
     else timeline.push(item);
   }
-  return { timeline, pins };
+  return { timeline: onlyPendingQuestionCard(timeline), pins };
+}
+
+/** An unanswered question card; answered cards are selected records and no longer interactive. */
+function isQuestionCard(item: TimelineTranscriptItem): boolean {
+  return (
+    item.kind === "card" &&
+    !item.card.selected &&
+    item.card.actions.some((action) => action.type === "question")
+  );
+}
+
+/**
+ * Keeps at most the newest unanswered question card asked after the last user message: that is
+ * the one still waiting for an answer. Answered cards carry `selected` and remain visible as
+ * compact records.
+ */
+function onlyPendingQuestionCard(
+  items: readonly TimelineTranscriptItem[],
+): readonly TimelineTranscriptItem[] {
+  let lastUserIndex = -1;
+  for (let index = 0; index < items.length; index += 1) {
+    const item = items[index];
+    if (item?.kind === "message" && item.role === "user") lastUserIndex = index;
+  }
+  let pendingIndex = -1;
+  for (let index = lastUserIndex + 1; index < items.length; index += 1) {
+    const item = items[index];
+    if (item && isQuestionCard(item)) pendingIndex = index;
+  }
+  return items.filter((item, index) => !isQuestionCard(item) || index === pendingIndex);
 }
 
 /**

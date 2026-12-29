@@ -120,7 +120,9 @@ export function extractImageFilesFromClipboardData(
     .filter((file): file is File => Boolean(file))
     .filter(isImageFile);
   const clipboardFiles = Array.from(clipboardData.files ?? []).filter(isImageFile);
-  return dedupeFiles([...itemFiles, ...clipboardFiles]);
+  // Both lists describe the same clipboard payload. Chromium can give their
+  // File wrappers different names/timestamps, so merging them duplicates pixels.
+  return dedupeFiles(itemFiles.length > 0 ? itemFiles : clipboardFiles);
 }
 
 export function extractFilesFromDataTransfer(

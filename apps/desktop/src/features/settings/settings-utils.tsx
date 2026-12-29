@@ -67,18 +67,28 @@ export function filterModels(
 export function SettingsGroup({
   title,
   description,
+  icon,
   plain = false,
   children,
 }: {
   readonly title?: string;
   readonly description?: string;
+  /** Codicon class suffix (e.g. "globe") shown beside the section title. */
+  readonly icon?: string;
   /** Lay children out without the rounded card, for tiles and other custom content. */
   readonly plain?: boolean;
   readonly children: ReactNode;
 }) {
   return (
     <div className="settings-section">
-      {title ? <h3 className="settings-section__title">{title}</h3> : null}
+      {title ? (
+        <span className="settings-section__title-row">
+          {icon ? (
+            <span aria-hidden="true" className={`codicon settings-section__icon codicon-${icon}`} />
+          ) : null}
+          <h3 className="settings-section__title">{title}</h3>
+        </span>
+      ) : null}
       {description ? <p className="settings-section__description">{description}</p> : null}
       {plain ? children : <div className="settings-group">{children}</div>}
     </div>
@@ -110,11 +120,14 @@ export function ProviderRow({
   onLoginProvider,
   onLogoutProvider,
   onConfigureApiKey,
+  actionState,
 }: {
   readonly provider: RuntimeSnapshot["providers"][number];
   readonly onLoginProvider: (providerId: string) => void;
   readonly onLogoutProvider: (providerId: string) => void;
   readonly onConfigureApiKey: (provider: RuntimeSnapshot["providers"][number]) => void;
+  /** Login/logout progress or failure shown inside the card (design.md matrix). */
+  readonly actionState?: { phase: "busy" | "error"; message?: string };
 }) {
   const { t } = useTranslation();
   const actions = resolveProviderActions(
@@ -136,13 +149,21 @@ export function ProviderRow({
             <button
               key={action.label}
               className="button button--secondary"
-              disabled={action.disabled}
+              disabled={action.disabled || actionState?.phase === "busy"}
               type="button"
               onClick={action.onClick}
             >
               {action.label}
             </button>
           ))}
+        </div>
+      ) : null}
+      {actionState ? (
+        <div
+          className="settings-row__action-state"
+          role={actionState.phase === "error" ? "alert" : "status"}
+        >
+          {actionState.message ?? (actionState.phase === "busy" ? "Working…" : "Action failed")}
         </div>
       ) : null}
     </div>

@@ -1,22 +1,14 @@
-import type { ThemeMode, ThemePresetId } from "../../../contracts/desktop-state";
-import { SettingsSelect, SettingsSwitch, type SettingsSegmentedOption } from "./settings-controls";
-import { SettingsGroup, SettingsRow } from "./settings-utils";
-import type { CSSProperties } from "react";
-import { themePreset, themePresets, themeSwatches, themeTokensFor } from "../../../contracts/theme";
-import { LOCALES, useI18n, type LocalePreference, type MessageKey } from "../../i18n";
+import { type ThemeMode, type ThemePresetId } from "../../../contracts/desktop-state";
+import { themePresets, themeSwatches, textColorPalette } from "../../../contracts/theme";
+import { useTranslation, type MessageKey } from "../../i18n";
 import { useActiveTheme } from "../../ui/active-theme";
+import { SettingsSegmented, SettingsSelect } from "./settings-controls";
+import { SettingsGroup, SettingsRow } from "./settings-utils";
 
-interface SettingsAppearanceSectionProps {
-  readonly themeMode: ThemeMode;
-  readonly themePresetId: ThemePresetId;
-  readonly onSetThemeMode: (mode: ThemeMode) => void;
-  readonly onSetThemePresetId: (presetId: ThemePresetId) => void;
-  readonly enableTransparency: boolean;
-  readonly onSetEnableTransparency: (enabled: boolean) => void;
-}
+/** Discrete interface size choices; the slider was replaced by a dropdown. */
+const UI_SCALE_OPTIONS = [75, 90, 100, 110, 125, 150] as const;
 
-/** Preset copy lives in the message catalogs, so the picker reads in the chosen language. */
-const PRESET_DESCRIPTION_KEYS: Readonly<Record<ThemePresetId, MessageKey>> = {
+const PRESET_DESCRIPTION_KEY: Record<ThemePresetId, MessageKey> = {
   default: "settings.appearance.preset.default",
   catppuccin: "settings.appearance.preset.catppuccin",
   "tokyo-night": "settings.appearance.preset.tokyo-night",
@@ -27,116 +19,157 @@ const PRESET_DESCRIPTION_KEYS: Readonly<Record<ThemePresetId, MessageKey>> = {
   vscode: "settings.appearance.preset.vscode",
 };
 
+interface SettingsAppearanceSectionProps {
+  readonly uiScalePercent: number;
+  readonly onSetUiScalePercent: (percent: number) => void;
+  readonly themeMode: ThemeMode;
+  readonly themePresetId: ThemePresetId;
+  readonly textColor: string | undefined;
+  readonly onSetThemeMode: (mode: ThemeMode) => void;
+  readonly onSetThemePresetId: (presetId: ThemePresetId) => void;
+  readonly onSetTextColor: (color: string | null) => void;
+}
+
+/**
+ * Theme and interface size apply immediately: the main process re-points the
+ * theme manager and zooms every window through Electron's zoom factor, so
+ * none of these controls needs a save or a restart.
+ */
 export function SettingsAppearanceSection({
+  uiScalePercent,
+  onSetUiScalePercent,
   themeMode,
   themePresetId,
+  textColor,
   onSetThemeMode,
   onSetThemePresetId,
-  enableTransparency,
-  onSetEnableTransparency,
+  onSetTextColor,
 }: SettingsAppearanceSectionProps) {
-  const { t, preference, setPreference } = useI18n();
+  const { t } = useTranslation();
   const { variant } = useActiveTheme();
-  const themeModes: readonly { readonly mode: ThemeMode; readonly label: MessageKey }[] = [
-    { mode: "system", label: "settings.appearance.mode.system" },
-    { mode: "light", label: "settings.appearance.mode.light" },
-    { mode: "dark", label: "settings.appearance.mode.dark" },
-  ];
-  // Registered locales label themselves, so a new language needs no copy or edits here.
-  const languageOptions: readonly SettingsSegmentedOption<LocalePreference>[] = [
-    { value: "system", label: t("settings.appearance.language.system") },
-    ...LOCALES.map((locale) => ({ value: locale.id, label: locale.label })),
-  ];
+  // Interface size used to be a continuous slider (80–150%); keep a saved value
+  // that is not one of the discrete choices visible instead of dropping it.
+  const scaleChoices: number[] = UI_SCALE_OPTIONS.some((percent) => percent === uiScalePercent)
+    ? [...UI_SCALE_OPTIONS]
+    : [...UI_SCALE_OPTIONS, uiScalePercent].sort((a, b) => a - b);
   return (
     <>
-      <SettingsGroup>
+      <SettingsGroup title={t("settings.appearance.groupTheme")} icon="color-mode">
         <SettingsRow
-          title={t("settings.appearance.language.title")}
-          description={t("settings.appearance.language.description")}
+          title={t("settings.appearance.themeLabel")}
+          description={t("settings.appearance.themeMode.description")}
         >
-          <SettingsSelect
-            label={t("settings.appearance.language.label")}
-            options={languageOptions}
-            value={preference}
-            onChange={setPreference}
+          <SettingsSegmented<ThemeMode>
+            label={t("settings.appearance.themeLabel")}
+            options={[
+              { value: "system", label: t("settings.appearance.mode.system") },
+              { value: "light", label: t("settings.appearance.mode.light") },
+              { value: "dark", label: t("settings.appearance.mode.dark") },
+            ]}
+            value={themeMode}
+            onChange={onSetThemeMode}
           />
         </SettingsRow>
-      </SettingsGroup>
-
-      <SettingsGroup title={t("settings.appearance.groupTheme")} plain>
-        <div
-          aria-label={t("settings.appearance.themeLabel")}
-          className="theme-mode-tiles"
-          role="radiogroup"
-          style={tilePalette(themePresetId)}
-        >
-          {themeModes.map((option) => (
-            <label className="theme-mode-tile" key={option.mode}>
-              <input
-                checked={themeMode === option.mode}
-                name="theme-mode"
-                type="radio"
-                onChange={() => onSetThemeMode(option.mode)}
-              />
-              <span
-                aria-hidden="true"
-                className={`theme-mode-tile__preview theme-mode-tile__preview--${option.mode}`}
-              >
-                <span className="theme-mode-tile__window">
-                  <span className="theme-mode-tile__line theme-mode-tile__line--title" />
-                  <span className="theme-mode-tile__line" />
-                  <span className="theme-mode-tile__line" />
-                </span>
-              </span>
-              <span className="theme-mode-tile__label">{t(option.label)}</span>
-            </label>
-          ))}
-        </div>
-      </SettingsGroup>
-
-      <SettingsGroup>
         <SettingsRow
           title={t("settings.appearance.colorPreset.title")}
-          description={t(PRESET_DESCRIPTION_KEYS[themePreset(themePresetId).id])}
+          description={t("settings.appearance.colorPreset.description")}
         >
-          <span className="settings-preset-control">
-            <span aria-hidden="true" className="settings-preset-swatches">
-              {themeSwatches(themePresetId, variant).map((swatch, index) => (
-                <span key={index} style={{ background: swatch }} />
-              ))}
-            </span>
-            <SettingsSelect
-              label={t("settings.appearance.colorPreset.label")}
-              options={themePresets.map((preset) => ({ value: preset.id, label: preset.name }))}
-              value={themePresetId}
-              onChange={onSetThemePresetId}
-            />
-          </span>
+          <div
+            aria-label={t("settings.appearance.colorPreset.label")}
+            className="settings-theme-presets"
+            role="group"
+          >
+            {themePresets.map((preset) => {
+              const selected = preset.id === themePresetId;
+              return (
+                <button
+                  aria-pressed={selected}
+                  className={
+                    selected
+                      ? "settings-theme-preset settings-theme-preset--selected"
+                      : "settings-theme-preset"
+                  }
+                  data-testid={`settings-theme-preset-${preset.id}`}
+                  key={preset.id}
+                  title={t(PRESET_DESCRIPTION_KEY[preset.id])}
+                  type="button"
+                  onClick={() => onSetThemePresetId(preset.id)}
+                >
+                  <span aria-hidden className="settings-theme-preset__swatches">
+                    {themeSwatches(preset.id, variant).map((color) => (
+                      <span
+                        className="settings-theme-preset__swatch"
+                        key={color}
+                        style={{ background: color }}
+                      />
+                    ))}
+                  </span>
+                  <span className="settings-theme-preset__name">{preset.name}</span>
+                </button>
+              );
+            })}
+          </div>
         </SettingsRow>
         <SettingsRow
-          title={t("settings.appearance.transparency.title")}
-          description={t("settings.appearance.transparency.description")}
+          title={t("settings.appearance.textColor.title")}
+          description={t("settings.appearance.textColor.description")}
         >
-          <SettingsSwitch
-            checked={enableTransparency}
-            label={t("settings.appearance.transparency.label")}
-            onChange={onSetEnableTransparency}
-          />
+          <div
+            aria-label={t("settings.appearance.textColor.title")}
+            className="settings-text-colors"
+            role="group"
+          >
+            {textColorPalette.map((color, index) => (
+              <button
+                aria-pressed={textColor === color}
+                className="settings-text-color-swatch"
+                data-testid={`settings-text-color-${index}`}
+                key={color}
+                style={{ background: color }}
+                title={color}
+                type="button"
+                onClick={() => onSetTextColor(color)}
+              />
+            ))}
+            <button
+              aria-pressed={textColor === undefined}
+              className="settings-text-color-default"
+              data-testid="settings-text-color-default"
+              type="button"
+              onClick={() => onSetTextColor(null)}
+            >
+              {t("settings.appearance.textColor.default")}
+            </button>
+          </div>
+        </SettingsRow>
+      </SettingsGroup>
+      <SettingsGroup title={t("settings.appearance.groupInterface")} icon="zoom-in">
+        <SettingsRow
+          title={t("settings.appearance.scale.title")}
+          description={t("settings.appearance.scale.description")}
+        >
+          <div className="settings-scale-control">
+            <SettingsSelect<string>
+              label={t("settings.appearance.scale.label")}
+              options={scaleChoices.map((percent) => ({
+                value: String(percent),
+                label: `${percent}%`,
+              }))}
+              value={String(uiScalePercent)}
+              onChange={(value) => onSetUiScalePercent(Number(value))}
+            />
+            <button
+              className="button button--secondary"
+              data-testid="settings-scale-reset"
+              disabled={uiScalePercent === 100}
+              type="button"
+              onClick={() => onSetUiScalePercent(100)}
+            >
+              {t("settings.appearance.scale.reset")}
+            </button>
+          </div>
         </SettingsRow>
       </SettingsGroup>
     </>
   );
-}
-
-function tilePalette(presetId: ThemePresetId): CSSProperties {
-  const light = themeTokensFor(presetId, "light");
-  const dark = themeTokensFor(presetId, "dark");
-  return {
-    "--tile-light-bg": light["--sidebar"],
-    "--tile-light-window": light["--main"],
-    "--tile-light-line": light["--line-strong"],
-    "--tile-dark-bg": dark["--sidebar"],
-    "--tile-dark-window": dark["--main"],
-    "--tile-dark-line": dark["--line-strong"],
-  } as CSSProperties;
 }

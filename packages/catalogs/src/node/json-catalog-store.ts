@@ -252,7 +252,18 @@ export class JsonCatalogStore implements SessionFileCatalogStorage {
   ): Promise<void> {
     await this.mutateState((state) => {
       // Marks stay in state.stoppedReplies: a sync never sets, clears, or drops them.
-      const nextEntries = entries.map(entryWithoutStoppedReply);
+      // A workspace scan does not know the in-memory composer queue, so keep the
+      // last persisted one instead of clearing it on every sync.
+      const prior = new Map(
+        state.sessions
+          .filter((session) => session.workspaceId === workspaceId)
+          .map((session) => [sessionKey(session.sessionRef), session.queuedMessages]),
+      );
+      const nextEntries = entries.map((entry) => {
+        const next = entryWithoutStoppedReply(entry);
+        const queued = entry.queuedMessages ?? prior.get(sessionKey(entry.sessionRef));
+        return queued ? { ...next, queuedMessages: queued } : next;
+      });
       const nextKeys = new Set(nextEntries.map((entry) => sessionKey(entry.sessionRef)));
 
       state.sessions = [
@@ -422,7 +433,8 @@ function areSessionEntriesEqual(left: SessionCatalogEntry, right: SessionCatalog
     left.archivedAt === right.archivedAt &&
     left.previewSnippet === right.previewSnippet &&
     left.sessionFilePath === right.sessionFilePath &&
-    left.status === right.status
+    left.status === right.status &&
+    JSON.stringify(left.queuedMessages ?? []) === JSON.stringify(right.queuedMessages ?? [])
   );
 }
 
